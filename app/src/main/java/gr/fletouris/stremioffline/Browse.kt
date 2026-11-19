@@ -334,15 +334,31 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 val label = U.labelOf(s); val tok = U.qualityTokens(label)
                 val res = ladder.firstOrNull { it in tok }; val size = U.parseSize(label)
                 val hevc = "hevc" in tok || "av1" in tok
+                val hints = s.optJSONObject("behaviorHints")
+                val hinted = s.optJSONArray("audioLanguages") ?: hints?.optJSONArray("audioLanguages")
+                val audio = if (hinted != null) (0 until hinted.length()).map { AudioLanguages.code(hinted.optString(it)) }
+                    .filter { it != "und" }.distinct() else emptyList()
+                val allowed = AudioLanguages.allowed(cfg.audioLanguage)
+                val audioRank = when {
+                    cfg.audioLanguage in audio -> 2
+                    "eng" in audio -> 1
+                    audio.isEmpty() -> 0
+                    else -> -1
+                }
                 val cid = cands.create(s, type, sid, m, name)
                 out += JSONObject().put("cid", cid).put("source", name).put("name", s.optString("name").replace(Regex("\\s*\\n\\s*"), " "))
                     .put("title", s.optString("title", s.optString("description"))).put("label", label)
                     .put("res", res ?: JSONObject.NULL).put("size", size ?: JSONObject.NULL).put("hevc", hevc)
                     .put("hdr", "hdr" in tok || "dv" in tok).put("remux", "remux" in tok)
+                    .put("audio", JSONArray(audio.map { AudioLanguages.display(it) }))
+                    .put("audioRank", audioRank)
+                    .put("audioAllowed", audio.isEmpty() || audio.any { it in allowed })
                     .put("score", score(res, tok, hevc, "remux" in tok, size, i++))
             }
         }
-        out.maxByOrNull { it.getDouble("score") }?.put("recommended", true)
+        out.filter { it.optBoolean("audioAllowed") }
+            .maxWithOrNull(compareBy<JSONObject> { it.optInt("audioRank") }.thenBy { it.getDouble("score") })
+            ?.put("recommended", true)
         return JSONObject().put("streams", JSONArray(out)).put("errors", errors)
     }
 
@@ -385,6 +401,10 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val r = streams(type, sid)
         val list = r.getJSONArray("streams")
         val errs = r.getJSONArray("errors")
+        if (list.length() > 0 && (0 until list.length()).none { list.getJSONObject(it).optBoolean("audioAllowed") }) {
+            val languages = AudioLanguages.allowed(cfg.audioLanguage).joinToString(" or ") { AudioLanguages.display(it) }
+            throw ApiError(404, "No stream advertises $languages audio. Pick another source or change Audio language in Settings.")
+        }
         val best = (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.optBoolean("recommended") }
             ?: throw ApiError(404, "No downloadable stream found." + if (errs.length() > 0) " " + (0 until errs.length()).joinToString(" · ") { errs.optString(it) } else " Your sources returned nothing for this title.")
         val already = dl.enqueue(cands.get(best.getString("cid"))!!)

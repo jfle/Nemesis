@@ -256,14 +256,24 @@ async function reviewWatchedDownloads() {
 }
 
 function jobMenu(id, status, name) {
+  const job = LIB?.jobs.find((item) => item.id === id);
   const opts = [];
   if (status === 'downloading' || status === 'queued') opts.push(['pause', ICON.pause, 'Pause download']);
   if (status === 'paused') opts.push(['resume', ICON.down, 'Resume download']);
-  if (status === 'error') opts.push(['resume', ICON.down, 'Try again']);
+  if (status === 'error') {
+    opts.push(['resume', ICON.down, 'Try again']);
+    if (job?.stremioId) opts.push(['choose', ICON.hd, 'Choose another stream']);
+  }
   opts.push(['cancel', ICON.x, 'Cancel download']);
   sheet(`<h3>${esc(name)}</h3>${opts.map(([a, i, t]) => `<button class="opt" data-a="${a}">${i}<span>${t}</span></button>`).join('')}`);
   document.querySelectorAll('#sheet [data-a]').forEach((b) => {
-    b.onclick = async () => { closeSheet(); try { await api(`/api/jobs/${id}/${b.dataset.a}`, {}); render(); } catch (e) { toast(e.message); } };
+    b.onclick = async () => {
+      closeSheet();
+      if (b.dataset.a === 'choose') {
+        return pickStream(job.type, job.stremioId, { type: job.type, id: job.stremioId.split(':')[0] });
+      }
+      try { await api(`/api/jobs/${id}/${b.dataset.a}`, {}); render(); } catch (e) { toast(e.message); }
+    };
   });
 }
 
@@ -537,12 +547,12 @@ async function loadStremioLib(refresh) {
 }
 route(/^\/library$/, async () => {
   window.titleSource = 'library';
-  $('#app').innerHTML = `<div class="top"><div><span class="wordmark">StremiOffline</span><h1>My Library</h1></div><button class="iconbtn" id="librefresh" aria-label="Refresh library" title="Refresh library">${ICON.refresh}</button></div><div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid" aria-label="Loading library">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
+  $('#app').innerHTML = `<div class="top"><div><span class="wordmark"><img src="/icon-192.png" alt="">StremiOffline</span><h1>My Library</h1></div><button class="iconbtn" id="librefresh" aria-label="Refresh library" title="Refresh library">${ICON.refresh}</button></div><div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid" aria-label="Loading library">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
   const refreshButton = $('#librefresh');
   refreshButton.onclick = () => { toast('Refreshing from Stremio…'); loadStremioLib(true); };
   const cfg = await api('/api/config');
   if (location.hash && location.hash !== '#/library') return;
-  if (cfg && !cfg.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><div class="welcome-mark" aria-hidden="true">${ICON.down}</div><h2>Your movies and series</h2><p>Connect your Stremio account to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
+  if (cfg && !cfg.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Connect your Stremio account to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
   if (SLIB) drawLibrary();
   await loadStremioLib(false);
 });
@@ -683,7 +693,13 @@ async function pickStream(type, id, T) {
       api(`/api/streams/${type}/${id}`), api('/api/library').catch(() => ({}))
     ]);
     if (!streams.length) return sheet(`<h3>No downloadable streams</h3><p class="muted" style="padding:0 20px">${esc(errors.join(' · ') || 'Your sources returned no direct links for this title.')}</p>`);
-    sheet(`<h3>Choose quality</h3><div class="sheet-copy">${storageAvailable(disk)}</div>${streams.slice(0, 25).map((s) => `<button class="opt" data-cid="${s.cid}">${ICON.hd}<span><b>${esc(s.res || 'Unknown')}</b>${s.size ? ` · ${fmt(s.size)}` : ''}${s.hevc ? ' · HEVC' : ''}${s.hdr ? ' · HDR' : ''}${s.recommended ? '<span class="rec">RECOMMENDED</span>' : ''}<span class="sub">${esc(s.source)} · ${esc((s.title || s.name).split('\n')[0].slice(0, 90))}</span></span></button>`).join('')}`);
+    const options = streams.filter((stream) => stream.audioAllowed !== false);
+    if (!options.length) {
+      sheet('<h3>No matching audio</h3><p class="sheet-copy muted">Try a different source or change Audio language in Settings.</p>');
+      return;
+    }
+    options.sort((a, b) => (b.audioRank || 0) - (a.audioRank || 0) || (b.score || 0) - (a.score || 0));
+    sheet(`<h3>Choose quality</h3><div class="sheet-copy">${storageAvailable(disk)}</div>${options.slice(0, 25).map((s) => `<button class="opt" data-cid="${s.cid}">${ICON.hd}<span><b>${esc(s.res || 'Unknown')}</b>${s.size ? ` · ${fmt(s.size)}` : ''}${s.hevc ? ' · HEVC' : ''}${s.hdr ? ' · HDR' : ''}${s.recommended ? '<span class="rec">RECOMMENDED</span>' : ''}<span class="sub">${s.audio?.length ? `Audio: ${esc(s.audio.join(", "))}` : "Audio checked after transfer"} · ${esc(s.source)} · ${esc((s.title || s.name).split('\n')[0].slice(0, 90))}</span></span></button>`).join('')}`);
     document.querySelectorAll('#sheet [data-cid]').forEach((o) => {
       o.onclick = async () => { closeSheet(); try { await api('/api/get', { type, id, cid: o.dataset.cid }); toast('Download started'); refreshTitle(T); } catch (e) { toast(e.message); } };
     });
@@ -756,6 +772,36 @@ route(/^\/settings$/, async () => {
   drawSettings();
 });
 
+function audioLanguageField(settings) {
+  const options = Object.entries(settings.audioOptions || { eng: 'English', ell: 'Greek' });
+  return `<div class="audio-setting filter-bar">
+    ${filterSelect('audio-language', 'Audio language', options, settings.audioLanguage || 'eng')}
+    <p class="muted small">Downloads require a labeled ${settings.audioLanguage && settings.audioLanguage !== 'eng' ? `${esc(settings.audioOptions?.[settings.audioLanguage] || settings.audioLanguage)} or English` : 'English'} audio track.</p>
+  </div>`;
+}
+
+function bindAudioLanguage(settings) {
+  const select = $('#audio-language');
+  if (!select) return;
+  select.onchange = async () => {
+    select.disabled = true;
+    try {
+      const updated = await api('/api/config', { audioLanguage: select.value });
+      settings.audioLanguage = updated.audioLanguage;
+      const panel = select.closest('.audio-setting');
+      panel.outerHTML = audioLanguageField(updated);
+      bindAudioLanguage(settings);
+      $('#audio-language')?.focus();
+      toast('Audio language saved');
+    } catch (error) {
+      select.value = settings.audioLanguage || 'eng';
+      toast(error.message);
+    } finally {
+      select.disabled = false;
+    }
+  };
+}
+
 function drawSettings() {
   const s = LIB.settings;
   const q = [['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
@@ -766,6 +812,7 @@ function drawSettings() {
       <button class="r" style="width:100%;text-align:left" data-t="deleteWatched"><span class="grow"><b>Delete watched episodes</b><small>Free up space once you finish an episode.</small></span><span class="switch ${s.deleteWatched ? 'on' : ''}"></span></button>
       <button class="r" style="width:100%;text-align:left" data-t="preferCompatible"><span class="grow"><b>Prefer compatible files</b><small>Choose H.264 over HEVC so videos play in the built-in player.</small></span><span class="switch ${s.preferCompatible ? 'on' : ''}"></span></button>
     </div>
+    ${audioLanguageField(s)}
     <div class="section-title">Video quality</div>
     <div class="set">${q.map(([v, t, d]) => `<button class="r" style="width:100%;text-align:left" data-q="${v}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div>
     <div class="section-title">Sources & subtitles</div>
@@ -777,6 +824,7 @@ function drawSettings() {
     <div class="set"><div class="r"><span class="grow"><b>Download location</b><small>${esc(LIB.downloadDir)}${LIB.disk ? ` · ${fmt(LIB.disk.free)} free` : ''}</small></span></div></div>
     ${APP ? '' : `<p class="muted small">Tip: in Chrome use the menu ⋮ → <b>Install app</b> to get a StremiOffline icon that opens full-screen.</p>`}
   </div>`;
+  bindAudioLanguage(s);
   const notifications = $('[data-notifications]');
   if (notifications) notifications.onclick = () => window.Android.requestNotifications();
   document.querySelectorAll('[data-t]').forEach((b) => {
@@ -809,7 +857,9 @@ route(/^\/(sources|setup)$/, async (view) => {
       </form>`;
   const heading = setup ? (c.signedIn ? "Account connected" : "Connect your account") : "Account & sources";
   const setupPanel = setup ? `<section class="setup-panel">
+    <img class="welcome-logo" src="/icon-192.png" alt="">
     <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. To download, enable a compatible source in Stremio and sync again under Account & sources.") : "Use the same Stremio account you watch with. Your library and compatible addons will sync automatically."}</p>
+    ${audioLanguageField(c)}
     ${acct}<div id="out" role="status"></div>
     <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${c.signedIn && !hasSources ? '<a class="btn grey" href="#/sources">Manage sources</a>' : ""}</div>
   </section>` : "";
@@ -823,6 +873,7 @@ route(/^\/(sources|setup)$/, async (view) => {
       <label class="small muted" style="display:block;margin-top:10px">Subtitle sources</label><textarea id="subs" class="ta" rows="3">${esc((c.extraSubs || []).join('\n'))}</textarea>
       <div class="row-actions"><button class="btn grey" id="test">Test links</button><button class="btn white" id="save">Save</button></div>
     </details>`}</div>`;
+  if (setup) bindAudioLanguage(c);
   const out = $('#out');
   const sel = new Set(c.subtitleLangs);
   document.querySelectorAll('[data-lang]').forEach((b) => { b.onclick = async () => { const k = b.dataset.lang; sel.has(k) ? sel.delete(k) : sel.add(k); b.querySelector('.switch').classList.toggle('on', sel.has(k)); try { await api('/api/config', { subtitleLangs: [...sel] }); } catch (e) { toast(e.message); } }; });

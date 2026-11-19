@@ -175,6 +175,14 @@ class Downloader(
         val part = File(dir, "$base.part")
         try {
             if (!transfer(job, part)) return
+            try {
+                AudioLanguages.verify(part, cfg.audioLanguage)
+            } catch (error: IllegalArgumentException) {
+                part.delete()
+                job.bytes = 0
+                throw error
+            }
+            if (job.status != "downloading") return
             val ext = job.j.optString("ext", "mp4").ifEmpty { "mp4" }
             val final = File(dir, "$base.$ext")
             dir.listFiles()?.forEach { f -> if (f.name != final.name && U.isVideo(f.name) && f.nameWithoutExtension == base) f.delete() }

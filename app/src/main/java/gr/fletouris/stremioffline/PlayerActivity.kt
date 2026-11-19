@@ -18,6 +18,9 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import androidx.appcompat.app.AlertDialog
 import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionOverride
+import android.widget.ScrollView
+import android.text.TextUtils
 import androidx.media3.common.text.Cue as MCue
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -50,7 +53,11 @@ class PlayerActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var id = ""
     private var nextId: String? = null
-    private lateinit var ccBtn: Button
+    private lateinit var toolbar: LinearLayout
+    private val playerPrefs by lazy { getSharedPreferences("player_appearance", MODE_PRIVATE) }
+    private val captionSizes = floatArrayOf(.85f, 1.15f, 1.4f, 1.7f, 2f)
+    private val captionColors = intArrayOf(Color.WHITE, 0xFFFFE057.toInt(), 0xFFB9E6FF.toInt())
+    private val playbackSpeeds = floatArrayOf(.75f, 1f, 1.25f, 1.5f, 2f)
 
     // Our own subtitle rendering (so timing can be nudged live and the best synced file is used)
     private var local: Library.Local? = null
@@ -93,30 +100,133 @@ class PlayerActivity : AppCompatActivity() {
             controllerShowTimeoutMs = 3500
         }
         root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        titleView = TextView(this).apply {
-            setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f); typeface = Typeface.DEFAULT_BOLD
-            setPadding(48, 36, 48, 36); setShadowLayer(6f, 0f, 0f, Color.BLACK)
+        toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setBackgroundColor(0xDC080F1E.toInt())
         }
-        root.addView(titleView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
+        toolbar.addView(playerButton("Back") { finish() })
+        titleView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        toolbar.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        toolbar.addView(playerButton("Audio") { audioDialog() })
+        toolbar.addView(playerButton("Subtitles") { subtitleDialog() })
+        toolbar.addView(playerButton("Playback") { playbackDialog() })
+        root.addView(toolbar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         nextBtn = Button(this).apply {
             text = "▶  Next episode"; setTextColor(Color.BLACK); setBackgroundColor(Color.WHITE); isAllCaps = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setPadding(48, 24, 48, 24); visibility = android.view.View.GONE
             setOnClickListener { playNext() }
         }
         root.addView(nextBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 64, 220) })
-        ccBtn = Button(this).apply {
-            text = "CC  Subtitles"; setTextColor(Color.WHITE); isAllCaps = false; setBackgroundColor(0x99000000.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f); setPadding(40, 20, 40, 20)
-            setOnClickListener { subtitleDialog() }
-        }
-        root.addView(ccBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, 28, 40, 0) })
         setContentView(root)
-        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> titleView.visibility = v; ccBtn.visibility = v })
-        view.subtitleView?.apply {
-            setStyle(CaptionStyleCompat(Color.WHITE, 0x80000000.toInt(), Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, Color.BLACK, null))
-            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.15f)
-        }
+        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { toolbar.visibility = it })
+        applyCaptionStyle()
+        applyPlaybackPreferences()
         start(intent.getStringExtra("id") ?: "")
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun playerButton(label: String, action: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        minWidth = 0
+        setPadding(dp(10), 0, dp(10), 0)
+        setOnClickListener { action() }
+    }
+
+    private fun preferenceIndex(key: String, fallback: Int, count: Int): Int =
+        playerPrefs.getInt(key, fallback).coerceIn(0, count - 1)
+
+    private fun choose(title: String, labels: Array<String>, selected: Int, change: (Int) -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(labels, selected) { dialog, index ->
+            change(index)
+            dialog.dismiss()
+        }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun captionAppearance() {
+        val labels = arrayOf("Size", "Text color", "Background", "Reset appearance")
+        AlertDialog.Builder(this).setTitle("Subtitle appearance").setItems(labels) { _, which ->
+            when (which) {
+                0 -> captionChoice("Size", "captionSize", arrayOf("Small", "Medium", "Large", "Extra large", "Largest"), 1)
+                1 -> captionChoice("Text color", "captionColor", arrayOf("White", "Yellow", "Light blue"), 0)
+                2 -> captionChoice("Background", "captionBackground", arrayOf("Off", "Dim", "Black"), 1)
+                else -> {
+                    playerPrefs.edit().remove("captionSize").remove("captionColor").remove("captionBackground").apply()
+                    applyCaptionStyle()
+                }
+            }
+        }.setNegativeButton("Close", null).show()
+    }
+
+    private fun captionChoice(title: String, key: String, labels: Array<String>, fallback: Int) {
+        choose(title, labels, preferenceIndex(key, fallback, labels.size)) {
+            playerPrefs.edit().putInt(key, it).apply()
+            applyCaptionStyle()
+        }
+    }
+
+    private fun applyCaptionStyle() {
+        view.subtitleView?.apply {
+            val backgrounds = intArrayOf(Color.TRANSPARENT, 0x80000000.toInt(), Color.BLACK)
+            setApplyEmbeddedStyles(false)
+            setApplyEmbeddedFontSizes(false)
+            setStyle(CaptionStyleCompat(
+                captionColors[preferenceIndex("captionColor", 0, captionColors.size)],
+                backgrounds[preferenceIndex("captionBackground", 1, backgrounds.size)],
+                Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, Color.BLACK, null
+            ))
+            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * captionSizes[preferenceIndex("captionSize", 1, captionSizes.size)])
+        }
+    }
+
+    private fun playbackDialog() {
+        AlertDialog.Builder(this).setTitle("Playback").setItems(arrayOf("Playback speed", "Picture fit")) { _, which ->
+            val key = if (which == 0) "speed" else "pictureFit"
+            val labels = if (which == 0) arrayOf("0.75×", "Normal", "1.25×", "1.5×", "2×") else arrayOf("Fit screen", "Zoom to fill")
+            choose(if (which == 0) "Playback speed" else "Picture fit", labels, preferenceIndex(key, if (which == 0) 1 else 0, labels.size)) {
+                playerPrefs.edit().putInt(key, it).apply()
+                applyPlaybackPreferences()
+            }
+        }.setNegativeButton("Close", null).show()
+    }
+
+    private fun applyPlaybackPreferences() {
+        view.resizeMode = if (preferenceIndex("pictureFit", 0, 2) == 1) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+        player?.setPlaybackSpeed(playbackSpeeds[preferenceIndex("speed", 1, playbackSpeeds.size)])
+    }
+
+    private fun audioDialog() {
+        val current = player ?: return
+        val tracks = current.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+            .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
+        if (tracks.isEmpty()) {
+            Toast.makeText(this, "No playable audio tracks found", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = tracks.mapIndexed { index, (group, i) ->
+            val format = group.getTrackFormat(i)
+            val language = AudioLanguages.display(format.language)
+            listOfNotNull("Track ${index + 1} · $language", format.label?.takeUnless { it.equals(language, true) },
+                format.channelCount.takeIf { it > 0 }?.let { "$it channels" }).joinToString(" · ")
+        }.toTypedArray()
+        val selected = tracks.indexOfFirst { (group, i) -> group.isTrackSelected(i) }
+        choose("Audio tracks", labels, selected) { index ->
+            val (group, i) = tracks[index]
+            current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)).build()
+        }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); save(); release(); start(intent.getStringExtra("id") ?: "") }
@@ -153,8 +263,11 @@ class PlayerActivity : AppCompatActivity() {
         val prefLang = U.lang2(Core.cfg.subtitleLangs.firstOrNull() ?: "ell")
         val renderers = DefaultRenderersFactory(this).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER).setEnableDecoderFallback(true)
         player = ExoPlayer.Builder(this, renderers).build().also { pl ->
-            pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon().setPreferredTextLanguage(prefLang).setSelectUndeterminedTextLanguage(true)
+            pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
+                .setPreferredAudioLanguages(*AudioLanguages.allowed(Core.cfg.audioLanguage).flatMap { AudioLanguages.tags(it) }.toTypedArray())
+                .setPreferredTextLanguage(prefLang).setSelectUndeterminedTextLanguage(true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subChoice != "builtin").build()
+            pl.setPlaybackSpeed(playbackSpeeds[preferenceIndex("speed", 1, playbackSpeeds.size)])
             view.player = pl
             pl.setMediaItem(item)
             Core.progress.get(id)?.let { pr ->
@@ -162,6 +275,16 @@ class PlayerActivity : AppCompatActivity() {
                 if (pos > 30 && !pr.optBoolean("finished") && (dur <= 0 || pos < dur - 20)) pl.seekTo((pos * 1000).toLong())
             }
             pl.addListener(object : Player.Listener {
+                private var checkedAudio = false
+                override fun onTracksChanged(tracks: Tracks) {
+                    val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                    if (checkedAudio || audio.isEmpty()) return
+                    checkedAudio = true
+                    val allowed = AudioLanguages.allowed(Core.cfg.audioLanguage)
+                    if (audio.none { group -> (0 until group.length).any { group.isTrackSupported(it) && AudioLanguages.code(group.getTrackFormat(it).language) in allowed } }) {
+                        Toast.makeText(this@PlayerActivity, "No preferred or English audio in this download. Tap Audio to check tracks.", Toast.LENGTH_LONG).show()
+                    }
+                }
                 override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) { save(); if (nextId != null) playNext() else finish() } }
                 override fun onPlayerError(error: PlaybackException) {
                     Toast.makeText(this@PlayerActivity, "Can't play this file: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
@@ -263,7 +386,10 @@ class PlayerActivity : AppCompatActivity() {
         box.addView(row)
 
         group.setOnCheckedChangeListener { _, checked -> ids[checked]?.let { applyChoice(it) } }
-        AlertDialog.Builder(this).setTitle("Subtitles").setView(box).setPositiveButton("Done", null).show()
+        val scroll = ScrollView(this).apply { addView(box) }
+        AlertDialog.Builder(this).setTitle("Subtitles").setView(scroll)
+            .setNeutralButton("Appearance") { _, _ -> captionAppearance() }
+            .setPositiveButton("Done", null).show()
     }
 
     private fun playNext() { val n = nextId ?: return; save(); release(); start(n) }

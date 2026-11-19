@@ -77,6 +77,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         return JSONObject().put("library", Core.library.summary()).put("jobs", Core.dl.list()).put("progress", Core.progress.all())
             .put("notices", Core.dl.notices()).put("disk", disk ?: JSONObject.NULL).put("downloadDir", dir.absolutePath)
             .put("settings", JSONObject().put("quality", c.quality).put("smartDownloads", c.smartDownloads).put("deleteWatched", c.deleteWatched)
+                .put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
                 .put("preferCompatible", c.preferCompatible).put("hasSources", c.sourceAddons.isNotEmpty()).put("signedIn", c.stremioAuthKey != null).put("stremioEmail", c.stremioEmail ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
     }
 

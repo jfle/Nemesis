@@ -12,6 +12,7 @@ class Config(private val ctx: Context) {
     var downloadDir: File = defaultDir()
     var sourceAddons = mutableListOf<String>()
     var subtitleAddons = mutableListOf("https://opensubtitles-v3.strem.io/manifest.json")
+    @Volatile var audioLanguage = "eng"
     var subtitleLangs = mutableListOf("ell")
     var maxSubsPerLang = 2
     var maxConcurrent = 1
@@ -50,6 +51,7 @@ class Config(private val ctx: Context) {
         j.str("downloadDir")?.let { downloadDir = File(it) }
         j.optJSONArray("sourceAddons")?.let { a -> sourceAddons = MutableList(a.length()) { a.getString(it) } }
         j.optJSONArray("subtitleAddons")?.let { a -> subtitleAddons = MutableList(a.length()) { a.getString(it) } }
+        audioLanguage = AudioLanguages.preference(j.optString("audioLanguage"))
         j.optJSONArray("subtitleLangs")?.let { a -> subtitleLangs = MutableList(a.length()) { a.getString(it) } }
         maxSubsPerLang = j.optInt("maxSubsPerLang", maxSubsPerLang)
         maxConcurrent = j.optInt("maxConcurrent", maxConcurrent)
@@ -96,6 +98,7 @@ class Config(private val ctx: Context) {
         put("downloadDir", downloadDir.absolutePath)
         put("sourceAddons", JSONArray(sourceAddons))
         put("subtitleAddons", JSONArray(subtitleAddons))
+        put("audioLanguage", audioLanguage)
         put("subtitleLangs", JSONArray(subtitleLangs))
         put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
         put("metaUrl", metaUrl); put("quality", quality)
@@ -106,7 +109,7 @@ class Config(private val ctx: Context) {
     }
 
     /** What the UI may see (no auth token). */
-    @Synchronized fun publicJson(): JSONObject = toJson().apply { remove("stremioAuthKey"); put("signedIn", stremioAuthKey != null) }
+    @Synchronized fun publicJson(): JSONObject = toJson().apply { remove("stremioAuthKey"); put("signedIn", stremioAuthKey != null); put("audioOptions", JSONObject(AudioLanguages.options)) }
 
     @Synchronized fun save() = U.writeAtomic(file, toJson().toString(2))
 
@@ -132,6 +135,7 @@ class Config(private val ctx: Context) {
         if (p.has("sourceAddons")) extraSources = list(p.get("sourceAddons")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
         if (p.has("subtitleAddons")) extraSubs = list(p.get("subtitleAddons")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
         recompute()
+        if (p.has("audioLanguage")) audioLanguage = AudioLanguages.preference(p.optString("audioLanguage"))
         if (p.has("subtitleLangs")) subtitleLangs = list(p.get("subtitleLangs")).map { U.normLang(it) }.filter { it != "und" }.distinct().toMutableList().ifEmpty { mutableListOf("ell") }
         if (p.has("maxSubsPerLang")) maxSubsPerLang = p.optInt("maxSubsPerLang", 2).coerceIn(1, 5)
         if (p.has("maxConcurrent")) maxConcurrent = p.optInt("maxConcurrent", 1).coerceIn(1, 4)

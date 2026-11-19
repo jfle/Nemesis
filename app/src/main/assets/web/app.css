@@ -258,3 +258,10 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .sheet-copy { margin:8px 20px 14px; }
 .cleanup-list { max-height:30vh; overflow:auto; margin:0 20px 10px; padding-left:22px; }
 .cleanup-list li { margin:.4em 0; }
+
+.wordmark { display:flex; align-items:center; gap:7px; }
+.wordmark img { width:26px; height:26px; border-radius:7px; }
+.welcome-logo { display:block; width:76px; height:76px; border-radius:20px; box-shadow:0 10px 24px #08132377; }
+.audio-setting { align-items:end; }
+.audio-setting p { flex:1 1 180px; margin:0; }
+.setup-panel .audio-setting { margin-top:20px; }
