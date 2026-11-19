@@ -1,0 +1,76 @@
+package gr.fletouris.stremioffline
+
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+class HttpException(val status: Int, msg: String) : Exception(msg)
+
+/** Talks the Stremio addon protocol to your other addons, plus Cinemeta for titles. */
+class AddonClient(private val cfg: Config) {
+    val ua = "StremiOffline/${BuildConfig.VERSION_NAME} (Android)"
+    val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private data class Hit(val at: Long, val value: Any)
+    private val cache = ConcurrentHashMap<String, Hit>()
+
+    fun getJson(url: String, timeoutMs: Long = 12_000): JSONObject {
+        val client = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
+        client.newCall(Request.Builder().url(url).header("User-Agent", ua).header("Accept", "application/json").build()).execute().use { r ->
+            if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code} from ${U.redact(url)}")
+            return JSONObject(r.body!!.string())
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T> cached(key: String, ttlMs: Long, fn: () -> T): T {
+        cache[key]?.let { if (System.currentTimeMillis() - it.at < ttlMs) return it.value as T }
+        val v = fn()
+        if (v != null) cache[key] = Hit(System.currentTimeMillis(), v as Any)
+        return v
+    }
+
+    fun base(manifestUrl: String) = manifestUrl.replace(Regex("/manifest\\.json(\\?.*)?$", RegexOption.IGNORE_CASE), "")
+    private fun idPart(id: String) = if (Regex("^[\\w:.-]+$").matches(id)) id else URLEncoder.encode(id, "UTF-8")
+
+    fun manifest(url: String): JSONObject = try {
+        cached("manifest:$url", 3_600_000) { getJson(url, 8_000) }
+    } catch (e: Exception) {
+        JSONObject().put("name", U.redact(url)).put("_error", e.message ?: "error")
+    }
+
+    fun streams(manifestUrl: String, type: String, id: String): List<JSONObject> {
+        val j = getJson("${base(manifestUrl)}/stream/$type/${idPart(id)}.json", cfg.sourceTimeoutMs)
+        val a = j.optJSONArray("streams") ?: JSONArray()
+        return List(a.length()) { a.getJSONObject(it) }
+    }
+
+    /** Stremio subtitles request. With the video's OpenSubtitles hash + size, addons can return subtitles made for this exact file. */
+    fun subtitles(manifestUrl: String, type: String, id: String, filename: String?, videoHash: String? = null, videoSize: Long = 0): List<JSONObject> {
+        val b = "${base(manifestUrl)}/subtitles/$type/${idPart(id)}"
+        val t = minOf(cfg.subtitleTimeoutMs, 60_000)
+        fun enc(v: String) = URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+        val extras = buildList {
+            if (!videoHash.isNullOrEmpty() && videoSize > 0) add("videoHash=$videoHash&videoSize=$videoSize" + (if (!filename.isNullOrEmpty()) "&filename=${enc(filename)}" else ""))
+            if (!filename.isNullOrEmpty()) add("filename=${enc(filename)}")
+        }
+        for (x in extras) runCatching {
+            val a = getJson("$b/$x.json", t).optJSONArray("subtitles")
+            if (a != null && a.length() > 0) return List(a.length()) { a.getJSONObject(it) }
+        }
+        val a = getJson("$b.json", t).optJSONArray("subtitles") ?: JSONArray()
+        return List(a.length()) { a.getJSONObject(it) }
+    }
+
+    fun meta(type: String, imdbId: String): JSONObject? = cached("meta:$type/$imdbId", 3_600_000) {
+        getJson("${cfg.metaUrl}/meta/$type/$imdbId.json", 10_000).optJSONObject("meta")
+    }
+}

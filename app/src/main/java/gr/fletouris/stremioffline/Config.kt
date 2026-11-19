@@ -1,0 +1,144 @@
+package gr.fletouris.stremioffline
+
+import android.content.Context
+import android.os.Environment
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Settings, stored privately in the app's files dir (addon URLs may contain personal keys). */
+class Config(private val ctx: Context) {
+    private val file = File(ctx.filesDir, "config.json")
+    var downloadDir: File = defaultDir()
+    var sourceAddons = mutableListOf<String>()
+    var subtitleAddons = mutableListOf("https://opensubtitles-v3.strem.io/manifest.json")
+    var subtitleLangs = mutableListOf("ell")
+    var maxSubsPerLang = 2
+    var maxConcurrent = 1
+    var metaUrl = "https://v3-cinemeta.strem.io"
+    var quality = "1080p"
+    var preferCompatible = true
+    var smartDownloads = true
+    var deleteWatched = false
+    var subtitleRetries = 15
+    // Stremio account (only the auth token is kept, never the password)
+    var stremioAuthKey: String? = null; private set
+    var stremioEmail: String? = null; private set
+    var lastSync = 0L; private set
+    var importedAddons = JSONArray(); private set
+    private var accountSources = mutableListOf<String>()
+    private var accountSubs = mutableListOf<String>()
+    var extraSources = mutableListOf<String>(); private set
+    var extraSubs = mutableListOf<String>(); private set
+    private var migrated = false
+    val sourceTimeoutMs = 12_000L
+    val subtitleTimeoutMs = 300_000L
+
+    init { load() }
+
+    /** /storage/emulated/0/StremiOffline when "All files access" is granted, else the app's own folder. */
+    fun defaultDir(): File {
+        val shared = File(Environment.getExternalStorageDirectory(), "StremiOffline")
+        if (hasAllFiles() && (shared.exists() || shared.mkdirs())) return shared
+        return File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "StremiOffline").apply { mkdirs() }
+    }
+
+    fun hasAllFiles(): Boolean = Environment.isExternalStorageManager()
+
+    @Synchronized fun load() {
+        val j = U.readJson(file) ?: return
+        j.str("downloadDir")?.let { downloadDir = File(it) }
+        j.optJSONArray("sourceAddons")?.let { a -> sourceAddons = MutableList(a.length()) { a.getString(it) } }
+        j.optJSONArray("subtitleAddons")?.let { a -> subtitleAddons = MutableList(a.length()) { a.getString(it) } }
+        j.optJSONArray("subtitleLangs")?.let { a -> subtitleLangs = MutableList(a.length()) { a.getString(it) } }
+        maxSubsPerLang = j.optInt("maxSubsPerLang", maxSubsPerLang)
+        maxConcurrent = j.optInt("maxConcurrent", maxConcurrent)
+        metaUrl = j.optString("metaUrl", metaUrl)
+        quality = j.optString("quality", quality)
+        preferCompatible = j.optBoolean("preferCompatible", preferCompatible)
+        smartDownloads = j.optBoolean("smartDownloads", smartDownloads)
+        deleteWatched = j.optBoolean("deleteWatched", deleteWatched)
+        stremioAuthKey = j.str("stremioAuthKey"); stremioEmail = j.str("stremioEmail"); lastSync = j.optLong("lastSync")
+        importedAddons = j.optJSONArray("importedAddons") ?: JSONArray()
+        fun l(k: String) = j.optJSONArray(k)?.let { a -> MutableList(a.length()) { a.getString(it) } }
+        accountSources = l("accountSources") ?: mutableListOf(); accountSubs = l("accountSubs") ?: mutableListOf()
+        if (j.has("extraSources")) { extraSources = l("extraSources")!!; extraSubs = l("extraSubs") ?: mutableListOf() }
+        else { extraSources = sourceAddons.toMutableList(); extraSubs = subtitleAddons.toMutableList() } // first run after upgrade
+        recompute()
+    }
+
+    /** Effective lists = imported from the Stremio account + extra links added by hand. */
+    private fun recompute() {
+        sourceAddons = (accountSources + extraSources).distinct().toMutableList()
+        val subs = (accountSubs + extraSubs).distinct().toMutableList()
+        subtitleAddons = subs.ifEmpty { mutableListOf("https://opensubtitles-v3.strem.io/manifest.json") }
+    }
+
+    @Synchronized fun setAccount(key: String, email: String) { stremioAuthKey = key; stremioEmail = email; save() }
+    @Synchronized fun clearAccount() {
+        stremioAuthKey = null; stremioEmail = null; lastSync = 0; importedAddons = JSONArray()
+        accountSources.clear(); accountSubs.clear(); recompute(); save()
+    }
+    @Synchronized fun setImported(sources: List<String>, subs: List<String>, addons: JSONArray) {
+        accountSources = sources.toMutableList(); accountSubs = subs.toMutableList(); importedAddons = addons
+        lastSync = System.currentTimeMillis(); recompute(); save()
+    }
+
+    /** Re-evaluate the folder after the user grants storage access. */
+    @Synchronized fun refreshDir() {
+        val shared = File(Environment.getExternalStorageDirectory(), "StremiOffline")
+        if (hasAllFiles() && !downloadDir.absolutePath.startsWith(shared.absolutePath) && downloadDir.absolutePath.contains("/Android/data/")) {
+            downloadDir = defaultDir(); save()
+        }
+    }
+
+    @Synchronized fun toJson(): JSONObject = JSONObject().apply {
+        put("downloadDir", downloadDir.absolutePath)
+        put("sourceAddons", JSONArray(sourceAddons))
+        put("subtitleAddons", JSONArray(subtitleAddons))
+        put("subtitleLangs", JSONArray(subtitleLangs))
+        put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
+        put("metaUrl", metaUrl); put("quality", quality)
+        put("preferCompatible", preferCompatible); put("smartDownloads", smartDownloads); put("deleteWatched", deleteWatched)
+        put("stremioAuthKey", stremioAuthKey ?: JSONObject.NULL); put("stremioEmail", stremioEmail ?: JSONObject.NULL); put("lastSync", lastSync)
+        put("importedAddons", importedAddons); put("accountSources", JSONArray(accountSources)); put("accountSubs", JSONArray(accountSubs))
+        put("extraSources", JSONArray(extraSources)); put("extraSubs", JSONArray(extraSubs))
+    }
+
+    /** What the UI may see (no auth token). */
+    @Synchronized fun publicJson(): JSONObject = toJson().apply { remove("stremioAuthKey"); put("signedIn", stremioAuthKey != null) }
+
+    @Synchronized fun save() = U.writeAtomic(file, toJson().toString(2))
+
+    private fun list(v: Any?): List<String> = when (v) {
+        is JSONArray -> List(v.length()) { v.optString(it) }
+        null -> emptyList()
+        else -> v.toString().split(Regex("[\\n,]+"))
+    }
+
+    fun normalizeAddon(u: String): String? {
+        var s = u.trim()
+        if (s.isEmpty()) return null
+        s = s.replace(Regex("^stremio://", RegexOption.IGNORE_CASE), "https://")
+        if (!Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(s)) return null
+        s = s.trimEnd('/')
+        if (!Regex("/manifest\\.json(\\?.*)?$", RegexOption.IGNORE_CASE).containsMatchIn(s)) s += "/manifest.json"
+        return s
+    }
+
+    @Synchronized fun update(p: JSONObject) {
+        if (p.has("extraSources")) extraSources = list(p.get("extraSources")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
+        if (p.has("extraSubs")) extraSubs = list(p.get("extraSubs")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
+        if (p.has("sourceAddons")) extraSources = list(p.get("sourceAddons")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
+        if (p.has("subtitleAddons")) extraSubs = list(p.get("subtitleAddons")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
+        recompute()
+        if (p.has("subtitleLangs")) subtitleLangs = list(p.get("subtitleLangs")).map { U.normLang(it) }.filter { it != "und" }.distinct().toMutableList().ifEmpty { mutableListOf("ell") }
+        if (p.has("maxSubsPerLang")) maxSubsPerLang = p.optInt("maxSubsPerLang", 2).coerceIn(1, 5)
+        if (p.has("maxConcurrent")) maxConcurrent = p.optInt("maxConcurrent", 1).coerceIn(1, 4)
+        if (p.has("quality") && p.optString("quality") in U.RES) quality = p.optString("quality")
+        if (p.has("preferCompatible")) preferCompatible = p.optBoolean("preferCompatible")
+        if (p.has("smartDownloads")) smartDownloads = p.optBoolean("smartDownloads")
+        if (p.has("deleteWatched")) deleteWatched = p.optBoolean("deleteWatched")
+        save()
+    }
+}

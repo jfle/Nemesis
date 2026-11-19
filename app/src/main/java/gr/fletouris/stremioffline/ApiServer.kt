@@ -1,0 +1,160 @@
+package gr.fletouris.stremioffline
+
+import android.content.Context
+import android.os.StatFs
+import fi.iki.elonen.NanoHTTPD
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.net.URLDecoder
+
+/** Local HTTP API for the app's screens (WebView). Bound to 127.0.0.1 only. */
+class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", port) {
+
+    private fun json(o: Any, status: Response.Status = Response.Status.OK): Response =
+        newFixedLengthResponse(status, "application/json; charset=utf-8", o.toString()).apply { addHeader("Cache-Control", "no-store") }
+
+    private fun err(code: Int, msg: String): Response {
+        val st = Response.Status.lookup(code) ?: Response.Status.INTERNAL_ERROR
+        return json(JSONObject().put("error", msg), st)
+    }
+
+    private val MIME = mapOf("html" to "text/html; charset=utf-8", "js" to "text/javascript; charset=utf-8", "css" to "text/css; charset=utf-8",
+        "png" to "image/png", "jpg" to "image/jpeg", "webmanifest" to "application/manifest+json", "svg" to "image/svg+xml")
+
+    private fun asset(path: String): Response = try {
+        val bytes = ctx.assets.open("web/$path").use { it.readBytes() }
+        newFixedLengthResponse(Response.Status.OK, MIME[U.ext(path)] ?: "application/octet-stream", bytes.inputStream(), bytes.size.toLong())
+            .apply { addHeader("Cache-Control", "no-cache") }
+    } catch (_: Exception) { err(404, "Not found") }
+
+    private fun file(f: File, session: IHTTPSession): Response {
+        if (!f.isFile) return err(404, "Not found")
+        val size = f.length()
+        val mime = when (U.ext(f.name)) { "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "mp4", "m4v" -> "video/mp4"; "mkv" -> "video/x-matroska"; "srt" -> "application/x-subrip"; else -> "application/octet-stream" }
+        val range = session.headers["range"]
+        val m = range?.let { Regex("bytes=(\\d*)-(\\d*)").find(it) }
+        if (m != null) {
+            var start = m.groupValues[1].toLongOrNull() ?: 0; var end = m.groupValues[2].toLongOrNull() ?: (size - 1)
+            if (m.groupValues[1].isEmpty() && m.groupValues[2].isNotEmpty()) { start = maxOf(0, size - m.groupValues[2].toLong()); end = size - 1 }
+            end = minOf(end, size - 1)
+            if (start >= size || start > end) return newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, mime, "").apply { addHeader("Content-Range", "bytes */$size") }
+            val ins = FileInputStream(f); ins.skip(start)
+            return newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, mime, ins, end - start + 1).apply {
+                addHeader("Content-Range", "bytes $start-$end/$size"); addHeader("Accept-Ranges", "bytes")
+            }
+        }
+        return newFixedLengthResponse(Response.Status.OK, mime, FileInputStream(f), size).apply { addHeader("Accept-Ranges", "bytes"); addHeader("Cache-Control", "max-age=3600") }
+    }
+
+    override fun serve(session: IHTTPSession): Response = try {
+        route(session)
+    } catch (e: ApiError) { err(e.status, e.message ?: "error") }
+    catch (e: HttpException) { err(502, e.message ?: "error") }
+    catch (e: IllegalArgumentException) { err(400, e.message ?: "error") }
+    catch (e: Exception) { err(500, e.message ?: e.javaClass.simpleName) }
+
+    private fun body(session: IHTTPSession): JSONObject {
+        val len = session.headers["content-length"]?.toIntOrNull() ?: 0
+        if (len <= 0) return JSONObject()
+        val buf = ByteArray(minOf(len, 256 * 1024))
+        var read = 0
+        while (read < buf.size) { val n = session.inputStream.read(buf, read, buf.size - read); if (n < 0) break; read += n }
+        return runCatching { JSONObject(String(buf, 0, read, Charsets.UTF_8)) }.getOrDefault(JSONObject())
+    }
+
+    private fun checkPost(session: IHTTPSession) {
+        if (session.headers["x-stremioffline"] != "1") throw ApiError(403, "Forbidden")
+        val origin = session.headers["origin"]
+        if (origin != null && origin != "null" && !origin.endsWith("//127.0.0.1:${Core.PORT}") && !origin.endsWith("//localhost:${Core.PORT}")) throw ApiError(403, "Forbidden origin")
+    }
+
+    private fun libraryState(): JSONObject {
+        val c = Core.cfg
+        val dir = c.downloadDir.apply { mkdirs() }
+        val disk = runCatching { StatFs(dir.absolutePath).let { JSONObject().put("free", it.availableBytes).put("total", it.totalBytes) } }.getOrNull()
+        return JSONObject().put("library", Core.library.summary()).put("jobs", Core.dl.list()).put("progress", Core.progress.all())
+            .put("notices", Core.dl.notices()).put("disk", disk ?: JSONObject.NULL).put("downloadDir", dir.absolutePath)
+            .put("settings", JSONObject().put("quality", c.quality).put("smartDownloads", c.smartDownloads).put("deleteWatched", c.deleteWatched)
+                .put("preferCompatible", c.preferCompatible).put("hasSources", c.sourceAddons.isNotEmpty()).put("signedIn", c.stremioAuthKey != null).put("stremioEmail", c.stremioEmail ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
+    }
+
+    private fun route(s: IHTTPSession): Response {
+        val p = s.uri
+        val get = s.method == Method.GET || s.method == Method.HEAD
+        if (get) {
+            when {
+                p == "/" || p == "/index.html" -> return asset("index.html")
+                p in listOf("/app.js", "/app.css", "/icon-192.png", "/icon-512.png") -> return asset(p.drop(1))
+                p == "/api/library" -> return json(libraryState())
+                p == "/api/config" -> return json(Core.cfg.publicJson())
+                p == "/api/discover" -> return json(JSONObject().put("rows", Core.browse.discover()))
+                p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
+            }
+            Regex("^/api/title/(movie|series)/(tt\\d+)$").find(p)?.let { return json(Core.browse.title(it.groupValues[1], it.groupValues[2])) }
+            Regex("^/api/streams/(movie|series)/([\\w:]+)$").find(p)?.let { return json(Core.browse.streams(it.groupValues[1], it.groupValues[2])) }
+            Regex("^/art/(tt\\d+)/(poster|background)\\.jpg$").find(p)?.let {
+                val t = Core.library.title(it.groupValues[1]) ?: return err(404, "Not found")
+                return file(File(t.dir, "${it.groupValues[2]}.jpg"), s)
+            }
+            if (p.startsWith("/media/")) {
+                val root = Core.cfg.downloadDir
+                val rel = p.removePrefix("/media/").split('/').joinToString("/") { URLDecoder.decode(it, "UTF-8") }
+                val f = File(root, rel)
+                if (!U.isInside(root, f)) return err(403, "Forbidden")
+                return file(f, s)
+            }
+            return err(404, "Not found")
+        }
+        if (s.method != Method.POST) return err(405, "Method not allowed")
+        checkPost(s)
+        val b = body(s)
+        when (p) {
+            "/api/get" -> {
+                val type = if (b.optString("type") == "series") "series" else "movie"
+                val id = b.optString("id")
+                if (!Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) throw ApiError(400, "Bad id")
+                val cid = b.str("cid")
+                return if (cid != null) {
+                    val c = Core.cands.get(cid) ?: throw ApiError(410, "Stream link expired, reopen the title")
+                    json(JSONObject().put("ok", true).put("already", Core.dl.enqueue(c) ?: JSONObject.NULL))
+                } else json(Core.browse.downloadAuto(type, id))
+            }
+            "/api/get-season" -> return json(Core.browse.downloadSeason(b.optString("imdbId"), b.optInt("season")))
+            "/api/progress" -> return json(Core.progress.set(b.optString("id"), b.optDouble("pos", 0.0), b.optDouble("dur", 0.0)))
+            "/api/config" -> { Core.cfg.update(b); Core.library.invalidate(); return json(Core.cfg.publicJson()) }
+            "/api/stremio/login" -> return json(Core.account.login(b.optString("email"), b.optString("password")))
+            "/api/stremio/sync" -> return json(Core.account.sync())
+            "/api/stremio/logout" -> { Core.account.logout(); return json(JSONObject().put("ok", true)) }
+            "/api/test-addons" -> {
+                val urls = b.optJSONArray("urls") ?: JSONArray()
+                val out = JSONArray()
+                for (i in 0 until minOf(20, urls.length())) {
+                    val u = Core.cfg.normalizeAddon(urls.optString(i)) ?: continue
+                    val m = Core.client.manifest(u)
+                    if (m.has("_error")) out.put(JSONObject().put("ok", false).put("name", U.redact(u)).put("detail", m.optString("_error")))
+                    else {
+                        val res = m.optJSONArray("resources") ?: JSONArray()
+                        val names = (0 until res.length()).map { res.opt(it).let { r -> if (r is JSONObject) r.optString("name") else r.toString() } }
+                        out.put(JSONObject().put("ok", true).put("name", m.optString("name", U.redact(u))).put("detail", "provides: ${names.joinToString(", ")}"))
+                    }
+                }
+                return json(JSONObject().put("results", out))
+            }
+            "/api/clear-finished" -> { Core.dl.clearFinished(); return json(JSONObject().put("ok", true)) }
+            "/api/library/delete" -> {
+                val id = b.optString("stremioId")
+                if (Core.dl.activeFor(id) != null) throw ApiError(409, "It is still downloading — cancel it first.")
+                Core.library.delete(id); return json(JSONObject().put("ok", true))
+            }
+            "/api/library/subsync" -> { Core.dl.refreshSubs(b.optString("stremioId")); return json(JSONObject().put("ok", true)) }
+            "/api/library/subs" -> { Core.dl.refreshSubs(b.optString("stremioId")); return json(JSONObject().put("ok", true)) }
+        }
+        Regex("^/api/jobs/([a-f0-9]+)/(pause|resume|cancel)$").find(p)?.let {
+            when (it.groupValues[2]) { "pause" -> Core.dl.pause(it.groupValues[1]); "resume" -> Core.dl.resume(it.groupValues[1]); else -> Core.dl.cancel(it.groupValues[1]) }
+            return json(JSONObject().put("ok", true))
+        }
+        return err(404, "Unknown API route")
+    }
+}

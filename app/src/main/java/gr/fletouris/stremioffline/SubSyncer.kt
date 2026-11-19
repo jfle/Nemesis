@@ -1,0 +1,207 @@
+package gr.fletouris.stremioffline
+
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.util.Log
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * After a download: asks the subtitle addons again with the file's OpenSubtitles hash, then checks every
+ * subtitle in the wanted languages against a timing reference and fixes offset / frame-rate problems.
+ *
+ * Reference, best first: a text subtitle track inside the MKV → an English subtitle the addons matched to this
+ * file (agreed by ≥2 sources when possible) → just the video length.
+ * Results go to "<video base>.subsync.json"; the best subtitle per language becomes "<base>.<lang>.srt".
+ */
+class SubSyncer(private val cfg: Config, private val subs: Subtitles, private val library: Library) {
+    private val running = ConcurrentHashMap.newKeySet<String>()
+    private val again = ConcurrentHashMap.newKeySet<String>()
+
+    data class Media(val durationMs: Long, val fps: Double?, val mkv: MkvInfo?)
+
+    fun probe(video: File): Media {
+        var mkv: MkvInfo? = null
+        if (Mkv.isMkv(video)) mkv = runCatching { Mkv.read(video, true) }.getOrNull()
+        var dur = mkv?.durationMs ?: 0L
+        var fps = mkv?.fps
+        if (dur <= 0) runCatching {
+            val r = MediaMetadataRetriever()
+            try { r.setDataSource(video.absolutePath); dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0 } finally { r.release() }
+        }
+        if (fps == null) runCatching {
+            val ex = MediaExtractor()
+            try {
+                ex.setDataSource(video.absolutePath)
+                for (i in 0 until ex.trackCount) {
+                    val f = ex.getTrackFormat(i)
+                    if (f.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true && f.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                        fps = runCatching { f.getFloat(MediaFormat.KEY_FRAME_RATE).toDouble() }.getOrElse { f.getInteger(MediaFormat.KEY_FRAME_RATE).toDouble() }
+                        break
+                    }
+                }
+            } finally { ex.release() }
+        }
+        return Media(dur, fps, mkv)
+    }
+
+    private fun sha(t: String) = MessageDigest.getInstance("SHA-1").digest(t.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+
+    private fun englishReference(urls: List<String>, durMs: Long): Pair<List<Cue>, String>? {
+        val c = urls.take(4).mapNotNull { u -> subs.downloadText(u, "eng")?.let { SubText.parse(it) } }
+            .filter { it.size >= 50 && (durMs <= 0 || SyncEngine.durationOnly(it, durMs).status == "lengthok") }
+        if (c.isEmpty()) return null
+        if (c.size == 1) return c[0] to "English subtitle for this file"
+        val agree = IntArray(c.size)
+        for (i in c.indices) for (j in i + 1 until c.size) {
+            val f = Aligner.align(c[i], c[j])
+            if (f.conf > 0.5 && abs(f.a - 1) < 1e-4 && abs(f.b) < 300) { agree[i]++; agree[j]++ }
+        }
+        val best = c.indices.maxByOrNull { agree[it] * 10 - it }!!
+        return c[best] to (if (agree[best] > 0) "English subtitles for this file" else "English subtitle for this file")
+    }
+
+    private val RANK = mapOf("embedded" to 0, "ok" to 1, "synced" to 2, "fps" to 3, "lengthok" to 4, "unverified" to 6, "rejected" to 9)
+    private fun rank(v: SyncVerdict) = (RANK[v.status] ?: 7) + (if (v.status == "fps" && v.reference == null) 2 else 0)
+
+    private class Entry(val file: File?, val cues: List<Cue>, var verdict: SyncVerdict, val source: String, val n: Int, val partial: Int? = null) {
+        val textKey by lazy { cues.joinToString("\u0001") { SubText.cleanText(it.text).trim() }.hashCode() }
+    }
+
+    /** Runs the whole pass; returns the record written (or null if a pass for this file is already running → re-run queued). */
+    fun process(type: String, stremioId: String, video: File, filename: String?, fetch: Boolean = true): JSONObject? {
+        val key = video.absolutePath
+        if (!running.add(key)) { again += key; return null }
+        try {
+            var rec: JSONObject
+            do { again.remove(key); rec = pass(type, stremioId, video, filename, fetch) } while (again.remove(key))
+            return rec
+        } finally { running.remove(key); library.invalidate() }
+    }
+
+    private fun pass(type: String, stremioId: String, video: File, filename: String?, fetch: Boolean): JSONObject {
+        val t0 = System.currentTimeMillis()
+        val dir = video.parentFile!!; val base = video.nameWithoutExtension
+        val recFile = File(dir, "$base.subsync.json")
+        val old = U.readJson(recFile)?.optJSONObject("files") ?: JSONObject()
+        val oldBySha = HashMap<String, JSONObject>()
+        old.keys().forEach { k -> old.optJSONObject(k)?.let { o -> o.optString("sha").takeIf { it.isNotEmpty() }?.let { oldBySha[it] = o } } }
+
+        val media = probe(video)
+        val hash = runCatching { OsHash.of(video) }.getOrNull()
+        var refs: List<String> = emptyList()
+        var translating = 0
+        var fetchErr: String? = null
+        if (fetch) runCatching {
+            val r = subs.fetchFor(type, stremioId, dir, base, filename, hash, video.length(), extraSlots = 2)
+            refs = r.refs; translating = r.translating
+            if (r.errors.isNotEmpty() && r.found == 0) fetchErr = r.errors[0]
+        }.onFailure { fetchErr = it.message }
+
+        // Reference
+        val embRef = media.mkv?.let { Mkv.referenceTrack(it) }
+        val ref: Pair<List<Cue>, String>? = embRef?.let { it.cues to "the subtitle track inside the video" } ?: englishReference(refs, media.durationMs)
+
+        val wanted = cfg.subtitleLangs.toList()
+        val files = JSONObject()
+        val changed = mutableListOf<String>()
+        val dropped = org.json.JSONArray()
+        for (lang in wanted) {
+            val code = U.lang2(lang)
+            val entries = ArrayList<Entry>()
+            val seen = HashSet<String>()
+            // embedded tracks in this language are perfect by definition
+            media.mkv?.textTracks?.filter { U.normLang(it.lang.substringBefore('-')) == lang && !it.forced && it.cues.size >= 5 }?.forEach {
+                if (seen.add(sha(SubText.toSrt(it.cues)))) entries += Entry(null, it.cues, SyncVerdict("embedded", conf = 1.0, note = "From the video file"), "embedded", 0)
+            }
+            val current = dir.listFiles()?.filter { f -> U.isSub(f.name) && f.name.startsWith("$base.") && run {
+                val mid = f.name.substring(base.length + 1).substringBefore('.')
+                U.normLang(mid) == lang || (mid.isEmpty() && lang == wanted.first())
+            } }?.sortedBy { it.name } ?: emptyList()
+            for ((i, f) in current.withIndex()) {
+                val raw = runCatching { SubText.parse(f.readText()) }.getOrDefault(emptyList())
+                val cues = SubText.stripProgress(raw)
+                val s = sha(SubText.toSrt(cues))
+                if (!seen.add(s)) { f.delete(); continue }           // duplicate of an embedded/other track
+                val prev = oldBySha[s]
+                val partial = SubText.translationProgress(raw)?.takeIf { it < 100 } ?: prev?.optInt("partial")?.takeIf { it in 1..99 }
+                var v = if (ref != null) SyncEngine.withReference(cues, ref.first, ref.second, media.durationMs) else SyncEngine.durationOnly(cues, media.durationMs)
+                // a file we already corrected re-checks as "ok": keep showing what was fixed
+                if (prev != null && prev.optString("status") in setOf("synced", "fps", "embedded") && v.status in setOf("ok", "lengthok"))
+                    v = SyncVerdict(prev.optString("status"), prev.optDouble("a", 1.0), prev.optLong("b"), max(v.conf, prev.optDouble("conf", 0.0)),
+                        prev.str("reference"), prev.optString("note"))
+                        .copy(status = "kept:" + prev.optString("status"))
+                entries += Entry(f, cues, v, "addon", i, partial)
+            }
+            if (entries.isEmpty()) continue
+            val good = entries.any { it.verdict.status != "rejected" }
+            val complete = entries.any { it.verdict.status != "rejected" && it.partial == null }
+            val sorted = entries.filter { !(good && it.verdict.status == "rejected") && !(complete && it.partial != null) }
+                .sortedWith(compareBy<Entry>({ rank(it.verdict.copy(status = it.verdict.status.removePrefix("kept:"))) + (if (it.partial != null) 5 else 0) }, { -it.verdict.conf }, { it.n }))
+            // drop near-duplicates (same lines, same timing after correction)
+            val keep = ArrayList<Entry>()
+            for (e in sorted) {
+                val fixed = if (e.verdict.status.startsWith("kept:")) e.cues else e.verdict.apply(e.cues)
+                val dup = keep.any { k ->
+                    if (k.textKey != e.textKey) return@any false
+                    val kf = if (k.verdict.status.startsWith("kept:")) k.cues else k.verdict.apply(k.cues)
+                    kf.size == fixed.size && kf.zip(fixed).map { abs(it.first.start - it.second.start) }.average() < 250
+                }
+                if (dup) dropped.put(JSONObject().put("file", e.file?.name).put("why", "duplicate").put("status", e.verdict.status.removePrefix("kept:")).put("note", e.verdict.note))
+                else if (keep.size > max(cfg.maxSubsPerLang, 2)) dropped.put(JSONObject().put("file", e.file?.name).put("why", "extra"))
+                else keep += e
+            }
+            entries.filter { it !in sorted }.forEach { e -> dropped.put(JSONObject().put("file", e.file?.name).put("why", if (e.partial != null) "unfinished translation" else "wrong version").put("note", e.verdict.note)) }
+            // write corrected/normalised copies to temp names, then swap into place
+            val temps = keep.mapIndexed { i, e ->
+                val out = SubText.toSrt(if (e.verdict.status.startsWith("kept:")) e.cues else e.verdict.apply(e.cues))
+                val tmp = File(dir, "$base.$code.sync$i.tmp"); tmp.writeText(out, Charsets.UTF_8)
+                Triple(tmp, out, e)
+            }
+            entries.forEach { e ->
+                if (e.verdict.status == "rejected" && temps.none { it.third === e }) Log.i("SubSync", "dropped ${e.file?.name}: ${e.verdict.note}")
+                e.file?.delete()
+            }
+            for ((i, t) in temps.withIndex()) {
+                val (tmp, out, e) = t
+                val name = if (i == 0) "$base.$code.srt" else "$base.$code.${i + 1}.srt"
+                val dst = File(dir, name); dst.delete(); tmp.renameTo(dst)
+                val v = e.verdict.copy(status = e.verdict.status.removePrefix("kept:"))
+                if (v.changes && !e.verdict.status.startsWith("kept:")) changed += v.note
+                files.put(name, JSONObject().put("status", v.status).put("note", v.note).put("a", v.a).put("b", v.b)
+                    .put("conf", "%.2f".format(v.conf).toDouble()).put("reference", v.reference ?: JSONObject.NULL)
+                    .put("source", e.source).put("sha", sha(out)).put("lang", lang).put("partial", e.partial ?: JSONObject.NULL))
+                if (i == 0 && e.partial != null) translating = max(translating, e.partial)
+            }
+        }
+        val rec = JSONObject().put("checkedAt", System.currentTimeMillis()).put("tookMs", System.currentTimeMillis() - t0)
+            .put("videoHash", hash ?: JSONObject.NULL).put("durationMs", media.durationMs).put("fps", media.fps ?: JSONObject.NULL)
+            .put("reference", ref?.second ?: JSONObject.NULL).put("files", files).put("changed", org.json.JSONArray(changed)).put("dropped", dropped)
+            .put("fetchError", fetchErr ?: JSONObject.NULL).put("translating", translating)
+        U.writeAtomic(recFile, rec.toString(2))
+        return rec
+    }
+
+    companion object {
+        /** Short label for the UI/player: "Synced to video", "Auto-synced −2.1 s", … */
+        fun badge(o: JSONObject?): String? {
+            o ?: return null
+            if (o.optInt("partial") in 1..99) return "AI translation ${o.optInt("partial")}% done"
+            return when (o.optString("status")) {
+                "embedded" -> "From the video file"
+                "ok" -> "Verified in sync"
+                "synced" -> "Auto-synced " + "%+.1f s".format(o.optLong("b") / 1000.0).replace("-", "−")
+                "fps" -> o.optString("note").substringBefore(" (").substringBefore(",").ifEmpty { "Frame rate fixed" }
+                "lengthok" -> "Length matches"
+                "unverified" -> "Not verified"
+                "rejected" -> "Probably wrong version"
+                else -> null
+            }
+        }
+    }
+}

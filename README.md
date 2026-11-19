@@ -1,0 +1,48 @@
+# StremiOffline for Android
+
+A native Android app that gives your Stremio sources a **Netflix-style offline mode**. You download movies and episodes with Greek subtitles, then watch them anywhere without internet.
+
+No Termux and no command line: install the APK and open the app.
+
+## Features
+- **Downloads tab:** your offline library as posters, with progress, resume bars, a storage bar and Smart Downloads.
+- **Search tab:** popular rows and search (Cinemeta). Title pages have a **Download** button, a season picker, **Download season**, and download icons per episode.
+- **Automatic quality:** *Standard* (720p), *Higher* (1080p) or *Best* (4K). It understands AIOStreams' 4K UHD / QHD / FHD / HD badges and avoids VC-1, REMUX and (optionally) HEVC and DTS. You can also use **Choose quality** to pick a specific stream from your source addons.
+- **Background downloads:** a foreground service with a progress notification keeps them going with the screen off. They resume after network drops, retry, and check free space first.
+- **Greek subtitles:** fetched from your subtitle addons (OpenSubtitles v3, AI-Greek-Subs, …). They're stored as UTF-8 `.el.srt` next to the video, and Windows-1253 / ISO-8859-7 files are converted. If an AI addon is still translating, the app checks again every minute.
+- **Subtitle sync (2.2):** after each download the app asks the subtitle addons again with the file's OpenSubtitles hash and size, then checks every Greek subtitle against a timing reference: a text track inside the MKV, or English subtitles matched to the same file (two agreeing when possible). Offsets and frame-rate stretches (25↔23.976/24, 29.97…) are corrected automatically. Without a reference, the subtitle's length is checked against the video. Wrong versions and unfinished AI translations are dropped, and the best subtitle becomes the default. Badges show the result: *Verified in sync*, *Auto-synced −2.5 s*, *Frame rate fixed 25→24 fps*, *Length matches*.
+- **Native ExoPlayer:** plays MKV, MP4 and HEVC/H.264, with Greek subtitles on by default, resume, and a **Next episode** button. The **CC Subtitles** button picks between Greek versions and nudges timing by ±0.5 s. Both are remembered per title.
+- **Smart Downloads:** finish an episode and the next one downloads. Optionally, the watched episode is deleted.
+
+## Install
+1. Copy `StremiOffline-2.2.2.apk` to the tablet and open it, or run `adb install StremiOffline-2.2.2.apk`.
+2. Open **StremiOffline** and allow **All files access** when asked. That puts downloads in *Internal storage › StremiOffline*.
+3. Go to **Settings › Stremio account & sources** and tap **Sign in with Stremio**. Your installed addons are imported automatically:
+   - stream addons (e.g. **AIOStreams**) become download sources
+   - subtitle addons (e.g. **AI-Greek-Subs**, OpenSubtitles) provide Greek subtitles, with Greek-specific ones asked first
+
+   The list re-syncs every time the app starts. Only Stremio's sign-in token is stored, never your password. Under *Extra links* you can add addons that aren't in your Stremio account.
+
+## Storage layout (shared with the earlier Termux version)
+```
+StremiOffline/
+├── Movies/Inception (2010)/Inception (2010).mkv, .el.srt, poster.jpg, background.jpg, info.json
+└── Series/Breaking Bad (2008)/info.json, poster.jpg
+    └── Season 01/Breaking Bad - S01E01 - Pilot.mkv, .el.srt, .thumb.jpg
+```
+
+## Build
+JDK 17+ and Android SDK (platform 36). Create `local.properties` with `sdk.dir=/path/to/android-sdk`, then:
+```
+./gradlew assembleDebug        # → app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest    # subtitle sync engine tests (parsing, hash, MKV tracks, alignment)
+```
+
+## How it works
+- `Core.kt` holds the app-wide services. `ApiServer.kt` is a local HTTP API on `127.0.0.1:7700` (NanoHTTPD) that serves the UI in `assets/web/`.
+- `Downloader.kt` handles the queue, resumable OkHttp downloads, the candidates store and watch progress. `DownloadService.kt` keeps downloads alive in the background.
+- `Library.kt` indexes the folders on disk. `Subtitles.kt` handles subtitle addons and encodings. `Browse.kt` handles Cinemeta, streams and the automatic quality pick.
+- `SubSync.kt` is the pure-Kotlin sync engine (SRT/VTT/ASS, OpenSubtitles hash, Matroska text-track reader, offset + frame-rate alignment). `SubSyncer.kt` runs it after downloads and writes `<video>.subsync.json`.
+- `MainActivity.kt` shows the UI in a WebView. `PlayerActivity.kt` is the Media3 ExoPlayer player.
+
+Stremio itself can't install this as an addon: Stremio 2.x only accepts HTTPS addons with a publicly trusted certificate, and that can't exist for 127.0.0.1.

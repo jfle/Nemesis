@@ -1,0 +1,519 @@
+'use strict';
+/* StremiOffline app — Netflix-style offline mode. Plain JS, no build step. */
+
+const APP = !!window.Android; // running inside the StremiOffline Android app
+// ---------------------------------------------------------------- helpers
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => { if (!n && n !== 0) return ''; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return `${n.toFixed(n >= 100 || i < 2 ? 0 : 1)} ${u[i]}`; };
+const code = (s, e) => `S${String(s).padStart(2, '0')}E${String(e).padStart(2, '0')}`;
+const mediaUrl = (rel) => `/media/${rel.split('/').map(encodeURIComponent).join('/')}`;
+const vttUrl = (rel) => `/vtt/${rel.split('/').map(encodeURIComponent).join('/')}`;
+const LANGS = { ell: 'Ελληνικά', eng: 'English' };
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-StremiOffline': '1' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+
+const ICON = {
+  cc: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10.5 10.2a2.3 2.3 0 1 0 0 3.6M17 10.2a2.3 2.3 0 1 0 0 3.6"/></svg>',
+  down: '<svg viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>',
+  ok: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  err: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke="none"/></svg>',
+  chev: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  spark: '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  hd: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9v6M7 12h3M10 9v6M14 9v6h1.5a3 3 0 000-6z"/></svg>',
+  vlc: '<svg viewBox="0 0 24 24"><path d="M12 3l7 17H5z"/><path d="M8 13h8"/></svg>',
+};
+
+function ring(pct, state) {
+  const C = 2 * Math.PI * 12;
+  if (state === 'queued') return `<svg class="ring spin" viewBox="0 0 30 30"><circle class="bg" cx="15" cy="15" r="12"/><circle class="fg" cx="15" cy="15" r="12" stroke-dasharray="${C}" stroke-dashoffset="${C * 0.75}"/></svg>`;
+  return `<svg class="ring" viewBox="0 0 30 30"><circle class="bg" cx="15" cy="15" r="12"/><circle class="fg" cx="15" cy="15" r="12" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - (pct || 0) / 100)}"/></svg><span class="pct">${state === 'paused' ? '❚❚' : ''}</span>`;
+}
+
+function dlIcon(d) {
+  const s = (d && d.state) || 'none';
+  if (s === 'downloaded') return `<span class="dl done" title="Downloaded">${ICON.check}</span>`;
+  if (s === 'downloading' || s === 'queued' || s === 'paused') return `<span class="dl" title="${s} ${d.pct || 0}%">${ring(d.pct, s)}</span>`;
+  if (s === 'error') return `<span class="dl err" title="${esc(d.error)}">${ICON.err}</span>`;
+  return `<span class="dl" title="Download">${ICON.down}</span>`;
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3000);
+}
+
+function sheet(html) {
+  $('#sheet').innerHTML = `<div class="grab"></div>${html}`;
+  $('#sheet').hidden = false; $('#sheet-backdrop').hidden = false;
+}
+function closeSheet() { $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true; }
+$('#sheet-backdrop').onclick = closeSheet;
+
+// ---------------------------------------------------------------- state
+let LIB = null; // /api/library
+let pollTimer = null;
+async function loadLibrary() { LIB = await api('/api/library'); return LIB; }
+function progressOf(id) { return (LIB && LIB.progress && LIB.progress[id]) || null; }
+function findLocal(id) {
+  if (!LIB) return null;
+  const [imdb, s, e] = id.split(':');
+  const t = LIB.library.find((x) => x.id === imdb);
+  if (!t) return null;
+  if (s === undefined) return t.type === 'movie' ? { title: t, item: t } : null;
+  const ep = (t.episodes || []).find((x) => x.season === +s && x.episode === +e);
+  return ep ? { title: t, item: ep } : null;
+}
+
+// ---------------------------------------------------------------- router
+const routes = [];
+const route = (re, fn) => routes.push([re, fn]);
+async function render() {
+  clearInterval(pollTimer);
+  const h = location.hash.replace(/^#/, '') || '/downloads';
+  document.body.classList.toggle('playing', h.startsWith('/play/'));
+  const tab = h.split('/')[1];
+  document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab || (tab === 'title' && a.dataset.tab === 'search')));
+  for (const [re, fn] of routes) {
+    const m = h.match(re);
+    if (m) { try { await fn(...m.slice(1).map(decodeURIComponent)); } catch (e) { $('#app').innerHTML = `<div class="page"><div class="empty"><h2>Something went wrong</h2><p class="muted">${esc(e.message)}</p></div></div>`; } return; }
+  }
+  location.hash = '#/downloads';
+}
+window.addEventListener('hashchange', render);
+
+// ---------------------------------------------------------------- Downloads tab
+route(/^\/downloads$/, async () => {
+  await loadLibrary();
+  drawDownloads();
+  pollTimer = setInterval(async () => { await loadLibrary(); if (location.hash.startsWith('#/downloads')) drawDownloads(); }, 2000);
+});
+
+function drawDownloads() {
+  const { library, jobs, disk, settings } = LIB;
+  const active = jobs.filter((j) => ['downloading', 'queued', 'paused', 'error'].includes(j.status));
+  const mine = library.reduce((n, t) => n + (t.size || 0), 0);
+  let html = `<div class="top"><h1>Downloads</h1></div><div class="page">`;
+  if (APP && !settings.allFiles) html += `<button class="smart" style="width:100%;text-align:left;border:0" onclick="window.Android.requestStorage()">${ICON.err}<div style="flex:1"><b>Allow file access</b><div class="muted small">So downloads go to Internal storage › StremiOffline. Currently: ${esc(LIB.downloadDir)}</div></div>${ICON.chev}</button>`;
+  if (!settings.hasSources) html += `<a class="smart" href="#/sources">${ICON.err}<div style="flex:1"><b>Sign in with Stremio</b><div class="muted small">Import your addons (AIOStreams, AI-Greek-Subs…) to start downloading.</div></div>${ICON.chev}</a>`;
+  html += `<a class="smart" href="#/settings">${ICON.spark}<div style="flex:1"><b>Smart Downloads</b> <span class="muted small">${settings.smartDownloads ? 'ON' : 'OFF'}</span><div class="muted small">${settings.smartDownloads ? 'Finish an episode and the next one downloads automatically.' : 'Turn on to download the next episode automatically.'}</div></div>${ICON.chev}</a>`;
+
+  if (active.length) {
+    html += `<div class="section-title">Downloading</div>`;
+    for (const j of active) {
+      const pct = j.total ? Math.floor((j.bytes / j.total) * 100) : 0;
+      const st = j.status === 'error' ? `<span style="color:var(--red)">${esc(j.error || 'Failed')}</span>`
+        : j.status === 'queued' ? 'Waiting…' : j.status === 'paused' ? `Paused · ${pct}%`
+          : `${pct}% · ${fmt(j.bytes)} of ${fmt(j.total)}${j.speed ? ` · ${fmt(j.speed)}/s` : ''}`;
+      html += `<div class="item" data-job="${j.id}" data-status="${j.status}"><div class="info"><div class="name">${esc(j.name)}</div><div class="muted small">${st}</div>${j.status !== 'error' ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>${dlIcon({ state: j.status === 'error' ? 'error' : j.status, pct, error: j.error })}</div>`;
+    }
+  }
+
+  if (!library.length && !active.length) {
+    html += `<div class="empty"><div class="big">${ICON.down}</div><h2>Movies and series you download appear here.</h2><p class="muted">Download with Greek subtitles and watch without internet.</p><a class="btn white" style="margin:20px auto 0;max-width:280px" href="#/search">Find something to download</a></div>`;
+  } else if (library.length) {
+    html += `<div class="section-title">On this tablet</div>`;
+    for (const t of library) {
+      const img = t.background ? `/art/${t.id}/background.jpg` : t.poster ? `/art/${t.id}/poster.jpg` : '';
+      if (t.type === 'movie') {
+        const p = progressOf(t.id);
+        html += `<div class="item"><a class="thumb" href="#/play/${t.id}">${img ? `<img src="${img}" alt="" loading="lazy">` : ''}<div class="play"><span>${ICON.play}</span></div>${p && p.dur ? `<div class="prog"><i style="width:${Math.min(100, (p.pos / p.dur) * 100)}%"></i></div>` : ''}</a>
+          <a class="info" href="#/title/movie/${t.id}"><div class="name">${esc(t.name)}</div><div class="muted small">${t.runtime ? `${esc(t.runtime)} | ` : ''}${fmt(t.size)}</div>${t.subs.length ? `<div class="small" style="margin-top:4px"><span class="pill">CC ${esc([...new Set(t.subs.map((s) => s.code))].join(' · '))}</span>${t.subs[0].badge ? ` <span class="muted">${esc(t.subs[0].badge)}</span>` : ''}</div>` : ''}</a>
+          <button class="dl done" data-local="${t.id}">${ICON.check}</button></div>`;
+      } else {
+        html += `<a class="item" href="#/title/series/${t.id}"><div class="thumb">${img ? `<img src="${img}" alt="" loading="lazy">` : ''}</div><div class="info"><div class="name">${esc(t.name)}</div><div class="muted small">${t.episodes.length} episode${t.episodes.length === 1 ? '' : 's'} | ${fmt(t.size)}</div></div><span class="chev">${ICON.chev}</span></a>`;
+      }
+    }
+  }
+
+  if (disk) {
+    const used = disk.total - disk.free - mine;
+    html += `<div class="storage"><div class="track"><div class="used" style="width:${(used / disk.total) * 100}%"></div><div class="mine" style="width:${Math.max(0.5, (mine / disk.total) * 100)}%"></div></div>
+      <div class="legend"><span><b style="background:#9a9a9a"></b>Used · ${fmt(used)}</span><span><b style="background:var(--blue)"></b>StremiOffline · ${fmt(mine)}</span><span><b style="background:#444"></b>Free · ${fmt(disk.free)}</span></div></div>`;
+  }
+  if (library.length || active.length) html += `<a class="btn grey" style="margin-top:22px" href="#/search">Find more to download</a>`;
+  html += `</div>`;
+  $('#app').innerHTML = html;
+
+  document.querySelectorAll('[data-job]').forEach((el) => {
+    el.onclick = () => jobMenu(el.dataset.job, el.dataset.status, el.querySelector('.name').textContent);
+  });
+  document.querySelectorAll('[data-local]').forEach((el) => {
+    el.onclick = (ev) => { ev.preventDefault(); localMenu(el.dataset.local); };
+  });
+}
+
+function jobMenu(id, status, name) {
+  const opts = [];
+  if (status === 'downloading' || status === 'queued') opts.push(['pause', ICON.pause, 'Pause download']);
+  if (status === 'paused') opts.push(['resume', ICON.down, 'Resume download']);
+  if (status === 'error') opts.push(['resume', ICON.down, 'Try again']);
+  opts.push(['cancel', ICON.x, 'Cancel download']);
+  sheet(`<h3>${esc(name)}</h3>${opts.map(([a, i, t]) => `<button class="opt" data-a="${a}">${i}<span>${t}</span></button>`).join('')}`);
+  document.querySelectorAll('#sheet [data-a]').forEach((b) => {
+    b.onclick = async () => { closeSheet(); try { await api(`/api/jobs/${id}/${b.dataset.a}`, {}); render(); } catch (e) { toast(e.message); } };
+  });
+}
+
+function subLine(subs) {
+  if (!subs || !subs.length) return 'No subtitles yet — search again';
+  return `${subs.length} file${subs.length === 1 ? '' : 's'}${subs[0].badge ? ` · ${subs[0].badge}` : ''} · match to this file & fix timing`;
+}
+function subList(subs) {
+  if (!subs || subs.length < 1) return '';
+  const cls = (s) => ({ ok: 'good', embedded: 'good', synced: 'fixed', fps: 'fixed', lengthok: 'meh', unverified: 'meh', rejected: 'bad' }[s.sync] || 'meh');
+  return `<div class="sublist">${subs.map((s, i) => `<div class="subrow"><span class="pill">${esc(s.code)}${i ? ` ${i + 1}` : ''}</span><span class="badge ${cls(s)}" title="${esc(s.note || '')}">${esc(s.badge || 'Not checked')}</span></div>`).join('')}</div>`;
+}
+
+function localMenu(id) {
+  const f = findLocal(id);
+  if (!f) return;
+  const name = f.item.episode ? `${f.title.name} · ${code(f.item.season, f.item.episode)}` : f.title.name;
+  sheet(`<h3>${esc(name)}</h3>
+    <button class="opt" data-a="play">${ICON.play}<span>Play</span></button>
+    ${APP ? '' : `<button class="opt" data-a="vlc">${ICON.vlc}<span>Open in VLC<span class="sub">For formats the built-in player can't play</span></span></button>`}
+    <button class="opt" data-a="subs">${ICON.cc}<span>Check subtitles<span class="sub">${esc(subLine(f.item.subs))}</span></span></button>
+    ${subList(f.item.subs)}
+    <button class="opt" data-a="del" style="color:#ff6b6b">${ICON.trash}<span>Delete download<span class="sub">${fmt(f.item.size)}</span></span></button>`);
+  document.querySelectorAll('#sheet [data-a]').forEach((b) => {
+    b.onclick = async () => {
+      closeSheet();
+      if (b.dataset.a === 'play') location.hash = `#/play/${id}`;
+      if (b.dataset.a === 'vlc') location.href = vlcIntent(f.item);
+      if (b.dataset.a === 'subs') {
+        try { await api('/api/library/subsync', { stremioId: id }); toast('Checking subtitles — this takes a minute'); } catch (e) { toast(e.message); }
+      }
+      if (b.dataset.a === 'del') {
+        try { await api('/api/library/delete', { stremioId: id }); toast('Download deleted'); render(); } catch (e) { toast(e.message); }
+      }
+    };
+  });
+}
+
+function vlcIntent(item) {
+  const host = location.host;
+  const sub = item.subs && item.subs[0] ? `;S.subtitles_location=${encodeURIComponent(`${location.origin}${mediaUrl(item.subs[0].path)}`)}` : '';
+  return `intent://${host}${mediaUrl(item.path)}#Intent;scheme=http;type=video/*;package=org.videolan.vlc${sub};end`;
+}
+
+// ---------------------------------------------------------------- Search tab
+let lastQuery = '';
+route(/^\/search$/, async () => {
+  $('#app').innerHTML = `<div class="top"><h1>Search</h1></div><div class="page">
+    <label class="searchbox">${ICON.search}<input id="q" type="search" placeholder="Search movies and series" autocomplete="off" value="${esc(lastQuery)}"></label>
+    <div id="results"></div></div>`;
+  const input = $('#q');
+  let t;
+  input.oninput = () => { clearTimeout(t); t = setTimeout(() => runSearch(input.value), 350); };
+  if (!lastQuery) input.focus();
+  await loadLibrary().catch(() => {});
+  runSearch(lastQuery);
+});
+
+function posterCard(m) {
+  const local = LIB && LIB.library.some((x) => x.id === m.id);
+  return `<a class="poster" href="#/title/${m.type}/${m.id}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph" style="z-index:-1">${esc(m.name)}</div>${local ? `<span class="badge">${ICON.ok}</span>` : ''}</a>`;
+}
+
+async function runSearch(q) {
+  lastQuery = q.trim();
+  const box = $('#results');
+  if (!box) return;
+  try {
+    if (!lastQuery) {
+      const { rows } = await api('/api/discover');
+      if (!rows.length) throw new Error('offline');
+      box.innerHTML = rows.map((r) => `<div class="rowline"><h3>${esc(r.title)}</h3><div class="scroller">${r.items.map(posterCard).join('')}</div></div>`).join('');
+    } else {
+      const { results } = await api(`/api/search?q=${encodeURIComponent(lastQuery)}`);
+      box.innerHTML = results.length ? `<div class="grid">${results.map(posterCard).join('')}</div>` : `<div class="empty"><h2>No results for “${esc(lastQuery)}”</h2></div>`;
+    }
+  } catch {
+    box.innerHTML = `<div class="empty"><div class="big">${ICON.err}</div><h2>You're offline</h2><p class="muted">Search needs internet. Your downloads are ready to watch.</p><a class="btn white" style="margin:20px auto 0;max-width:260px" href="#/downloads">Go to Downloads</a></div>`;
+  }
+}
+
+// ---------------------------------------------------------------- Title page
+let titleSeason = {};
+route(/^\/title\/(movie|series)\/(tt\d+)$/, async (type, id) => {
+  $('#app').innerHTML = `<div class="hero"></div><div class="tpage"><p class="muted">Loading…</p></div>`;
+  await loadLibrary().catch(() => {});
+  let T = await api(`/api/title/${type}/${id}`);
+  drawTitle(T);
+  pollTimer = setInterval(async () => {
+    const busy = JSON.stringify(T).match(/"state":"(downloading|queued)"/);
+    if (!busy) return;
+    try { T = await api(`/api/title/${type}/${id}`); await loadLibrary(); if (location.hash === `#/title/${type}/${id}`) drawTitle(T); } catch { /* ignore */ }
+  }, 2500);
+});
+
+function drawTitle(T) {
+  const scrollY = window.scrollY;
+  const bg = T.background || T.poster || '';
+  let html = `<div class="hero">${bg ? `<img class="heroimg" src="${esc(bg)}" alt="" onerror="this.src!=='${esc(T.poster || '')}'&&'${esc(T.poster || '')}'?this.src='${esc(T.poster || '')}':this.remove()">` : ''}<button class="back" onclick="history.length>1?history.back():location.hash='#/search'">${ICON.back}</button>${T.logo ? `<img class="logo" src="${esc(T.logo)}" alt="" onerror="this.remove()">` : ''}</div><div class="tpage">`;
+  html += `<h1>${esc(T.name)}</h1><div class="metaline">${T.rating ? `<span class="match">★ ${esc(T.rating)}</span>` : ''}${T.year ? `<span>${esc(T.year)}</span>` : ''}${T.runtime ? `<span>${esc(T.runtime)}</span>` : ''}${(T.genres || []).slice(0, 3).map((g) => `<span>${esc(g)}</span>`).join(' · ')}${T.online ? '' : '<span class="pill">Offline</span>'}</div>`;
+
+  if (T.type === 'movie') {
+    const d = T.download;
+    if (d.state === 'downloaded') {
+      const p = progressOf(T.id);
+      const resume = p && p.dur && !p.finished && p.pos > 30;
+      html += `<a class="btn white" href="#/play/${T.id}">${ICON.play}${resume ? 'Resume' : 'Play'}</a>
+        <div class="row-actions"><button class="btn grey" data-local="${T.id}">${ICON.check} Downloaded · ${fmt(d.size)}</button></div>`;
+    } else if (['downloading', 'queued', 'paused'].includes(d.state)) {
+      html += `<button class="btn grey" data-job="${d.jobId}" data-status="${d.state}">${ring(d.pct, d.state)} ${d.state === 'queued' ? 'Waiting to download…' : d.state === 'paused' ? `Paused · ${d.pct}%` : `Downloading… ${d.pct}%`}</button>`;
+    } else {
+      html += `<button class="btn grey" data-get="${T.id}" data-type="movie">${ICON.down} Download</button>
+        ${d.state === 'error' ? `<p class="small" style="color:#ff6b6b">${esc(d.error)}</p>` : ''}
+        <button class="linkbtn" data-pick="${T.id}" data-type="movie">Choose quality</button>`;
+    }
+    html += `<p class="desc">${esc(T.description)}</p>`;
+  } else {
+    html += `<p class="desc">${esc(T.description)}</p>`;
+    const seasons = T.seasons || [];
+    if (!seasons.length) html += `<p class="muted">No episodes found.</p>`;
+    else {
+      const cur = titleSeason[T.id] ?? (seasons.find((s) => s.season > 0) || seasons[0]).season;
+      const S = seasons.find((s) => s.season === cur) || seasons[0];
+      const todo = S.episodes.filter((e) => !e.upcoming && e.download.state === 'none').length;
+      html += `<div class="season-bar"><select id="season">${seasons.map((s) => `<option value="${s.season}" ${s.season === S.season ? 'selected' : ''}>${s.season === 0 ? 'Specials' : `Season ${s.season}`}</option>`).join('')}</select><span class="grow"></span>
+        ${T.online && todo ? `<button class="btn grey" style="width:auto;padding:10px 14px;font-size:14px" data-season="${S.season}">${ICON.down} Download season (${todo})</button>` : ''}</div>`;
+      for (const e of S.episodes) {
+        const local = findLocal(e.id);
+        const p = progressOf(e.id);
+        const thumb = local && local.item.thumb ? mediaUrl(local.item.thumb) : e.thumbnail;
+        const playable = e.download.state === 'downloaded';
+        html += `<div class="ep${e.upcoming ? ' upcoming' : ''}">
+          <${playable ? `a href="#/play/${e.id}"` : 'div'} class="thumb">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ''}${playable ? `<div class="play"><span>${ICON.play}</span></div>` : ''}${p && p.dur ? `<div class="prog"><i style="width:${Math.min(100, (p.pos / p.dur) * 100)}%"></i></div>` : ''}</${playable ? 'a' : 'div'}>
+          <div class="t"><b>${e.episode}. ${esc(e.title)}</b><span class="muted small">${e.upcoming ? `Coming ${esc((e.released || '').slice(0, 10))}` : playable ? fmt(e.download.size) : ''}</span><div class="o">${esc(e.overview)}</div></div>
+          ${e.upcoming ? '<span class="dl"></span>' : `<button class="epdl" data-ep="${e.id}" data-state="${e.download.state}" data-job="${e.download.jobId || ''}">${dlIcon(e.download)}</button>`}
+        </div>`;
+      }
+    }
+  }
+  html += `</div>`;
+  $('#app').innerHTML = html;
+  window.scrollTo(0, scrollY);
+
+  const sel = $('#season');
+  if (sel) sel.onchange = () => { titleSeason[T.id] = +sel.value; drawTitle(T); };
+  document.querySelectorAll('[data-get]').forEach((b) => { b.onclick = () => startDownload(b.dataset.type, b.dataset.get, T); });
+  document.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => pickStream(b.dataset.type, b.dataset.pick, T); });
+  document.querySelectorAll('.tpage [data-local]').forEach((b) => { b.onclick = () => localMenu(b.dataset.local); });
+  document.querySelectorAll('.tpage [data-job]:not(.epdl)').forEach((b) => { b.onclick = () => jobMenu(b.dataset.job, b.dataset.status, T.name); });
+  document.querySelectorAll('[data-season]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try { const r = await api('/api/get-season', { imdbId: T.id, season: +b.dataset.season }); toast(`Downloading ${r.queued} episode${r.queued === 1 ? '' : 's'}`); setTimeout(() => refreshTitle(T), 1500); } catch (e) { toast(e.message); b.disabled = false; }
+    };
+  });
+  document.querySelectorAll('.epdl').forEach((b) => {
+    b.onclick = () => {
+      const st = b.dataset.state; const id = b.dataset.ep;
+      const [, s, e] = id.split(':');
+      if (st === 'downloaded') return localMenu(id);
+      if (['downloading', 'queued', 'paused', 'error'].includes(st) && b.dataset.job) {
+        if (st === 'error') {
+          return sheet(`<h3>${code(s, e)}</h3><button class="opt" data-a="retry">${ICON.down}<span>Try again</span></button><button class="opt" data-a="pick">${ICON.hd}<span>Choose another stream</span></button><button class="opt" data-a="cancel">${ICON.x}<span>Remove</span></button>`),
+          document.querySelectorAll('#sheet [data-a]').forEach((o) => {
+            o.onclick = async () => { closeSheet(); if (o.dataset.a === 'pick') return pickStream('series', id, T); await api(`/api/jobs/${b.dataset.job}/${o.dataset.a === 'retry' ? 'resume' : 'cancel'}`, {}); refreshTitle(T); };
+          });
+        }
+        return jobMenu(b.dataset.job, st, `${T.name} · ${code(s, e)}`);
+      }
+      sheet(`<h3>${esc(T.name)} · ${code(s, e)}</h3><button class="opt" data-a="get">${ICON.down}<span>Download<span class="sub">Best match for your quality setting</span></span></button><button class="opt" data-a="pick">${ICON.hd}<span>Choose quality…</span></button>`);
+      document.querySelectorAll('#sheet [data-a]').forEach((o) => {
+        o.onclick = () => { closeSheet(); if (o.dataset.a === 'get') startDownload('series', id, T); else pickStream('series', id, T); };
+      });
+    };
+  });
+}
+
+async function refreshTitle(T) {
+  try { const N = await api(`/api/title/${T.type}/${T.id}`); await loadLibrary(); if (location.hash === `#/title/${T.type}/${T.id}`) { Object.assign(T, N); drawTitle(T); } } catch { /* ignore */ }
+}
+
+async function startDownload(type, id, T) {
+  toast('Finding the best stream…');
+  try {
+    const r = await api('/api/get', { type, id });
+    if (r.already === 'downloaded') toast('Already downloaded');
+    else if (r.already === 'queued') toast('Already downloading');
+    else toast(`Downloading${r.picked && r.picked.res ? ` in ${r.picked.res}` : ''}${r.picked && r.picked.size ? ` · ${fmt(r.picked.size)}` : ''}`);
+    refreshTitle(T);
+  } catch (e) { toast(e.message); }
+}
+
+async function pickStream(type, id, T) {
+  sheet(`<h3>Choose quality</h3><p class="muted" style="padding:0 20px">Loading streams…</p>`);
+  try {
+    const { streams, errors } = await api(`/api/streams/${type}/${id}`);
+    if (!streams.length) return sheet(`<h3>No downloadable streams</h3><p class="muted" style="padding:0 20px">${esc(errors.join(' · ') || 'Your sources returned no direct links for this title.')}</p>`);
+    sheet(`<h3>Choose quality</h3>${streams.slice(0, 25).map((s) => `<button class="opt" data-cid="${s.cid}">${ICON.hd}<span><b>${esc(s.res || 'Unknown')}</b>${s.size ? ` · ${fmt(s.size)}` : ''}${s.hevc ? ' · HEVC' : ''}${s.hdr ? ' · HDR' : ''}${s.recommended ? '<span class="rec">RECOMMENDED</span>' : ''}<span class="sub">${esc(s.source)} · ${esc((s.title || s.name).split('\n')[0].slice(0, 90))}</span></span></button>`).join('')}`);
+    document.querySelectorAll('#sheet [data-cid]').forEach((o) => {
+      o.onclick = async () => { closeSheet(); try { await api('/api/get', { type, id, cid: o.dataset.cid }); toast('Download started'); refreshTitle(T); } catch (e) { toast(e.message); } };
+    });
+  } catch (e) { sheet(`<h3>Couldn't load streams</h3><p class="muted" style="padding:0 20px">${esc(e.message)}</p>`); }
+}
+
+// ---------------------------------------------------------------- Player
+route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
+  if (APP) { window.Android.play(id); if (history.length > 1) history.back(); else location.replace('#/downloads'); return; }
+  await loadLibrary();
+  const f = findLocal(id);
+  if (!f) { toast('Not downloaded'); history.back(); return; }
+  const { title: T, item } = f;
+  const name = item.episode ? `${T.name} · ${code(item.season, item.episode)}${item.title ? ` · ${item.title}` : ''}` : T.name;
+  const tracks = (item.subs || []).map((s, i) => `<track kind="subtitles" src="${vttUrl(s.path)}" srclang="${s.lang === 'ell' ? 'el' : s.lang.slice(0, 2)}" label="${esc(LANGS[s.lang] || s.code)}${i ? ` ${i + 1}` : ''}" ${i === 0 ? 'default' : ''}>`).join('');
+  let nextId = null;
+  if (item.episode) {
+    const eps = T.episodes.slice().sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const i = eps.findIndex((e) => e.id === id);
+    if (eps[i + 1]) nextId = eps[i + 1].id;
+  }
+  $('#app').innerHTML = `<div id="player"><div class="pbar"><button class="back" id="pback">${ICON.back}</button><div class="ttl">${esc(name)}</div></div>
+    <video id="v" src="${mediaUrl(item.path)}" controls autoplay playsinline preload="auto">${tracks}</video><div class="next" id="next" hidden></div></div>`;
+  const v = $('#v'); const P = $('#player');
+  const exit = () => { saveProgress(true); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); history.length > 1 ? history.back() : (location.hash = '#/downloads'); };
+  $('#pback').onclick = exit;
+  try { await P.requestFullscreen(); screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch { /* needs gesture */ }
+
+  const prog = progressOf(id);
+  v.addEventListener('loadedmetadata', () => {
+    if (prog && prog.pos > 30 && !prog.finished && prog.pos < v.duration - 20) v.currentTime = prog.pos;
+    if (v.textTracks[0]) v.textTracks[0].mode = 'showing';
+    setTimeout(() => { if (v.videoWidth === 0 && !v.error) showPlayErr('This video format can\'t be shown by the built-in player (only the audio plays).'); }, 2500);
+  });
+  let lastSave = 0;
+  function saveProgress(force) {
+    if (!v.duration || !Number.isFinite(v.duration)) return;
+    if (!force && Date.now() - lastSave < 5000) return;
+    lastSave = Date.now();
+    api('/api/progress', { id, pos: v.currentTime, dur: v.duration }).catch(() => {});
+  }
+  v.addEventListener('timeupdate', () => {
+    saveProgress(false);
+    const left = v.duration - v.currentTime;
+    const nx = $('#next');
+    if (nextId && left < 40 && nx.hidden) { nx.hidden = false; nx.innerHTML = `<button class="btn white">${ICON.play} Next episode</button>`; nx.firstChild.onclick = () => { saveProgress(true); location.replace(`#/play/${nextId}`); }; }
+    if (left >= 40 && !nx.hidden) nx.hidden = true;
+  });
+  v.addEventListener('pause', () => saveProgress(true));
+  v.addEventListener('ended', () => { saveProgress(true); if (nextId) location.replace(`#/play/${nextId}`); });
+  v.addEventListener('error', () => showPlayErr('This file\'s format isn\'t supported by the built-in player.'));
+  let idle;
+  const wake = () => { P.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => P.classList.add('idle'), 3000); };
+  P.addEventListener('pointermove', wake); P.addEventListener('touchstart', wake); wake();
+  window.addEventListener('hashchange', () => saveProgress(true), { once: true });
+
+  function showPlayErr(msg) {
+    if ($('.perr')) return;
+    P.insertAdjacentHTML('beforeend', `<div class="perr"><h2>Can't play here</h2><p class="muted">${esc(msg)}<br>VLC plays every format and loads the Greek subtitles.</p>
+      <a class="btn white" href="${vlcIntent(item)}">${ICON.vlc} Open in VLC</a>
+      <a class="btn grey" href="https://play.google.com/store/apps/details?id=org.videolan.vlc">Get VLC (free)</a>
+      <button class="linkbtn" id="perrback">Back</button></div>`);
+    $('#perrback').onclick = exit;
+  }
+});
+
+// ---------------------------------------------------------------- Settings
+route(/^\/settings$/, async () => {
+  await loadLibrary();
+  drawSettings();
+});
+
+function drawSettings() {
+  const s = LIB.settings;
+  const q = [['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
+  $('#app').innerHTML = `<div class="top"><h1>Settings</h1></div><div class="page">
+    <div class="section-title">Downloads</div>
+    <div class="set">
+      <button class="r" style="width:100%;text-align:left" data-t="smartDownloads"><span class="grow"><b>Smart Downloads</b><small>Finish an episode and the next one downloads automatically.</small></span><span class="switch ${s.smartDownloads ? 'on' : ''}"></span></button>
+      <button class="r" style="width:100%;text-align:left" data-t="deleteWatched"><span class="grow"><b>Delete watched episodes</b><small>Free up space once you finish an episode.</small></span><span class="switch ${s.deleteWatched ? 'on' : ''}"></span></button>
+      <button class="r" style="width:100%;text-align:left" data-t="preferCompatible"><span class="grow"><b>Prefer compatible files</b><small>Choose H.264 over HEVC so videos play in the built-in player.</small></span><span class="switch ${s.preferCompatible ? 'on' : ''}"></span></button>
+    </div>
+    <div class="section-title">Video quality</div>
+    <div class="set">${q.map(([v, t, d]) => `<button class="r" style="width:100%;text-align:left" data-q="${v}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div>
+    <div class="section-title">Sources & subtitles</div>
+    <div class="set">
+      <a class="r" href="#/sources"><span class="grow"><b>Stremio account & sources</b><small>${s.signedIn ? `Signed in as ${esc(s.stremioEmail)} · addons sync automatically` : s.hasSources ? 'Using manual links · sign in with Stremio to import your addons' : '⚠ Sign in with Stremio to import your addons'}</small></span>${ICON.chev}</a>
+    </div>
+    <div class="section-title">Storage</div>
+    <div class="set"><div class="r"><span class="grow"><b>Download location</b><small>${esc(LIB.downloadDir)}${LIB.disk ? ` · ${fmt(LIB.disk.free)} free` : ''}</small></span></div></div>
+    ${APP ? `<p class="muted small">StremiOffline ${esc(window.Android.version())}</p>` : `<p class="muted small">Tip: in Chrome use the menu ⋮ → <b>Install app</b> to get a StremiOffline icon that opens full-screen.</p>`}
+  </div>`;
+  document.querySelectorAll('[data-t]').forEach((b) => {
+    b.onclick = async () => { const k = b.dataset.t; try { await api('/api/config', { [k]: !LIB.settings[k] }); await loadLibrary(); drawSettings(); } catch (e) { toast(e.message); } };
+  });
+  document.querySelectorAll('[data-q]').forEach((b) => {
+    b.onclick = async () => { try { await api('/api/config', { quality: b.dataset.q }); await loadLibrary(); drawSettings(); } catch (e) { toast(e.message); } };
+  });
+}
+
+// ---------------------------------------------------------------- Sources (Stremio account + extras)
+route(/^\/sources$/, async () => {
+  const c = await api('/api/config');
+  const langs = [['ell', 'Ελληνικά (Greek)'], ['eng', 'English']];
+  const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+  const imported = c.importedAddons || [];
+  const acct = c.signedIn
+    ? `<div class="set"><div class="r"><span class="grow"><b>Signed in as ${esc(c.stremioEmail)}</b><small>Addons imported from your Stremio account · synced ${ago(c.lastSync)}</small></span></div>
+        ${imported.map((a) => `<div class="r"><span class="grow"><b>${esc(a.name)}</b><small>${a.kinds.includes('stream') ? 'Download source' : ''}${a.kinds.length > 1 ? ' · ' : ''}${a.kinds.includes('subtitles') ? 'Subtitles' : ''}</small></span></div>`).join('') || '<div class="r"><span class="grow muted">No stream or subtitle addons found in this account.</span></div>'}
+      </div>
+      <div class="row-actions"><button class="btn grey" id="sync">Sync now</button><button class="btn grey" id="logout">Sign out</button></div>`
+    : `<p class="muted small">Sign in with your Stremio account and StremiOffline imports your addons automatically — stream addons like <b>AIOStreams</b> become download sources, subtitle addons like <b>AI-Greek-Subs</b> provide Greek subtitles. Your password is sent only to Stremio; the app keeps just Stremio's sign-in token.</p>
+      <div class="set" style="padding:6px 16px 14px">
+        <label class="small muted" style="display:block;margin:10px 0 4px">Email</label><input id="em" class="ta" type="email" autocomplete="username" style="font-family:inherit">
+        <label class="small muted" style="display:block;margin:12px 0 4px">Password</label><input id="pw" class="ta" type="password" autocomplete="current-password" style="font-family:inherit">
+      </div>
+      <button class="btn red" id="login">Sign in with Stremio</button>`;
+  $('#app').innerHTML = `<div class="top"><button class="back" onclick="history.back()">${ICON.back}</button><h1>Sources</h1></div><div class="page">
+    <div class="section-title">Stremio account</div>${acct}<div id="out" style="margin-top:10px"></div>
+    <div class="section-title">Subtitle languages</div>
+    <div class="set">${langs.map(([k, n]) => `<button class="r" style="width:100%;text-align:left" data-lang="${k}"><span class="grow"><b>${n}</b></span><span class="switch ${c.subtitleLangs.includes(k) ? 'on' : ''}"></span></button>`).join('')}</div>
+    <details style="margin-top:22px"><summary class="section-title" style="cursor:pointer">Extra links (optional) ▾</summary>
+      <p class="muted small">Addons not in your Stremio account, one manifest link per line.</p>
+      <label class="small muted">Download sources</label><textarea id="src" class="ta" rows="3">${esc((c.extraSources || []).join('\n'))}</textarea>
+      <label class="small muted" style="display:block;margin-top:10px">Subtitle sources</label><textarea id="subs" class="ta" rows="3">${esc((c.extraSubs || []).join('\n'))}</textarea>
+      <div class="row-actions"><button class="btn grey" id="test">Test links</button><button class="btn white" id="save">Save</button></div>
+    </details></div>`;
+  const out = $('#out');
+  const sel = new Set(c.subtitleLangs);
+  document.querySelectorAll('[data-lang]').forEach((b) => { b.onclick = async () => { const k = b.dataset.lang; sel.has(k) ? sel.delete(k) : sel.add(k); b.querySelector('.switch').classList.toggle('on', sel.has(k)); try { await api('/api/config', { subtitleLangs: [...sel] }); } catch (e) { toast(e.message); } }; });
+  const busy = (b, t) => { b.disabled = true; b.textContent = t; };
+  if ($('#login')) $('#login').onclick = async () => {
+    const b = $('#login'); busy(b, 'Signing in…'); out.innerHTML = '';
+    try { const r = await api('/api/stremio/login', { email: $('#em').value, password: $('#pw').value }); toast(`Imported ${r.sources} download source(s), ${r.subtitles} subtitle source(s)`); render(); }
+    catch (e) { out.innerHTML = `<p style="color:#ff6b6b">${esc(e.message)}</p>`; b.disabled = false; b.textContent = 'Sign in with Stremio'; }
+  };
+  if ($('#sync')) $('#sync').onclick = async () => { busy($('#sync'), 'Syncing…'); try { const r = await api('/api/stremio/sync', {}); toast(`Synced: ${r.sources} download, ${r.subtitles} subtitle source(s)`); } catch (e) { toast(e.message); } render(); };
+  if ($('#logout')) $('#logout').onclick = async () => { if (!confirm('Sign out of Stremio? Imported addons will be removed (downloads stay).')) return; await api('/api/stremio/logout', {}); render(); };
+  $('#save').onclick = async () => { try { await api('/api/config', { extraSources: $('#src').value, extraSubs: $('#subs').value }); toast('Saved'); } catch (e) { toast(e.message); } };
+  $('#test').onclick = async () => {
+    out.innerHTML = '<p class="muted">Testing…</p>';
+    const urls = ($('#src').value + '\n' + $('#subs').value).split(/\n+/).map((x) => x.trim()).filter(Boolean);
+    try { const r = await api('/api/test-addons', { urls }); out.innerHTML = r.results.map((x) => `<div class="smart" style="border:0">${x.ok ? ICON.ok : ICON.err}<div><b>${esc(x.name)}</b><div class="muted small">${esc(x.detail)}</div></div></div>`).join(''); } catch (e) { out.innerHTML = `<p style="color:#ff6b6b">${esc(e.message)}</p>`; }
+  };
+});
+
+// Android back button + app resume hooks
+window.appBack = () => { if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/downloads') return false; history.back(); return true; };
+window.appResume = () => { if (/^#\/(downloads|title|settings)/.test(location.hash || '#/downloads')) render(); };
+
+// ---------------------------------------------------------------- boot
+if (APP) document.body.classList.add('app');
+if (!APP && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+render();

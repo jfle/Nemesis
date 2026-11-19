@@ -1,0 +1,76 @@
+package gr.fletouris.stremioffline
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import java.io.File
+
+/** App-wide singletons. */
+object Core {
+    const val PORT = 7700
+    lateinit var app: Context; private set
+    lateinit var cfg: Config; private set
+    lateinit var client: AddonClient; private set
+    lateinit var library: Library; private set
+    lateinit var subs: Subtitles; private set
+    lateinit var cands: Candidates; private set
+    lateinit var dl: Downloader; private set
+    lateinit var browse: Browse; private set
+    lateinit var progress: Progress; private set
+    lateinit var account: StremioAccount; private set
+    lateinit var syncer: SubSyncer; private set
+    private var server: ApiServer? = null
+    @Volatile private var ready = false
+
+    @Synchronized fun init(ctx: Context) {
+        if (ready) return
+        app = ctx.applicationContext
+        val data = File(app.filesDir, "data").apply { mkdirs() }
+        cfg = Config(app)
+        client = AddonClient(cfg)
+        library = Library(cfg, client)
+        subs = Subtitles(cfg, client)
+        cands = Candidates(data)
+        dl = Downloader(data, cfg, client, library, subs) { startService() }
+        syncer = SubSyncer(cfg, subs, library).also { dl.syncer = it }
+        browse = Browse(cfg, client, library, cands, dl)
+        progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
+        account = StremioAccount(cfg, client)
+        ready = true
+        // Keep the imported addons in step with the Stremio account.
+        if (cfg.stremioAuthKey != null && System.currentTimeMillis() - cfg.lastSync > 3_600_000) Thread { runCatching { account.sync() } }.start()
+        startServer()
+    }
+
+    @Synchronized fun startServer() {
+        if (server?.isAlive == true) return
+        server = ApiServer(app, PORT).also { runCatching { it.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, true) } }
+    }
+
+    fun startService() {
+        runCatching { ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java)) }
+    }
+
+    /** Smart Downloads: finished an episode → download the next one (and optionally delete the watched one). */
+    private fun onFinished(id: String) {
+        val p = U.parseId(id)
+        if (!p.isEpisode) return
+        if (cfg.smartDownloads) runCatching {
+            val next = browse.nextEpisodeId(id)
+            if (next != null && library.find(next) == null && dl.activeFor(next) == null) {
+                browse.downloadAuto("series", next)
+                val n = U.parseId(next)
+                dl.notice("Smart Downloads: downloading ${U.epCode(n.season!!, n.episode!!)}")
+            }
+        }.onFailure { dl.notice("Smart Downloads: ${it.message}") }
+        if (cfg.deleteWatched && library.find(id) != null) runCatching {
+            library.delete(id); progress.clear(id)
+            dl.notice("Smart Downloads: removed watched ${U.epCode(p.season!!, p.episode!!)}")
+        }
+    }
+}
+
+class StremiApp : Application() {
+    override fun onCreate() { super.onCreate(); Core.init(this) }
+}
