@@ -89,6 +89,12 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p in listOf("/app.js", "/app.css", "/icon-192.png", "/icon-512.png") -> return asset(p.drop(1))
                 p == "/api/library" -> return json(libraryState())
                 p == "/api/config" -> return json(Core.cfg.publicJson())
+                p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))
+                p == "/api/discover/page" -> {
+                    fun param(key: String) = s.parameters[key]?.firstOrNull().orEmpty()
+                    return json(Core.browse.discoverPage(param("type"), param("catalog"), param("filter"), param("skip").toIntOrNull() ?: 0))
+                }
+                p == "/api/library/watched-downloads" -> return json(JSONObject().put("items", Core.browse.watchedDownloads()))
                 p == "/api/discover" -> return json(JSONObject().put("rows", Core.browse.discover()))
                 p == "/api/stremio-library" -> return json(JSONObject().put("items", Core.browse.stremioLibrary(s.parameters["refresh"] != null)).put("signedIn", Core.cfg.stremioAuthKey != null))
                 p == "/api/continue" -> return json(JSONObject().put("items", Core.browse.continueWatching()))
@@ -146,6 +152,17 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 return json(JSONObject().put("results", out))
             }
             "/api/clear-finished" -> { Core.dl.clearFinished(); return json(JSONObject().put("ok", true)) }
+            "/api/library/delete-watched" -> {
+                val requested = b.optJSONArray("ids") ?: throw ApiError(400, "Select watched downloads to delete.")
+                val ids = (0 until requested.length()).map { requested.getString(it) }.toSet()
+                val watched = Core.browse.watchedDownloads(ids)
+                var deleted = 0
+                for (i in 0 until watched.length()) {
+                    val id = watched.getJSONObject(i).getString("id")
+                    if (Core.dl.activeFor(id) == null && runCatching { Core.library.delete(id) }.isSuccess) deleted++
+                }
+                return json(JSONObject().put("deleted", deleted).put("skipped", ids.size - deleted))
+            }
             "/api/library/delete" -> {
                 val id = b.optString("stremioId")
                 if (Core.dl.activeFor(id) != null) throw ApiError(409, "It is still downloading — cancel it first.")

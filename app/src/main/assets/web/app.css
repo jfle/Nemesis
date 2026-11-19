@@ -239,3 +239,22 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 #librefresh[hidden] { display:none; }
 
 .settings-version { margin:5px 0 0; color:var(--accent); font-size:.875rem; }
+
+.filter-bar { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 18px; }
+.filter-bar label { display:grid; flex:1 1 105px; max-width:230px; gap:4px; color:var(--muted); font-size:.85rem; }
+.filter-bar select { width:100%; min-height:44px; margin:0; padding:7px 10px; border:1px solid var(--line); border-radius:10px; background:var(--bg2); color:var(--text); font:inherit; }
+.discover-grid .poster { display:block; width:100%; }
+.poster .ph { position:absolute; inset:0; z-index:0; }
+.poster img { position:relative; z-index:1; }
+.poster .badge, .poster .cap, .poster .prog { z-index:2; }
+#more-discover { margin:16px auto; max-width:260px; }
+.download-actions { margin:0 0 16px; flex-wrap:wrap; }
+.storage-available { margin:0 0 14px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; color:var(--muted); background:var(--bg2); }
+.storage-available strong { color:var(--accent); }
+.activity-item { width:100%; text-align:left; }
+.activity-item .info { display:grid; gap:4px; }
+.activity-item progress { width:100%; accent-color:var(--accent); }
+.activity-item > svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; }
+.sheet-copy { margin:8px 20px 14px; }
+.cleanup-list { max-height:30vh; overflow:auto; margin:0 20px 10px; padding-left:22px; }
+.cleanup-list li { margin:.4em 0; }

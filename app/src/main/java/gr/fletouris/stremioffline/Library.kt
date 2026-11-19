@@ -180,7 +180,7 @@ class Library(private val cfg: Config, private val client: AddonClient) {
 
     private fun rmSafe(f: File) {
         if (!U.isInside(root, f) || f.canonicalPath == root.canonicalPath) throw IllegalStateException("Refusing to delete outside the library")
-        f.deleteRecursively()
+        if (!f.deleteRecursively() && f.exists()) throw IllegalStateException("Could not delete the downloaded file")
     }
 
     private fun hasVideo(d: File): Boolean = d.listFiles()?.any { (it.isFile && (U.isVideo(it.name) || it.name.endsWith(".part"))) || (it.isDirectory && hasVideo(it)) } == true

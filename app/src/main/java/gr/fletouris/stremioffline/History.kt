@@ -41,8 +41,8 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
     private fun state(id: String) = all()[id]?.optJSONObject("state")
 
     /** Movie: "watched" | "progress" (with pct) | null */
-    fun movieStatus(id: String): JSONObject? {
-        val st = state(id)
+    fun movieStatus(id: String, item: JSONObject? = all()[id]): JSONObject? {
+        val st = item?.optJSONObject("state")
         val local = progress().get(id)
         val watched = (st != null && (st.optInt("flaggedWatched") == 1 || st.optInt("timesWatched") > 0)) || local?.optBoolean("finished") == true
         if (watched) return JSONObject().put("status", "watched")
@@ -65,9 +65,9 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
     }
 
     /** Episode ids watched (Stremio bit-field + flagged + StremiOffline finished). */
-    fun watchedEpisodes(imdbId: String, videos: JSONArray): Set<String> {
+    fun watchedEpisodes(imdbId: String, videos: JSONArray, item: JSONObject? = all()[imdbId]): Set<String> {
         val out = HashSet<String>()
-        val st = state(imdbId)
+        val st = item?.optJSONObject("state")
         val ids = videoIds(videos)
         st?.str("watched")?.let { out += decodeWatched(it, ids) }
         val all = progress().all()

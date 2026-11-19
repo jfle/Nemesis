@@ -31,6 +31,84 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         out
     }
 
+    fun discoverFilters(): JSONArray {
+        val manifest = client.manifest("${cfg.metaUrl}/manifest.json")
+        val entries = manifest.optJSONArray("catalogs") ?: throw ApiError(503, "Could not load catalogs.")
+        val catalogs = JSONArray()
+        for (i in 0 until entries.length()) {
+            val catalog = entries.getJSONObject(i)
+            val type = catalog.optString("type")
+            val id = catalog.optString("id")
+            if (type !in setOf("movie", "series") || id !in setOf("top", "imdbRating", "year")) continue
+            val extra = catalog.optJSONArray("extra") ?: JSONArray()
+            val genre = (0 until extra.length()).map { extra.getJSONObject(it) }.firstOrNull { it.optString("name") == "genre" }
+            catalogs.put(JSONObject().put("type", type).put("id", id).put("name", catalog.optString("name", id))
+                .put("options", genre?.optJSONArray("options") ?: catalog.optJSONArray("genres") ?: JSONArray())
+                .put("required", genre?.optBoolean("isRequired") == true))
+        }
+        return catalogs
+    }
+
+    fun discoverPage(type: String, id: String, filter: String, skip: Int): JSONObject {
+        val filters = discoverFilters()
+        val catalog = (0 until filters.length()).map { filters.getJSONObject(it) }
+            .firstOrNull { it.optString("type") == type && it.optString("id") == id }
+            ?: throw ApiError(400, "Choose an available catalog.")
+        val options = catalog.getJSONArray("options")
+        if ((filter.isEmpty() && catalog.optBoolean("required")) ||
+            (filter.isNotEmpty() && (0 until options.length()).none { options.optString(it) == filter })) {
+            throw ApiError(400, "Choose an available genre or year.")
+        }
+        val offset = skip.coerceIn(0, 10_000)
+        val extras = buildList {
+            if (filter.isNotEmpty()) add("genre=" + URLEncoder.encode(filter, "UTF-8").replace("+", "%20"))
+            if (offset > 0) add("skip=$offset")
+        }
+        val suffix = if (extras.isEmpty()) "" else "/" + extras.joinToString("&")
+        val url = "${cfg.metaUrl}/catalog/$type/$id$suffix.json"
+        return client.cached("discover-page:$url", 600_000) {
+            val metas = client.getJson(url).optJSONArray("metas") ?: JSONArray()
+            val items = (0 until metas.length()).map { metas.getJSONObject(it) }
+                .filter { Regex("^tt\\d+$").matches(it.optString("id")) }.map { preview(it, type) }
+            JSONObject().put("items", JSONArray(items))
+                .put("nextSkip", if (metas.length() > 0 && offset + metas.length() <= 10_000) offset + metas.length() else JSONObject.NULL)
+        }
+    }
+
+    fun watchedDownloads(only: Set<String>? = null): JSONArray {
+        val h = history ?: return JSONArray()
+        val history = h.all()
+        val (movies, series) = library.index()
+        val result = JSONArray()
+        fun entry(id: String, name: String, bytes: Long) {
+            if ((only == null || id in only) && dl.activeFor(id) == null) {
+                result.put(JSONObject().put("id", id).put("name", name).put("bytes", bytes))
+            }
+        }
+        for ((id, movie) in movies) {
+            if ((only == null || id in only) && h.movieStatus(id, history[id])?.optString("status") == "watched") {
+                entry(id, movie.info.optString("name", id), movie.size)
+            }
+        }
+        for ((id, show) in series) {
+            if (only != null && only.none { it.startsWith("$id:") }) continue
+            val item = history[id]
+            val state = item?.optJSONObject("state")
+            val videos = if (state?.str("watched") != null) {
+                runCatching { client.meta("series", id)?.optJSONArray("videos") }.getOrNull()
+            } else null
+            val watched = h.watchedEpisodes(id, videos ?: JSONArray(), item)
+            for (ep in show.episodes.values) {
+                val episodeId = "$id:${ep.season}:${ep.episode}"
+                if (episodeId in watched) {
+                    val name = show.info.optString("name", id)
+                    entry(episodeId, "$name · ${U.epCode(ep.season, ep.episode)}", ep.size)
+                }
+            }
+        }
+        return result
+    }
+
     fun search(q: String): JSONArray {
         val query = q.trim()
         if (query.isEmpty()) return JSONArray()
@@ -129,6 +207,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     val card = JSONObject().put("id", id).put("type", type).put("name", it.optString("name"))
                         .put("poster", it.str("poster") ?: JSONObject.NULL).put("lastWatched", h.lastWatched(id))
                         .put("added", it.str("_ctime") ?: "").put("inLibrary", !it.optBoolean("removed"))
+                        .put("timesWatched", it.optJSONObject("state")?.optInt("timesWatched") ?: 0)
                     if (type == "movie") {
                         val st = h.movieStatus(id)
                         card.put("status", st?.optString("status") ?: "new").put("pct", st?.optInt("pct") ?: 0).put("download", stateFor(id))
