@@ -19,6 +19,7 @@ async function api(path, body) {
 }
 
 const ICON = {
+  refresh: '<svg viewBox="0 0 24 24" style="width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2"><path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/></svg>',
   cc: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10.5 10.2a2.3 2.3 0 1 0 0 3.6M17 10.2a2.3 2.3 0 1 0 0 3.6"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>',
   check: '<svg viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>',
@@ -86,7 +87,7 @@ async function render() {
   const h = location.hash.replace(/^#/, '') || '/downloads';
   document.body.classList.toggle('playing', h.startsWith('/play/'));
   const tab = h.split('/')[1];
-  document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab || (tab === 'title' && a.dataset.tab === 'search')));
+  document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab || (tab === 'title' && a.dataset.tab === (window.fromLibrary ? 'library' : 'search'))));
   for (const [re, fn] of routes) {
     const m = h.match(re);
     if (m) { try { await fn(...m.slice(1).map(decodeURIComponent)); } catch (e) { $('#app').innerHTML = `<div class="page"><div class="empty"><h2>Something went wrong</h2><p class="muted">${esc(e.message)}</p></div></div>`; } return; }
@@ -252,6 +253,92 @@ async function runSearch(q) {
     box.innerHTML = `<div class="empty"><div class="big">${ICON.err}</div><h2>You're offline</h2><p class="muted">Search needs internet. Your downloads are ready to watch.</p><a class="btn white" style="margin:20px auto 0;max-width:260px" href="#/downloads">Go to Downloads</a></div>`;
   }
 }
+
+
+// ---------------------------------------------------------------- Library tab (Stremio library, Netflix-style)
+let LIBF = { filter: 'all', sort: 'recent' }; let SLIB = null;
+const LIB_FILTERS = [['all', 'All'], ['unwatched', 'Unwatched'], ['progress', 'In progress'], ['series', 'Series'], ['movie', 'Movies'], ['downloaded', 'Downloaded']];
+function libMatch(m) {
+  switch (LIBF.filter) {
+    case 'movie': case 'series': return m.type === LIBF.filter;
+    case 'unwatched': return m.type === 'series' ? m.unwatched > 0 : m.status !== 'watched';
+    case 'progress': return m.status === 'progress' || (m.type === 'series' && m.watched > 0 && m.unwatched > 0);
+    case 'downloaded': return m.type === 'series' ? m.downloaded > 0 : m.download && m.download.state === 'downloaded';
+    default: return true;
+  }
+}
+function libCard(m) {
+  const dl = m.type === 'movie' ? m.download && m.download.state === 'downloaded' : m.downloaded > 0;
+  const pct = m.type === 'movie' ? (m.status === 'progress' ? m.pct : 0) : (m.total ? Math.round((m.watched / m.total) * 100) : 0);
+  const corner = m.status === 'watched' ? `<span class="lc-seen">${ICON.ok}</span>` : m.type === 'series' && m.unwatched > 0 && m.watched > 0 ? `<span class="lc-new">${m.unwatched}</span>` : '';
+  const sub = m.type === 'series' ? (m.next ? `${m.next.code} · ${esc(m.next.title)}` : m.status === 'watched' ? 'All caught up' : `${m.total} episodes`) : m.status === 'watched' ? 'Watched' : m.status === 'progress' ? `${m.pct}% watched` : 'Not watched';
+  return `<button class="lcard" data-lib="${m.id}"><div class="lc-img">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="ph">${esc(m.name)}</div>`}${corner}${dl ? `<span class="lc-dl">${ICON.down}</span>` : ''}${pct ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}</div><div class="lc-t">${esc(m.name)}</div><div class="lc-s">${sub}</div></button>`;
+}
+function libSorted(list) {
+  const a = list.filter(libMatch);
+  if (LIBF.sort === 'az') a.sort((x, y) => x.name.localeCompare(y.name));
+  else if (LIBF.sort === 'added') a.sort((x, y) => (y.added || '').localeCompare(x.added || ''));
+  else a.sort((x, y) => (y.lastWatched || 0) - (x.lastWatched || 0));
+  return a;
+}
+function drawLibrary() {
+  const box = $('#libbody'); if (!box || !SLIB) return;
+  const items = SLIB.items;
+  const cont = items.filter((m) => (m.type === 'movie' && m.status === 'progress') || (m.type === 'series' && m.next && m.watched > 0)).slice(0, 15);
+  const list = libSorted(items);
+  const counts = Object.fromEntries(LIB_FILTERS.map(([k]) => [k, items.filter((m) => { const f = LIBF.filter; LIBF.filter = k; const r = libMatch(m); LIBF.filter = f; return r; }).length]));
+  box.innerHTML = `${cont.length && LIBF.filter === 'all' ? `<div class="rowline"><h3>Continue watching</h3><div class="scroller">${cont.map((m) => contCard({ ...m, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join('')}</div></div>` : ''}
+    <div class="chips">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}">${l}<span>${counts[k]}</span></button>`).join('')}
+      <select id="libsort"><option value="recent">Recently watched</option><option value="added">Recently added</option><option value="az">A–Z</option></select></div>
+    ${list.length ? `<div class="lgrid">${list.map(libCard).join('')}</div>` : `<div class="empty"><h2>Nothing here</h2><p class="muted">No titles match this filter.</p></div>`}`;
+  $('#libsort').value = LIBF.sort;
+  $('#libsort').onchange = (e) => { LIBF.sort = e.target.value; drawLibrary(); };
+  box.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { LIBF.filter = b.dataset.f; drawLibrary(); }; });
+  box.querySelectorAll('[data-lib]').forEach((b) => { b.onclick = () => libSheet(SLIB.items.find((m) => m.id === b.dataset.lib)); });
+  box.querySelectorAll('.poster.cont').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); libSheet(SLIB.items.find((m) => a.getAttribute('href').endsWith(m.id))); }; });
+}
+function libSheet(m) {
+  if (!m) return;
+  const open = () => { closeSheet(); window.fromLibrary = true; location.hash = `#/title/${m.type}/${m.id}`; };
+  let opts = '';
+  if (m.type === 'movie') {
+    const st = m.download ? m.download.state : 'none';
+    opts += st === 'downloaded' ? `<button class="opt" data-a="play">${ICON.play}<span>Play</span></button>` : st === 'none' || st === 'error' ? `<button class="opt" data-a="dl">${ICON.down}<span>Download<span class="sub">Best quality for your settings, Greek subtitles</span></span></button>` : `<button class="opt" disabled>${ICON.down}<span>Downloading…</span></button>`;
+  } else if (m.next) {
+    const st = m.next.download.state;
+    opts += st === 'downloaded' ? `<button class="opt" data-a="playnext">${ICON.play}<span>Play ${m.next.code}<span class="sub">${esc(m.next.title)}</span></span></button>` : st === 'none' || st === 'error' ? `<button class="opt" data-a="next1">${ICON.down}<span>Download ${m.next.code}<span class="sub">${esc(m.next.title)}</span></span></button>` : `<button class="opt" disabled>${ICON.down}<span>${m.next.code} is downloading…</span></button>`;
+    if (m.unwatched > 1) opts += `<button class="opt" data-a="next5">${ICON.down}<span>Download next ${Math.min(5, m.unwatched)} unwatched</span></button>`;
+    if (m.unwatched > 5) opts += `<button class="opt" data-a="nextall">${ICON.down}<span>Download all ${m.unwatched} unwatched<span class="sub">Downloads one after another</span></span></button>`;
+  }
+  const info = m.type === 'series' ? `${m.watched} of ${m.total} episodes watched${m.downloaded ? ` · ${m.downloaded} on this tablet` : ''}` : (m.status === 'watched' ? 'Watched' : m.status === 'progress' ? `${m.pct}% watched` : 'Not watched yet');
+  sheet(`<div class="lsheet">${m.poster ? `<img src="${esc(m.poster)}" alt="">` : ''}<div><h3>${esc(m.name)}</h3><p class="muted small">${info}</p></div></div>${opts}<button class="opt" data-a="open">${ICON.chev}<span>Episodes & details</span></button>`);
+  document.querySelectorAll('#sheet [data-a]').forEach((b) => {
+    b.onclick = async () => {
+      const a = b.dataset.a;
+      if (a === 'open') return open();
+      closeSheet();
+      try {
+        if (a === 'play') location.hash = `#/play/${m.id}`;
+        if (a === 'playnext') location.hash = `#/play/${m.next.id}`;
+        if (a === 'dl') { await startDownload('movie', m.id, { type: 'movie', id: m.id }); }
+        if (a.startsWith('next')) { const n = a === 'next1' ? 1 : a === 'next5' ? 5 : 50; const r = await api('/api/get-next', { imdbId: m.id, count: n }); toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? '' : 's'}` : 'Nothing new to download'); }
+        setTimeout(() => loadStremioLib(true), 2500);
+      } catch (e) { toast(e.message); }
+    };
+  });
+}
+async function loadStremioLib(refresh) {
+  try { SLIB = await api(`/api/stremio-library${refresh ? '?refresh=1' : ''}`); drawLibrary(); } catch (e) { const box = $('#libbody'); if (box && !SLIB) box.innerHTML = `<div class="empty"><div class="big">${ICON.err}</div><h2>Couldn't load your Stremio library</h2><p class="muted">${esc(e.message)}</p></div>`; }
+}
+route(/^\/library$/, async () => {
+  window.fromLibrary = false;
+  $('#app').innerHTML = `<div class="top"><h1>My Stremio</h1><button class="iconbtn" id="librefresh" title="Refresh">${ICON.refresh}</button></div><div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
+  $('#librefresh').onclick = () => { toast('Refreshing from Stremio…'); loadStremioLib(true); };
+  if (SLIB) drawLibrary();
+  const cfg = LIB && LIB.settings ? LIB.settings : (await loadLibrary().catch(() => null) || {}).settings;
+  if (cfg && !cfg.signedIn) { $('#libbody').innerHTML = `<div class="empty"><h2>Sign in with Stremio</h2><p class="muted">Your Stremio library and watch history show up here.</p><a class="btn white" style="margin:20px auto 0;max-width:260px" href="#/sources">Sign in</a></div>`; return; }
+  await loadStremioLib(false);
+});
 
 // ---------------------------------------------------------------- Title page
 let titleSeason = {};

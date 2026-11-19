@@ -90,6 +90,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/library" -> return json(libraryState())
                 p == "/api/config" -> return json(Core.cfg.publicJson())
                 p == "/api/discover" -> return json(JSONObject().put("rows", Core.browse.discover()))
+                p == "/api/stremio-library" -> return json(JSONObject().put("items", Core.browse.stremioLibrary(s.parameters["refresh"] != null)).put("signedIn", Core.cfg.stremioAuthKey != null))
                 p == "/api/continue" -> return json(JSONObject().put("items", Core.browse.continueWatching()))
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
             }
@@ -122,6 +123,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     json(JSONObject().put("ok", true).put("already", Core.dl.enqueue(c) ?: JSONObject.NULL))
                 } else json(Core.browse.downloadAuto(type, id))
             }
+            "/api/get-next" -> return json(Core.browse.downloadNext(b.optString("imdbId"), b.optInt("count", 1)))
             "/api/get-season" -> return json(Core.browse.downloadSeason(b.optString("imdbId"), b.optInt("season"), b.optBoolean("unwatchedOnly", true)))
             "/api/progress" -> return json(Core.progress.set(b.optString("id"), b.optDouble("pos", 0.0), b.optDouble("dur", 0.0)))
             "/api/config" -> { Core.cfg.update(b); Core.library.invalidate(); return json(Core.cfg.publicJson()) }

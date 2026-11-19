@@ -176,3 +176,24 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .tag.next{background:#e50914;color:#fff;font-weight:700}
 .ep.seen .thumb{opacity:.55}.ep.seen .t b{color:#aaa}
 .ep.upnext{background:linear-gradient(90deg,rgba(229,9,20,.12),transparent);border-radius:6px}
+
+.chips{display:flex;gap:8px;overflow-x:auto;padding:14px 0 6px;align-items:center;scrollbar-width:none}
+.chip{flex:none;border:1px solid #333;background:#141414;color:#ddd;border-radius:18px;padding:7px 14px;font-size:14px}
+.chip span{margin-left:6px;color:#888;font-size:12px}.chip.on{background:#fff;color:#000;border-color:#fff}.chip.on span{color:#555}
+#libsort{margin-left:auto;flex:none;background:#141414;color:#ddd;border:1px solid #333;border-radius:18px;padding:7px 10px;font-size:14px}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:14px 10px;padding:10px 0 30px}
+.lcard{background:none;border:0;padding:0;text-align:left;color:inherit}
+.lc-img{position:relative;aspect-ratio:2/3;border-radius:6px;overflow:hidden;background:#1d1d1d}
+.lc-img img{width:100%;height:100%;object-fit:cover;display:block}
+.lc-img .ph{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:8px;font-size:13px;color:#ccc}
+.lc-img .prog{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(255,255,255,.25)}.lc-img .prog i{display:block;height:100%;background:#e50914}
+.lc-seen{position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;background:rgba(0,0,0,.75);display:grid;place-items:center}
+.lc-seen svg{width:14px;height:14px;stroke:#5fd38a;stroke-width:3}
+.lc-new{position:absolute;top:6px;right:6px;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:#e50914;color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center}
+.lc-dl{position:absolute;bottom:9px;left:6px;width:22px;height:22px;border-radius:50%;background:#0071eb;display:grid;place-items:center}.lc-dl svg{width:13px;height:13px;stroke:#fff;stroke-width:2.6}
+.lc-t{font-size:13px;font-weight:600;margin-top:6px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.lc-s{font-size:12px;color:#999;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.lcard.sk .lc-img{animation:pulse 1.2s infinite alternate}@keyframes pulse{from{opacity:.4}to{opacity:.9}}
+.lsheet{display:flex;gap:14px;align-items:center;padding:4px 20px 12px}.lsheet img{width:64px;border-radius:6px}.lsheet h3{margin:0 0 4px;padding:0}
+.iconbtn{margin-left:auto;background:none;border:0;color:#fff;font-size:22px;padding:6px 10px}
+@media (min-width:700px){.lgrid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 14px}}
