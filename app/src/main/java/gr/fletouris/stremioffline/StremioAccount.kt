@@ -36,7 +36,12 @@ class StremioAccount(private val cfg: Config, private val client: AddonClient) {
         val r = call("login", JSONObject().put("type", "Login").put("email", email.trim()).put("password", password).put("facebook", false))
         val key = r.optString("authKey").ifEmpty { throw ApiError(502, "Stremio sign-in failed") }
         cfg.setAccount(key, r.optJSONObject("user")?.optString("email") ?: email.trim())
-        return sync()
+        return try {
+            sync()
+        } catch (e: Exception) {
+            if (cfg.stremioAuthKey != key) throw e
+            JSONObject().put("ok", true).put("syncPending", true)
+        }
     }
 
     fun logout() {

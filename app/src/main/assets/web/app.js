@@ -1,5 +1,5 @@
 'use strict';
-/* StremiOffline app — Netflix-style offline mode. Plain JS, no build step. */
+/* StremiOffline app — Offline media library. */
 
 const APP = !!window.Android; // running inside the StremiOffline Android app
 // ---------------------------------------------------------------- helpers
@@ -84,15 +84,21 @@ const routes = [];
 const route = (re, fn) => routes.push([re, fn]);
 async function render() {
   clearInterval(pollTimer);
-  const h = location.hash.replace(/^#/, '') || '/downloads';
+  const h = location.hash.replace(/^#/, '') || '/library';
   document.body.classList.toggle('playing', h.startsWith('/play/'));
   const tab = h.split('/')[1];
-  document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab || (tab === 'title' && a.dataset.tab === (window.fromLibrary ? 'library' : 'search'))));
+  document.querySelectorAll('#tabs a').forEach((a) => {
+    const activeTab = tab === 'title' ? (window.fromLibrary ? 'library' : 'search')
+      : tab === 'setup' ? 'library' : tab === 'sources' ? 'settings' : tab;
+    a.classList.toggle('on', a.dataset.tab === activeTab);
+    if (a.dataset.tab === activeTab) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
   for (const [re, fn] of routes) {
     const m = h.match(re);
     if (m) { try { await fn(...m.slice(1).map(decodeURIComponent)); } catch (e) { $('#app').innerHTML = `<div class="page"><div class="empty"><h2>Something went wrong</h2><p class="muted">${esc(e.message)}</p></div></div>`; } return; }
   }
-  location.hash = '#/downloads';
+  location.hash = '#/library';
 }
 window.addEventListener('hashchange', render);
 
@@ -108,8 +114,8 @@ function drawDownloads() {
   const active = jobs.filter((j) => ['downloading', 'queued', 'paused', 'error'].includes(j.status));
   const mine = library.reduce((n, t) => n + (t.size || 0), 0);
   let html = `<div class="top"><h1>Downloads</h1></div><div class="page">`;
-  if (APP && !settings.allFiles) html += `<button class="smart" style="width:100%;text-align:left;border:0" onclick="window.Android.requestStorage()">${ICON.err}<div style="flex:1"><b>Allow file access</b><div class="muted small">So downloads go to Internal storage › StremiOffline. Currently: ${esc(LIB.downloadDir)}</div></div>${ICON.chev}</button>`;
-  if (!settings.hasSources) html += `<a class="smart" href="#/sources">${ICON.err}<div style="flex:1"><b>Sign in with Stremio</b><div class="muted small">Import your addons (AIOStreams, AI-Greek-Subs…) to start downloading.</div></div>${ICON.chev}</a>`;
+  if (APP && !settings.allFiles) html += `<button class="smart" style="width:100%;text-align:left;border:0" onclick="window.Android.requestStorage()">${ICON.err}<div style="flex:1"><b>Use a shared download folder</b><div class="muted small">Optional. Android’s file access setting lets you see downloads in My Files.</div></div>${ICON.chev}</button>`;
+  if (!settings.hasSources) html += `<a class="smart" href="#/setup">${ICON.err}<div style="flex:1"><b>Set up downloads</b><div class="muted small">Connect your account and check for download sources.</div></div>${ICON.chev}</a>`;
   html += `<a class="smart" href="#/settings">${ICON.spark}<div style="flex:1"><b>Smart Downloads</b> <span class="muted small">${settings.smartDownloads ? 'ON' : 'OFF'}</span><div class="muted small">${settings.smartDownloads ? 'Finish an episode and the next one downloads automatically.' : 'Turn on to download the next episode automatically.'}</div></div>${ICON.chev}</a>`;
 
   if (active.length) {
@@ -232,7 +238,7 @@ function posterCard(m) {
 function contCard(m) {
   const d = m.download || {};
   const mark = d.state === 'downloaded' ? `<span class="badge">${ICON.ok}</span>` : ['downloading', 'queued'].includes(d.state) ? `<span class="badge dl">${ICON.down}</span>` : '';
-  return `<a class="poster cont" href="#/title/${m.type}/${m.id}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph" style="z-index:-1">${esc(m.name)}</div>${mark}<div class="cap"><b>${esc(m.label || '')}</b>${m.epTitle ? `<span>${esc(m.epTitle)}</span>` : ''}</div>${m.pct ? `<div class="prog"><i style="width:${m.pct}%"></i></div>` : ''}</a>`;
+  return `<a class="poster cont" href="#/title/${m.type}/${m.id}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="cap"><b>${esc(m.name)}</b><span>${esc([m.label, m.epTitle].filter(Boolean).join(" · "))}</span></div>${mark}${m.pct ? `<div class="prog"><i style="width:${m.pct}%"></i></div>` : ''}</a>`;
 }
 
 async function runSearch(q) {
@@ -255,7 +261,7 @@ async function runSearch(q) {
 }
 
 
-// ---------------------------------------------------------------- Library tab (Stremio library, Netflix-style)
+// ---------------------------------------------------------------- Library tab (Stremio library, poster grid)
 let LIBF = { filter: 'all', sort: 'recent' }; let SLIB = null;
 const LIB_FILTERS = [['all', 'All'], ['unwatched', 'Unwatched'], ['progress', 'In progress'], ['series', 'Series'], ['movie', 'Movies'], ['downloaded', 'Downloaded']];
 function libMatch(m) {
@@ -288,12 +294,20 @@ function drawLibrary() {
   const list = libSorted(items);
   const counts = Object.fromEntries(LIB_FILTERS.map(([k]) => [k, items.filter((m) => { const f = LIBF.filter; LIBF.filter = k; const r = libMatch(m); LIBF.filter = f; return r; }).length]));
   box.innerHTML = `${cont.length && LIBF.filter === 'all' ? `<div class="rowline"><h3>Continue watching</h3><div class="scroller">${cont.map((m) => contCard({ ...m, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join('')}</div></div>` : ''}
-    <div class="chips">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}">${l}<span>${counts[k]}</span></button>`).join('')}
-      <select id="libsort"><option value="recent">Recently watched</option><option value="added">Recently added</option><option value="az">A–Z</option></select></div>
-    ${list.length ? `<div class="lgrid">${list.map(libCard).join('')}</div>` : `<div class="empty"><h2>Nothing here</h2><p class="muted">No titles match this filter.</p></div>`}`;
+    <div class="lib-heading"><h2>Saved titles</h2><span>${list.length} ${list.length === 1 ? "title" : "titles"}</span></div>
+    <div class="chips" aria-label="Library filters">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${LIBF.filter === k}">${l}<span>${counts[k]}</span></button>`).join('')}
+      <select id="libsort" aria-label="Sort library"><option value="recent">Recently watched</option><option value="added">Recently added</option><option value="az">A–Z</option></select></div>
+    ${list.length ? `<div class="lgrid">${list.map(libCard).join('')}</div>` : `<div class="empty"><h2>${items.length ? 'No matching titles' : 'Your library is empty'}</h2><p class="muted">${items.length ? 'Choose a different filter to see more titles.' : 'Add titles to My Library in Stremio, then refresh here.'}</p></div>`}`;
   $('#libsort').value = LIBF.sort;
   $('#libsort').onchange = (e) => { LIBF.sort = e.target.value; drawLibrary(); };
-  box.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { LIBF.filter = b.dataset.f; drawLibrary(); }; });
+  box.querySelectorAll('[data-f]').forEach((b) => {
+    b.onclick = () => {
+      const filter = b.dataset.f;
+      LIBF.filter = filter;
+      drawLibrary();
+      box.querySelector(`[data-f="${filter}"]`).focus();
+    };
+  });
   box.querySelectorAll('[data-lib]').forEach((b) => { b.onclick = () => libSheet(SLIB.items.find((m) => m.id === b.dataset.lib)); });
   box.querySelectorAll('.poster.cont').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); libSheet(SLIB.items.find((m) => a.getAttribute('href').endsWith(m.id))); }; });
 }
@@ -311,7 +325,7 @@ function libSheet(m) {
     if (m.unwatched > 5) opts += `<button class="opt" data-a="nextall">${ICON.down}<span>Download all ${m.unwatched} unwatched<span class="sub">Downloads one after another</span></span></button>`;
   }
   const info = m.type === 'series' ? `${m.watched} of ${m.total} episodes watched${m.downloaded ? ` · ${m.downloaded} on this tablet` : ''}` : (m.status === 'watched' ? 'Watched' : m.status === 'progress' ? `${m.pct}% watched` : 'Not watched yet');
-  sheet(`<div class="lsheet">${m.poster ? `<img src="${esc(m.poster)}" alt="">` : ''}<div><h3>${esc(m.name)}</h3><p class="muted small">${info}</p></div></div>${opts}<button class="opt" data-a="open">${ICON.chev}<span>Episodes & details</span></button>`);
+  sheet(`<div class="lsheet">${m.poster ? `<img src="${esc(m.poster)}" alt="">` : ''}<div><h3>${esc(m.name)}</h3><p class="muted small">${info}</p></div></div>${opts}<button class="opt" data-a="open">${ICON.chev}<span>${m.type === 'series' ? 'Choose an episode' : 'Movie details'}</span></button>`);
   document.querySelectorAll('#sheet [data-a]').forEach((b) => {
     b.onclick = async () => {
       const a = b.dataset.a;
@@ -332,11 +346,13 @@ async function loadStremioLib(refresh) {
 }
 route(/^\/library$/, async () => {
   window.fromLibrary = false;
-  $('#app').innerHTML = `<div class="top"><h1>My Stremio</h1><button class="iconbtn" id="librefresh" title="Refresh">${ICON.refresh}</button></div><div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
-  $('#librefresh').onclick = () => { toast('Refreshing from Stremio…'); loadStremioLib(true); };
+  $('#app').innerHTML = `<div class="top"><div><span class="wordmark">StremiOffline</span><h1>My Library</h1></div><button class="iconbtn" id="librefresh" aria-label="Refresh library" title="Refresh library">${ICON.refresh}</button></div><div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid" aria-label="Loading library">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
+  const refreshButton = $('#librefresh');
+  refreshButton.onclick = () => { toast('Refreshing from Stremio…'); loadStremioLib(true); };
+  const cfg = await api('/api/config');
+  if (location.hash && location.hash !== '#/library') return;
+  if (cfg && !cfg.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><div class="welcome-mark" aria-hidden="true">${ICON.down}</div><h2>Your movies and series</h2><p>Connect your Stremio account to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
   if (SLIB) drawLibrary();
-  const cfg = LIB && LIB.settings ? LIB.settings : (await loadLibrary().catch(() => null) || {}).settings;
-  if (cfg && !cfg.signedIn) { $('#libbody').innerHTML = `<div class="empty"><h2>Sign in with Stremio</h2><p class="muted">Your Stremio library and watch history show up here.</p><a class="btn white" style="margin:20px auto 0;max-width:260px" href="#/sources">Sign in</a></div>`; return; }
   await loadStremioLib(false);
 });
 
@@ -537,7 +553,7 @@ route(/^\/settings$/, async () => {
 function drawSettings() {
   const s = LIB.settings;
   const q = [['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
-  $('#app').innerHTML = `<div class="top"><h1>Settings</h1></div><div class="page">
+  $('#app').innerHTML = `<div class="top"><div><h1>Settings</h1>${APP ? `<p class="settings-version">Version ${esc(window.Android.version())}</p>` : ''}</div></div><div class="page">
     <div class="section-title">Downloads</div>
     <div class="set">
       <button class="r" style="width:100%;text-align:left" data-t="smartDownloads"><span class="grow"><b>Smart Downloads</b><small>Finish an episode and the next one downloads automatically.</small></span><span class="switch ${s.smartDownloads ? 'on' : ''}"></span></button>
@@ -548,12 +564,15 @@ function drawSettings() {
     <div class="set">${q.map(([v, t, d]) => `<button class="r" style="width:100%;text-align:left" data-q="${v}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div>
     <div class="section-title">Sources & subtitles</div>
     <div class="set">
+      ${APP && window.Android.canRequestNotifications?.() ? `<button class="r setting-action" data-notifications><span class="grow"><b>Enable download notifications</b><small>See download progress in Android notifications.</small></span>${ICON.chev}</button>` : ''}
       <a class="r" href="#/sources"><span class="grow"><b>Stremio account & sources</b><small>${s.signedIn ? `Signed in as ${esc(s.stremioEmail)} · addons sync automatically` : s.hasSources ? 'Using manual links · sign in with Stremio to import your addons' : '⚠ Sign in with Stremio to import your addons'}</small></span>${ICON.chev}</a>
     </div>
     <div class="section-title">Storage</div>
     <div class="set"><div class="r"><span class="grow"><b>Download location</b><small>${esc(LIB.downloadDir)}${LIB.disk ? ` · ${fmt(LIB.disk.free)} free` : ''}</small></span></div></div>
-    ${APP ? `<p class="muted small">StremiOffline ${esc(window.Android.version())}</p>` : `<p class="muted small">Tip: in Chrome use the menu ⋮ → <b>Install app</b> to get a StremiOffline icon that opens full-screen.</p>`}
+    ${APP ? '' : `<p class="muted small">Tip: in Chrome use the menu ⋮ → <b>Install app</b> to get a StremiOffline icon that opens full-screen.</p>`}
   </div>`;
+  const notifications = $('[data-notifications]');
+  if (notifications) notifications.onclick = () => window.Android.requestNotifications();
   document.querySelectorAll('[data-t]').forEach((b) => {
     b.onclick = async () => { const k = b.dataset.t; try { await api('/api/config', { [k]: !LIB.settings[k] }); await loadLibrary(); drawSettings(); } catch (e) { toast(e.message); } };
   });
@@ -563,8 +582,10 @@ function drawSettings() {
 }
 
 // ---------------------------------------------------------------- Sources (Stremio account + extras)
-route(/^\/sources$/, async () => {
+route(/^\/(sources|setup)$/, async (view) => {
+  const setup = view === 'setup';
   const c = await api('/api/config');
+  const hasSources = c.sourceAddons.length > 0;
   const langs = [['ell', 'Ελληνικά (Greek)'], ['eng', 'English']];
   const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
   const imported = c.importedAddons || [];
@@ -573,13 +594,20 @@ route(/^\/sources$/, async () => {
         ${imported.map((a) => `<div class="r"><span class="grow"><b>${esc(a.name)}</b><small>${a.kinds.includes('stream') ? 'Download source' : ''}${a.kinds.length > 1 ? ' · ' : ''}${a.kinds.includes('subtitles') ? 'Subtitles' : ''}</small></span></div>`).join('') || '<div class="r"><span class="grow muted">No stream or subtitle addons found in this account.</span></div>'}
       </div>
       <div class="row-actions"><button class="btn grey" id="sync">Sync now</button><button class="btn grey" id="logout">Sign out</button></div>`
-    : `<p class="muted small">Sign in with your Stremio account and StremiOffline imports your addons automatically — stream addons like <b>AIOStreams</b> become download sources, subtitle addons like <b>AI-Greek-Subs</b> provide Greek subtitles. Your password is sent only to Stremio; the app keeps just Stremio's sign-in token.</p>
-      <div class="set" style="padding:6px 16px 14px">
-        <label class="small muted" style="display:block;margin:10px 0 4px">Email</label><input id="em" class="ta" type="email" autocomplete="username" style="font-family:inherit">
-        <label class="small muted" style="display:block;margin:12px 0 4px">Password</label><input id="pw" class="ta" type="password" autocomplete="current-password" style="font-family:inherit">
-      </div>
-      <button class="btn red" id="login">Sign in with Stremio</button>`;
-  $('#app').innerHTML = `<div class="top"><button class="back" onclick="history.back()">${ICON.back}</button><h1>Sources</h1></div><div class="page">
+    : `<form id="connect-form" class="connect-form">
+      <label for="em">Stremio email</label><input id="em" class="ta" type="email" autocomplete="username" autocapitalize="none" required>
+      <label for="pw">Password</label><div class="password-field"><input id="pw" class="ta" type="password" autocomplete="current-password" required><button type="button" id="show-password" aria-controls="pw">Show password</button></div>
+      <div id="login-error" class="form-error" role="alert"></div>
+      <button class="btn blue" id="login" type="submit">Connect Stremio account</button>
+      <p class="muted small">Your password goes to Stremio. This app keeps your sign-in token.</p>
+      </form>`;
+  const heading = setup ? (c.signedIn ? "Account connected" : "Connect your account") : "Account & sources";
+  const setupPanel = setup ? `<section class="setup-panel">
+    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. To download, enable a compatible source in Stremio and sync again under Account & sources.") : "Use the same Stremio account you watch with. Your library and compatible addons will sync automatically."}</p>
+    ${acct}<div id="out" role="status"></div>
+    <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${c.signedIn && !hasSources ? '<a class="btn grey" href="#/sources">Manage sources</a>' : ""}</div>
+  </section>` : "";
+  $('#app').innerHTML = `<div class="top"><a class="back" href="#/${setup ? "library" : "settings"}" aria-label="Back">${ICON.back}</a><h1>${heading}</h1></div><div class="page">${setup ? setupPanel : `
     <div class="section-title">Stremio account</div>${acct}<div id="out" style="margin-top:10px"></div>
     <div class="section-title">Subtitle languages</div>
     <div class="set">${langs.map(([k, n]) => `<button class="r" style="width:100%;text-align:left" data-lang="${k}"><span class="grow"><b>${n}</b></span><span class="switch ${c.subtitleLangs.includes(k) ? 'on' : ''}"></span></button>`).join('')}</div>
@@ -588,18 +616,38 @@ route(/^\/sources$/, async () => {
       <label class="small muted">Download sources</label><textarea id="src" class="ta" rows="3">${esc((c.extraSources || []).join('\n'))}</textarea>
       <label class="small muted" style="display:block;margin-top:10px">Subtitle sources</label><textarea id="subs" class="ta" rows="3">${esc((c.extraSubs || []).join('\n'))}</textarea>
       <div class="row-actions"><button class="btn grey" id="test">Test links</button><button class="btn white" id="save">Save</button></div>
-    </details></div>`;
+    </details>`}</div>`;
   const out = $('#out');
   const sel = new Set(c.subtitleLangs);
   document.querySelectorAll('[data-lang]').forEach((b) => { b.onclick = async () => { const k = b.dataset.lang; sel.has(k) ? sel.delete(k) : sel.add(k); b.querySelector('.switch').classList.toggle('on', sel.has(k)); try { await api('/api/config', { subtitleLangs: [...sel] }); } catch (e) { toast(e.message); } }; });
   const busy = (b, t) => { b.disabled = true; b.textContent = t; };
-  if ($('#login')) $('#login').onclick = async () => {
-    const b = $('#login'); busy(b, 'Signing in…'); out.innerHTML = '';
-    try { const r = await api('/api/stremio/login', { email: $('#em').value, password: $('#pw').value }); toast(`Imported ${r.sources} download source(s), ${r.subtitles} subtitle source(s)`); render(); }
-    catch (e) { out.innerHTML = `<p style="color:#ff6b6b">${esc(e.message)}</p>`; b.disabled = false; b.textContent = 'Sign in with Stremio'; }
+  const password = $('#pw');
+  if (password) $('#show-password').onclick = (event) => {
+    password.type = password.type === 'password' ? 'text' : 'password';
+    event.currentTarget.textContent = password.type === 'password' ? 'Show password' : 'Hide password';
+  };
+  if ($('#connect-form')) $('#connect-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const b = $('#login');
+    if (b.disabled) return;
+    const error = $('#login-error');
+    busy(b, 'Connecting…'); error.textContent = '';
+    const currentPage = location.hash;
+    try {
+      const result = await api('/api/stremio/login', { email: $('#em').value.trim(), password: password.value });
+      if (result.syncPending) toast('Account connected. Retry source sync in Account & sources.');
+      LIB = null;
+      SLIB = null;
+      if (location.hash === currentPage) render();
+    } catch (e) {
+      error.textContent = e.message;
+      b.disabled = false;
+      b.textContent = 'Connect Stremio account';
+    }
   };
   if ($('#sync')) $('#sync').onclick = async () => { busy($('#sync'), 'Syncing…'); try { const r = await api('/api/stremio/sync', {}); toast(`Synced: ${r.sources} download, ${r.subtitles} subtitle source(s)`); } catch (e) { toast(e.message); } render(); };
-  if ($('#logout')) $('#logout').onclick = async () => { if (!confirm('Sign out of Stremio? Imported addons will be removed (downloads stay).')) return; await api('/api/stremio/logout', {}); render(); };
+  if ($('#logout')) $('#logout').onclick = async () => { if (!confirm('Sign out of Stremio? Imported addons will be removed (downloads stay).')) return; await api('/api/stremio/logout', {}); LIB = null; SLIB = null; render(); };
+  if (setup) return;
   $('#save').onclick = async () => { try { await api('/api/config', { extraSources: $('#src').value, extraSubs: $('#subs').value }); toast('Saved'); } catch (e) { toast(e.message); } };
   $('#test').onclick = async () => {
     out.innerHTML = '<p class="muted">Testing…</p>';
@@ -609,8 +657,8 @@ route(/^\/sources$/, async () => {
 });
 
 // Android back button + app resume hooks
-window.appBack = () => { if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/downloads') return false; history.back(); return true; };
-window.appResume = () => { if (/^#\/(downloads|title|settings)/.test(location.hash || '#/downloads')) render(); };
+window.appBack = () => { if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/library') return false; history.back(); return true; };
+window.appResume = () => { if (/^#\/(downloads|settings)$|^#\/title\//.test(location.hash)) render(); };
 
 // ---------------------------------------------------------------- boot
 if (APP) document.body.classList.add('app');
