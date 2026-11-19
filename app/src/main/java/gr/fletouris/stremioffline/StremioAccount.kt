@@ -49,6 +49,19 @@ class StremioAccount(private val cfg: Config, private val client: AddonClient) {
         return (0 until a.length()).map { a.opt(it).let { r -> if (r is JSONObject) r.optString("name") else r.toString() } }.toSet()
     }
 
+    /** The account's library/watch history (Stremio "libraryItem" collection). */
+    fun libraryItems(): JSONArray {
+        val key = cfg.stremioAuthKey ?: throw ApiError(400, "Not signed in to Stremio")
+        val req = Request.Builder().url("$api/datastoreGet").header("User-Agent", client.ua)
+            .post(JSONObject().put("authKey", key).put("collection", "libraryItem").put("ids", JSONArray()).put("all", true)
+                .toString().toRequestBody("application/json".toMediaType())).build()
+        client.http.newCall(req).execute().use { r ->
+            val j = JSONObject(r.body!!.string())
+            j.optJSONObject("error")?.let { throw ApiError(502, it.optString("message", "Stremio error")) }
+            return j.optJSONArray("result") ?: JSONArray()
+        }
+    }
+
     fun sync(): JSONObject {
         val key = cfg.stremioAuthKey ?: throw ApiError(400, "Not signed in to Stremio")
         val r = try { call("addonCollectionGet", JSONObject().put("type", "AddonCollectionGet").put("authKey", key).put("update", true)) }

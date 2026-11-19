@@ -9,6 +9,7 @@ class ApiError(val status: Int, msg: String) : Exception(msg)
 /** Discover rows, search, title pages with per-episode download state, streams + auto quality. */
 class Browse(private val cfg: Config, private val client: AddonClient, private val library: Library,
              private val cands: Candidates, private val dl: Downloader) {
+    var history: History? = null
 
     private fun preview(m: JSONObject, type: String) = JSONObject().put("id", m.optString("id")).put("type", type)
         .put("name", m.optString("name")).put("poster", m.str("poster") ?: JSONObject.NULL).put("year", U.yearOf(m))
@@ -70,11 +71,13 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             .put("poster", meta?.str("poster") ?: (if (local != null) "/art/$id/poster.jpg" else JSONObject.NULL))
             .put("background", meta?.str("background") ?: (if (local != null) "/art/$id/background.jpg" else JSONObject.NULL))
             .put("logo", meta?.str("logo") ?: JSONObject.NULL)
-        if (type == "movie") return out.put("download", stateFor(id))
+        if (type == "movie") return out.put("download", stateFor(id)).put("watch", history?.movieStatus(id) ?: JSONObject.NULL)
 
         val now = System.currentTimeMillis()
         val seasons = sortedMapOf<Int, MutableList<JSONObject>>()
         val vids = meta?.optJSONArray("videos") ?: JSONArray()
+        val watched = history?.watchedEpisodes(id, vids) ?: emptySet()
+        val inProg = history?.episodeInProgress(id)
         for (i in 0 until vids.length()) {
             val v = vids.getJSONObject(i)
             val s = v.optInt("season", -1); val e = if (v.has("episode")) v.optInt("episode", -1) else v.optInt("number", -1)
@@ -86,6 +89,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 .put("title", v.str("name") ?: v.str("title") ?: "Episode $e").put("overview", v.str("overview") ?: v.str("description") ?: "")
                 .put("thumbnail", v.str("thumbnail") ?: JSONObject.NULL).put("released", released ?: JSONObject.NULL)
                 .put("upcoming", upcoming).put("download", stateFor(epId))
+                .put("watched", epId in watched).put("pct", if (inProg?.first == epId && epId !in watched) inProg.second else JSONObject.NULL)
         }
         if (vids.length() == 0 && local != null) {
             local.episodes.values.forEach { ep ->
@@ -99,7 +103,48 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         (seasons.keys.filter { it > 0 } + seasons.keys.filter { it == 0 }).forEach { s ->
             arr.put(JSONObject().put("season", s).put("episodes", JSONArray(seasons[s]!!.sortedBy { it.getInt("episode") })))
         }
-        return out.put("seasons", arr)
+        val up = upNext(seasons.filterKeys { it > 0 }.toSortedMap().values.flatMap { l -> l.sortedBy { it.getInt("episode") } }, watched, inProg?.first)
+        return out.put("seasons", arr).put("upNext", up?.getString("id") ?: JSONObject.NULL).put("watchedCount", watched.size)
+    }
+
+    /** Next episode to watch: the one in progress, else the first unwatched after the last watched one. */
+    private fun upNext(eps: List<JSONObject>, watched: Set<String>, inProg: String?): JSONObject? {
+        if (inProg != null && inProg !in watched) eps.firstOrNull { it.getString("id") == inProg }?.let { return it }
+        val last = eps.indexOfLast { it.getString("id") in watched }
+        if (last < 0) return null
+        return eps.drop(last + 1).firstOrNull { !it.optBoolean("upcoming") && it.getString("id") !in watched }
+    }
+
+    /** "Continue watching": movies in progress and series with an unwatched next episode, most recent first. */
+    fun continueWatching(): JSONArray {
+        val h = history ?: return JSONArray()
+        val items = h.all(force = true).values.filter { !it.optBoolean("removed") || it.optJSONObject("state")?.str("lastWatched") != null }
+            .filter { h.lastWatched(it.optString("_id")) > 0 }
+            .sortedByDescending { h.lastWatched(it.optString("_id")) }.take(30)
+        val res = arrayOfNulls<JSONObject>(items.size)
+        items.mapIndexed { i, it ->
+            Thread {
+                res[i] = runCatching {
+                    val id = it.optString("_id"); val type = it.optString("type")
+                    val card = JSONObject().put("id", id).put("type", type).put("name", it.optString("name"))
+                        .put("poster", it.str("poster") ?: JSONObject.NULL).put("lastWatched", h.lastWatched(id))
+                    if (type == "movie") {
+                        val st = h.movieStatus(id)
+                        if (st?.optString("status") == "progress") card.put("label", "${st.optInt("pct")}% watched").put("pct", st.optInt("pct")).put("download", stateFor(id)) else null
+                    } else if (type == "series") {
+                        val t = title("series", id)
+                        val next = t.opt("upNext") as? String ?: return@runCatching null
+                        val p = U.parseId(next)
+                        val seasons = t.getJSONArray("seasons")
+                        val ep = (0 until seasons.length()).flatMap { si -> val a = seasons.getJSONObject(si).getJSONArray("episodes"); (0 until a.length()).map { a.getJSONObject(it) } }
+                            .firstOrNull { it.getString("id") == next }
+                        card.put("next", next).put("label", "Next: ${U.epCode(p.season!!, p.episode!!)}")
+                            .put("epTitle", ep?.optString("title") ?: "").put("pct", ep?.opt("pct") ?: JSONObject.NULL).put("download", stateFor(next))
+                    } else null
+                }.getOrNull()
+            }.also { t -> t.start() }
+        }.forEach { it.join() }
+        return JSONArray(res.filterNotNull())
     }
 
     private val ladder = listOf("2160p", "1440p", "1080p", "720p", "480p")
@@ -208,12 +253,13 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             .put("picked", JSONObject().put("res", best.opt("res")).put("size", best.opt("size")).put("source", best.opt("source")))
     }
 
-    fun downloadSeason(imdbId: String, season: Int): JSONObject {
+    fun downloadSeason(imdbId: String, season: Int, unwatchedOnly: Boolean = true): JSONObject {
         val t = title("series", imdbId)
         val seasons = t.getJSONArray("seasons")
         val s = (0 until seasons.length()).map { seasons.getJSONObject(it) }.firstOrNull { it.getInt("season") == season } ?: throw ApiError(404, "Season not found")
         val eps = s.getJSONArray("episodes")
         val todo = (0 until eps.length()).map { eps.getJSONObject(it) }.filter { !it.optBoolean("upcoming") && it.getJSONObject("download").getString("state") == "none" }
+            .filter { !(unwatchedOnly && it.optBoolean("watched")) }
         Thread {
             todo.forEach { e -> runCatching { downloadAuto("series", e.getString("id")) }.onFailure { dl.notice("${U.epCode(e.getInt("season"), e.getInt("episode"))}: ${it.message}") } }
         }.start()

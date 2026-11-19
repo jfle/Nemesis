@@ -90,6 +90,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/library" -> return json(libraryState())
                 p == "/api/config" -> return json(Core.cfg.publicJson())
                 p == "/api/discover" -> return json(JSONObject().put("rows", Core.browse.discover()))
+                p == "/api/continue" -> return json(JSONObject().put("items", Core.browse.continueWatching()))
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
             }
             Regex("^/api/title/(movie|series)/(tt\\d+)$").find(p)?.let { return json(Core.browse.title(it.groupValues[1], it.groupValues[2])) }
@@ -121,12 +122,12 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     json(JSONObject().put("ok", true).put("already", Core.dl.enqueue(c) ?: JSONObject.NULL))
                 } else json(Core.browse.downloadAuto(type, id))
             }
-            "/api/get-season" -> return json(Core.browse.downloadSeason(b.optString("imdbId"), b.optInt("season")))
+            "/api/get-season" -> return json(Core.browse.downloadSeason(b.optString("imdbId"), b.optInt("season"), b.optBoolean("unwatchedOnly", true)))
             "/api/progress" -> return json(Core.progress.set(b.optString("id"), b.optDouble("pos", 0.0), b.optDouble("dur", 0.0)))
             "/api/config" -> { Core.cfg.update(b); Core.library.invalidate(); return json(Core.cfg.publicJson()) }
             "/api/stremio/login" -> return json(Core.account.login(b.optString("email"), b.optString("password")))
             "/api/stremio/sync" -> return json(Core.account.sync())
-            "/api/stremio/logout" -> { Core.account.logout(); return json(JSONObject().put("ok", true)) }
+            "/api/stremio/logout" -> { Core.account.logout(); Core.history.clear(); return json(JSONObject().put("ok", true)) }
             "/api/test-addons" -> {
                 val urls = b.optJSONArray("urls") ?: JSONArray()
                 val out = JSONArray()

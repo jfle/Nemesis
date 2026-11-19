@@ -20,6 +20,7 @@ object Core {
     lateinit var progress: Progress; private set
     lateinit var account: StremioAccount; private set
     lateinit var syncer: SubSyncer; private set
+    lateinit var history: History; private set
     private var server: ApiServer? = null
     @Volatile private var ready = false
 
@@ -37,6 +38,8 @@ object Core {
         browse = Browse(cfg, client, library, cands, dl)
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
         account = StremioAccount(cfg, client)
+        history = History(cfg, account, client, data) { progress }
+        browse.history = history
         ready = true
         // Keep the imported addons in step with the Stremio account.
         if (cfg.stremioAuthKey != null && System.currentTimeMillis() - cfg.lastSync > 3_600_000) Thread { runCatching { account.sync() } }.start()

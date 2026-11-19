@@ -164,3 +164,15 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .badge{padding:2px 8px;border-radius:10px;font-size:12px;background:#2a2a2a;color:#ccc}
 .badge.good{background:#12381f;color:#5fd38a}.badge.fixed{background:#13304a;color:#6cb6ff}
 .badge.meh{background:#2e2a17;color:#d9c26a}.badge.bad{background:#3d1717;color:#ff7b7b}
+
+.poster.cont{width:150px;aspect-ratio:2/3}
+.poster.cont .cap{position:absolute;left:0;right:0;bottom:0;padding:22px 7px 9px;background:linear-gradient(transparent,rgba(0,0,0,.9));font-size:12px;line-height:1.25}
+.poster.cont .cap b{display:block;font-size:13px}.poster.cont .cap span{color:#bbb;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.poster.cont .prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:#555}.poster.cont .prog i{display:block;height:100%;background:var(--red,#e50914)}
+.poster .badge.dl{background:#444}
+.pill.seen{background:#12381f;color:#5fd38a}.pill.seen svg{width:12px;height:12px;stroke:#5fd38a;stroke-width:3;vertical-align:-1px}
+.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:4px;background:#2a2a2a;color:#ccc;margin-right:4px}
+.tag.seen{background:#12381f;color:#5fd38a}.tag.seen svg{width:10px;height:10px;stroke:#5fd38a;stroke-width:3}
+.tag.next{background:#e50914;color:#fff;font-weight:700}
+.ep.seen .thumb{opacity:.55}.ep.seen .t b{color:#aaa}
+.ep.upnext{background:linear-gradient(90deg,rgba(229,9,20,.12),transparent);border-radius:6px}

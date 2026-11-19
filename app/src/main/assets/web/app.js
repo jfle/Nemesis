@@ -228,15 +228,22 @@ function posterCard(m) {
   return `<a class="poster" href="#/title/${m.type}/${m.id}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph" style="z-index:-1">${esc(m.name)}</div>${local ? `<span class="badge">${ICON.ok}</span>` : ''}</a>`;
 }
 
+function contCard(m) {
+  const d = m.download || {};
+  const mark = d.state === 'downloaded' ? `<span class="badge">${ICON.ok}</span>` : ['downloading', 'queued'].includes(d.state) ? `<span class="badge dl">${ICON.down}</span>` : '';
+  return `<a class="poster cont" href="#/title/${m.type}/${m.id}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph" style="z-index:-1">${esc(m.name)}</div>${mark}<div class="cap"><b>${esc(m.label || '')}</b>${m.epTitle ? `<span>${esc(m.epTitle)}</span>` : ''}</div>${m.pct ? `<div class="prog"><i style="width:${m.pct}%"></i></div>` : ''}</a>`;
+}
+
 async function runSearch(q) {
   lastQuery = q.trim();
   const box = $('#results');
   if (!box) return;
   try {
     if (!lastQuery) {
-      const { rows } = await api('/api/discover');
+      const [{ rows }, cont] = await Promise.all([api('/api/discover'), api('/api/continue').catch(() => ({ items: [] }))]);
       if (!rows.length) throw new Error('offline');
-      box.innerHTML = rows.map((r) => `<div class="rowline"><h3>${esc(r.title)}</h3><div class="scroller">${r.items.map(posterCard).join('')}</div></div>`).join('');
+      const contRow = cont.items.length ? `<div class="rowline"><h3>Continue watching</h3><div class="scroller">${cont.items.map(contCard).join('')}</div></div>` : '';
+      box.innerHTML = contRow + rows.map((r) => `<div class="rowline"><h3>${esc(r.title)}</h3><div class="scroller">${r.items.map(posterCard).join('')}</div></div>`).join('');
     } else {
       const { results } = await api(`/api/search?q=${encodeURIComponent(lastQuery)}`);
       box.innerHTML = results.length ? `<div class="grid">${results.map(posterCard).join('')}</div>` : `<div class="empty"><h2>No results for “${esc(lastQuery)}”</h2></div>`;
@@ -264,7 +271,7 @@ function drawTitle(T) {
   const scrollY = window.scrollY;
   const bg = T.background || T.poster || '';
   let html = `<div class="hero">${bg ? `<img class="heroimg" src="${esc(bg)}" alt="" onerror="this.src!=='${esc(T.poster || '')}'&&'${esc(T.poster || '')}'?this.src='${esc(T.poster || '')}':this.remove()">` : ''}<button class="back" onclick="history.length>1?history.back():location.hash='#/search'">${ICON.back}</button>${T.logo ? `<img class="logo" src="${esc(T.logo)}" alt="" onerror="this.remove()">` : ''}</div><div class="tpage">`;
-  html += `<h1>${esc(T.name)}</h1><div class="metaline">${T.rating ? `<span class="match">★ ${esc(T.rating)}</span>` : ''}${T.year ? `<span>${esc(T.year)}</span>` : ''}${T.runtime ? `<span>${esc(T.runtime)}</span>` : ''}${(T.genres || []).slice(0, 3).map((g) => `<span>${esc(g)}</span>`).join(' · ')}${T.online ? '' : '<span class="pill">Offline</span>'}</div>`;
+  html += `<h1>${esc(T.name)}</h1><div class="metaline">${T.rating ? `<span class="match">★ ${esc(T.rating)}</span>` : ''}${T.year ? `<span>${esc(T.year)}</span>` : ''}${T.runtime ? `<span>${esc(T.runtime)}</span>` : ''}${(T.genres || []).slice(0, 3).map((g) => `<span>${esc(g)}</span>`).join(' · ')}${T.online ? '' : '<span class="pill">Offline</span>'}${T.watch && T.watch.status === 'watched' ? `<span class="pill seen">${ICON.ok} Watched</span>` : T.watch && T.watch.status === 'progress' ? `<span class="pill">${T.watch.pct}% watched</span>` : ''}${T.type === 'series' && T.watchedCount ? `<span class="pill seen">${T.watchedCount} watched</span>` : ''}</div>`;
 
   if (T.type === 'movie') {
     const d = T.download;
@@ -286,19 +293,21 @@ function drawTitle(T) {
     const seasons = T.seasons || [];
     if (!seasons.length) html += `<p class="muted">No episodes found.</p>`;
     else {
-      const cur = titleSeason[T.id] ?? (seasons.find((s) => s.season > 0) || seasons[0]).season;
+      const upS = T.upNext ? +T.upNext.split(':')[1] : null;
+      const cur = titleSeason[T.id] ?? (upS && seasons.some((s) => s.season === upS) ? upS : (seasons.find((s) => s.season > 0) || seasons[0]).season);
       const S = seasons.find((s) => s.season === cur) || seasons[0];
-      const todo = S.episodes.filter((e) => !e.upcoming && e.download.state === 'none').length;
+      const todo = S.episodes.filter((e) => !e.upcoming && e.download.state === 'none' && !e.watched).length;
+      const seen = S.episodes.filter((e) => e.watched).length;
       html += `<div class="season-bar"><select id="season">${seasons.map((s) => `<option value="${s.season}" ${s.season === S.season ? 'selected' : ''}>${s.season === 0 ? 'Specials' : `Season ${s.season}`}</option>`).join('')}</select><span class="grow"></span>
-        ${T.online && todo ? `<button class="btn grey" style="width:auto;padding:10px 14px;font-size:14px" data-season="${S.season}">${ICON.down} Download season (${todo})</button>` : ''}</div>`;
+        ${T.online && todo ? `<button class="btn grey" style="width:auto;padding:10px 14px;font-size:14px" data-season="${S.season}">${ICON.down} ${seen ? `Download unwatched (${todo})` : `Download season (${todo})`}</button>` : ''}</div>`;
       for (const e of S.episodes) {
         const local = findLocal(e.id);
         const p = progressOf(e.id);
         const thumb = local && local.item.thumb ? mediaUrl(local.item.thumb) : e.thumbnail;
         const playable = e.download.state === 'downloaded';
-        html += `<div class="ep${e.upcoming ? ' upcoming' : ''}">
+        html += `<div class="ep${e.upcoming ? ' upcoming' : ''}${e.watched ? ' seen' : ''}${T.upNext === e.id ? ' upnext' : ''}">
           <${playable ? `a href="#/play/${e.id}"` : 'div'} class="thumb">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ''}${playable ? `<div class="play"><span>${ICON.play}</span></div>` : ''}${p && p.dur ? `<div class="prog"><i style="width:${Math.min(100, (p.pos / p.dur) * 100)}%"></i></div>` : ''}</${playable ? 'a' : 'div'}>
-          <div class="t"><b>${e.episode}. ${esc(e.title)}</b><span class="muted small">${e.upcoming ? `Coming ${esc((e.released || '').slice(0, 10))}` : playable ? fmt(e.download.size) : ''}</span><div class="o">${esc(e.overview)}</div></div>
+          <div class="t"><b>${e.episode}. ${esc(e.title)}</b><span class="muted small">${T.upNext === e.id ? '<span class="tag next">UP NEXT</span> ' : ''}${e.watched ? `<span class="tag seen">${ICON.ok} Watched</span> ` : e.pct ? `<span class="tag">${e.pct}% watched</span> ` : ''}${e.upcoming ? `Coming ${esc((e.released || '').slice(0, 10))}` : playable ? fmt(e.download.size) : ''}</span><div class="o">${esc(e.overview)}</div></div>
           ${e.upcoming ? '<span class="dl"></span>' : `<button class="epdl" data-ep="${e.id}" data-state="${e.download.state}" data-job="${e.download.jobId || ''}">${dlIcon(e.download)}</button>`}
         </div>`;
       }
