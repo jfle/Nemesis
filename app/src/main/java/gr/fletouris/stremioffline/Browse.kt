@@ -124,13 +124,25 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             val th = arrayOfNulls<Any>(1)
             val t = Thread {
                 th[0] = try {
-                    val name = client.manifest(m).optString("name", U.redact(m))
-                    Triple(m, name, client.streams(m, type, sid).filter { U.isDownloadable(it) })
-                } catch (e: Exception) { e }
+                    val man = client.manifest(m)
+                    val name = man.optString("name", U.redact(m))
+                    if (!servesStreams(man, type)) null
+                    else {
+                        val all = client.streams(m, type, sid)
+                        val direct = all.filter { U.isDownloadable(it) }
+                        if (all.isNotEmpty() && direct.isEmpty()) synchronized(errors) { errors.put("$name: ${whyNotDirect(all)}") }
+                        Triple(m, name, direct)
+                    }
+                } catch (e: Exception) {
+                    val name = runCatching { client.manifest(m).optString("name") }.getOrNull()?.ifEmpty { null } ?: U.redact(m)
+                    Exception("$name: ${e.message ?: e.javaClass.simpleName}")
+                }
             }
             t.start(); t to th
         }.map { (t, th) -> t.join(); th[0] }
+        results.filterNotNull()
         for (r in results) {
+            if (r == null) continue
             if (r is Exception) { errors.put(r.message); continue }
             @Suppress("UNCHECKED_CAST") val t3 = r as Triple<String, String, List<JSONObject>>
             val (m, name, list) = t3
@@ -150,10 +162,47 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         return JSONObject().put("streams", JSONArray(out)).put("errors", errors)
     }
 
+    /** Only ask addons that actually serve streams for this type (e.g. not a subtitle addon with a helper stream resource). */
+    private fun servesStreams(man: JSONObject, type: String): Boolean {
+        if (man.has("_error")) return true // unknown: try it and report what happens
+        val res = man.optJSONArray("resources") ?: return true
+        var ok = false
+        for (i in 0 until res.length()) {
+            val r = res.opt(i)
+            if (r is String && r == "stream") ok = true
+            if (r is JSONObject && r.optString("name") == "stream") {
+                val types = r.optJSONArray("types")
+                ok = types == null || (0 until types.length()).any { types.optString(it) == type }
+                val pre = r.optJSONArray("idPrefixes")
+                if (pre != null && (0 until pre.length()).none { "tt".startsWith(pre.optString(it)) || pre.optString(it).startsWith("tt") }) ok = false
+            }
+        }
+        val types = man.optJSONArray("types")
+        if (ok && types != null && (0 until types.length()).none { types.optString(it) == type }) ok = false
+        val name = man.optString("name").lowercase()
+        if (ok && Regex("subs|subtitle|υπότιτλ").containsMatchIn(name) && !Regex("aio|torrent|debrid|comet|mediafusion").containsMatchIn(name)) ok = false
+        return ok
+    }
+
+    /** Explain why an addon's results can't be downloaded (torrent-only, external links, its own message…). */
+    private fun whyNotDirect(all: List<JSONObject>): String {
+        val noUrl = all.filter { !it.has("url") }
+        val msg = noUrl.firstOrNull { !it.has("infoHash") && !it.has("externalUrl") && !it.has("ytId") }
+            ?.let { (it.optString("name") + " " + it.optString("title", it.optString("description"))).replace(Regex("\\s+"), " ").trim() }
+        return when {
+            msg != null && msg.isNotEmpty() -> msg.take(160)
+            all.all { it.has("infoHash") && !it.has("url") } -> "only torrent (P2P) results — connect your debrid service in the addon's settings so it returns direct links"
+            all.any { it.has("externalUrl") } -> "only external links (open-in-browser), no direct files"
+            else -> "${all.size} results, none are direct download links"
+        }
+    }
+
     fun downloadAuto(type: String, sid: String): JSONObject {
-        val list = streams(type, sid).getJSONArray("streams")
+        val r = streams(type, sid)
+        val list = r.getJSONArray("streams")
+        val errs = r.getJSONArray("errors")
         val best = (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.optBoolean("recommended") }
-            ?: throw ApiError(404, "No downloadable stream found for this title.")
+            ?: throw ApiError(404, "No downloadable stream found." + if (errs.length() > 0) " " + (0 until errs.length()).joinToString(" · ") { errs.optString(it) } else " Your sources returned nothing for this title.")
         val already = dl.enqueue(cands.get(best.getString("cid"))!!)
         return JSONObject().put("ok", true).put("already", already ?: JSONObject.NULL)
             .put("picked", JSONObject().put("res", best.opt("res")).put("size", best.opt("size")).put("source", best.opt("source")))

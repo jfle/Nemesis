@@ -15,7 +15,7 @@ No Termux and no command line: install the APK and open the app.
 - **Smart Downloads:** finish an episode and the next one downloads. Optionally, the watched episode is deleted.
 
 ## Install
-1. Copy `StremiOffline-2.2.2.apk` to the tablet and open it, or run `adb install StremiOffline-2.2.2.apk`.
+1. Copy `StremiOffline-2.2.3.apk` to the tablet and open it, or run `adb install StremiOffline-2.2.3.apk`.
 2. Open **StremiOffline** and allow **All files access** when asked. That puts downloads in *Internal storage › StremiOffline*.
 3. Go to **Settings › Stremio account & sources** and tap **Sign in with Stremio**. Your installed addons are imported automatically:
    - stream addons (e.g. **AIOStreams**) become download sources

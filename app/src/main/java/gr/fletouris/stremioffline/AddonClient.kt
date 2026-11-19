@@ -48,7 +48,13 @@ class AddonClient(private val cfg: Config) {
     }
 
     fun streams(manifestUrl: String, type: String, id: String): List<JSONObject> {
-        val j = getJson("${base(manifestUrl)}/stream/$type/${idPart(id)}.json", cfg.sourceTimeoutMs)
+        val url = "${base(manifestUrl)}/stream/$type/${idPart(id)}.json"
+        val j = try { getJson(url, cfg.sourceTimeoutMs) } catch (e: java.io.IOException) {
+            // one retry: a first search often times out while the addon warms its caches
+            try { getJson(url, cfg.sourceTimeoutMs) } catch (e2: java.io.InterruptedIOException) { throw java.io.IOException("timed out after ${cfg.sourceTimeoutMs / 1000} s") }
+        } catch (e: HttpException) {
+            if (e.status >= 500 || e.status == 429) { Thread.sleep(1500); getJson(url, cfg.sourceTimeoutMs) } else throw e
+        }
         val a = j.optJSONArray("streams") ?: JSONArray()
         return List(a.length()) { a.getJSONObject(it) }
     }

@@ -354,7 +354,10 @@ async function startDownload(type, id, T) {
     else if (r.already === 'queued') toast('Already downloading');
     else toast(`Downloading${r.picked && r.picked.res ? ` in ${r.picked.res}` : ''}${r.picked && r.picked.size ? ` · ${fmt(r.picked.size)}` : ''}`);
     refreshTitle(T);
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    if (e.message.length > 60) sheet(`<h3>Couldn't start the download</h3><p class="muted" style="padding:0 20px">${esc(e.message)}</p><button class="opt" data-a="pick">${ICON.hd}<span>Choose quality<span class="sub">See every stream your sources returned</span></span></button>`), (document.querySelector('#sheet [data-a="pick"]') || {}).onclick = () => { closeSheet(); pickStream(type, id, T); };
+    else toast(e.message);
+  }
 }
 
 async function pickStream(type, id, T) {

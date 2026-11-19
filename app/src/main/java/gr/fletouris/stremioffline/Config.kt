@@ -31,7 +31,7 @@ class Config(private val ctx: Context) {
     var extraSources = mutableListOf<String>(); private set
     var extraSubs = mutableListOf<String>(); private set
     private var migrated = false
-    val sourceTimeoutMs = 12_000L
+    val sourceTimeoutMs = 45_000L   // AIOStreams searches many scrapers; cold searches can take 20 s+
     val subtitleTimeoutMs = 300_000L
 
     init { load() }
