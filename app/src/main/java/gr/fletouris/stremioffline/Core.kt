@@ -57,6 +57,7 @@ object Core {
 
     /** Smart Downloads: finished an episode → download the next one (and optionally delete the watched one). */
     private fun onFinished(id: String) {
+        runCatching { history.markWatched(id) }
         val p = U.parseId(id)
         if (!p.isEpisode) return
         if (cfg.smartDownloads) runCatching {

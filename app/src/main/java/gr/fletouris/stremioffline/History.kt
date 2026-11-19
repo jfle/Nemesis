@@ -86,7 +86,85 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
     fun lastWatched(id: String): Long = all()[id]?.optJSONObject("state")?.str("lastWatched")
         ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
 
+    /* ---------------- write-back to Stremio ---------------- */
+
+    private fun iso(ms: Long) = java.time.Instant.ofEpochMilli(ms).toString()
+
+    /** Fresh copy of the item from the account (or a new "temp" item, like Stremio creates for watched-but-not-added titles). */
+    private fun itemFor(stremioId: String): JSONObject? {
+        val p = U.parseId(stremioId)
+        val type = if (p.isEpisode) "series" else "movie"
+        val cur = runCatching { account.libraryItems().let { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optString("_id") == p.imdbId } } }.getOrNull()
+        if (cur != null) return JSONObject(cur.toString())
+        val meta = runCatching { client.meta(type, p.imdbId) }.getOrNull() ?: return null
+        val now = iso(System.currentTimeMillis())
+        return JSONObject().put("_id", p.imdbId).put("name", meta.optString("name")).put("type", type)
+            .put("poster", meta.str("poster") ?: JSONObject.NULL).put("posterShape", "poster").put("removed", true).put("temp", true)
+            .put("_ctime", now).put("_mtime", now)
+            .put("state", JSONObject().put("lastWatched", now).put("timeWatched", 0).put("timeOffset", 0).put("overallTimeWatched", 0)
+                .put("timesWatched", 0).put("flaggedWatched", 0).put("duration", 0).put("video_id", JSONObject.NULL)
+                .put("watched", JSONObject.NULL).put("noNotif", false))
+            .put("behaviorHints", JSONObject().put("defaultVideoId", JSONObject.NULL).put("featuredVideoId", JSONObject.NULL).put("hasScheduledVideos", false))
+    }
+
+    private fun push(item: JSONObject) {
+        val now = System.currentTimeMillis()
+        item.put("_mtime", iso(now))
+        account.putLibraryItems(listOf(item))
+        items = items + (item.optString("_id") to item)
+        U.writeAtomic(file, JSONArray(items.values).toString())
+    }
+
+    /** Called when playback is closed: resume point + "last watched", so Stremio's Continue Watching matches. */
+    fun reportPosition(stremioId: String, posMs: Long, durMs: Long) {
+        if (cfg.stremioAuthKey == null || durMs <= 0 || posMs < 30_000) return
+        runCatching {
+            val it = itemFor(stremioId) ?: return
+            val st = it.getJSONObject("state")
+            val prevOffset = if (st.optString("video_id") == stremioId || !U.parseId(stremioId).isEpisode) st.optLong("timeOffset") else 0
+            st.put("lastWatched", iso(System.currentTimeMillis())).put("timeOffset", posMs).put("duration", durMs)
+                .put("timeWatched", st.optLong("timeWatched") + maxOf(0, posMs - prevOffset))
+                .put("overallTimeWatched", st.optLong("overallTimeWatched") + maxOf(0, posMs - prevOffset))
+            if (U.parseId(stremioId).isEpisode) st.put("video_id", stremioId)
+            it.put("removed", it.optBoolean("removed")).put("temp", it.optBoolean("temp"))
+            push(it)
+        }.onFailure { android.util.Log.w("History", "position sync failed: ${it.message}") }
+    }
+
+    /** Called when a movie/episode is finished (>92%): mark it watched in Stremio. */
+    fun markWatched(stremioId: String) {
+        if (cfg.stremioAuthKey == null) return
+        runCatching {
+            val p = U.parseId(stremioId)
+            val it = itemFor(stremioId) ?: return
+            val st = it.getJSONObject("state")
+            st.put("lastWatched", iso(System.currentTimeMillis())).put("timeOffset", 0).put("timesWatched", st.optInt("timesWatched") + 1)
+            if (!p.isEpisode) st.put("flaggedWatched", 1)
+            else {
+                val meta = client.meta("series", p.imdbId) ?: return
+                val ids = videoIds(meta.optJSONArray("videos") ?: JSONArray())
+                val watched = (st.str("watched")?.let { decodeWatched(it, ids) } ?: emptySet()) + stremioId
+                encodeWatched(watched, ids)?.let { f -> st.put("watched", f) }
+                st.put("video_id", stremioId)
+            }
+            push(it)
+        }.onFailure { android.util.Log.w("History", "watched sync failed: ${it.message}") }
+    }
+
     companion object {
+        /** Inverse of [decodeWatched]: anchor = last watched video, length = its index + 1. */
+        fun encodeWatched(watched: Set<String>, videoIds: List<String>): String? {
+            val last = videoIds.indexOfLast { it in watched }
+            if (last < 0) return null
+            val bytes = ByteArray((videoIds.size + 7) / 8)
+            videoIds.forEachIndexed { i, id -> if (id in watched) bytes[i / 8] = (bytes[i / 8].toInt() or (1 shl (i % 8))).toByte() }
+            val def = java.util.zip.Deflater(6); def.setInput(bytes); def.finish()
+            val out = ByteArrayOutputStream(); val tmp = ByteArray(4096)
+            while (!def.finished()) { val n = def.deflate(tmp); out.write(tmp, 0, n) }
+            def.end()
+            return "${videoIds[last]}:${last + 1}:${Base64.getEncoder().encodeToString(out.toByteArray())}"
+        }
+
         /** Stremio watched field: "{anchorVideoId}:{anchorLength}:{base64(zlib(bits))}", bit i = byte i/8, bit i%8 (LSB first). */
         fun decodeWatched(field: String, videoIds: List<String>): Set<String> {
             val parts = field.split(':')

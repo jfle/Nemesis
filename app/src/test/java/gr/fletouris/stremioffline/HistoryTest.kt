@@ -20,4 +20,12 @@ class HistoryTest {
         assertEquals(emptySet<String>(), History.decodeWatched(field, listOf("tt2:1:1")))
         assertEquals(emptySet<String>(), History.decodeWatched("nonsense", eps))
     }
+
+    @Test fun encodeRoundTrip() {
+        val w = setOf("tt1:1:1", "tt1:1:2", "tt1:1:3", "tt1:1:5", "tt1:1:6")
+        val f = History.encodeWatched(w, eps)!!
+        assertEquals(true, f.startsWith("tt1:1:6:6:"))
+        assertEquals(w, History.decodeWatched(f, eps))
+        assertEquals(null, History.encodeWatched(emptySet(), eps))
+    }
 }

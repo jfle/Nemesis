@@ -278,6 +278,15 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun release() { handler.removeCallbacks(ticker); handler.removeCallbacks(subTicker); player?.release(); player = null }
 
-    override fun onPause() { super.onPause(); save(); player?.pause() }
+    override fun onPause() { super.onPause(); save(); reportToStremio(); player?.pause() }
+
+    /** Resume point → Stremio account (so Stremio's Continue Watching matches what you watched offline). */
+    private fun reportToStremio() {
+        val p = player ?: return
+        if (p.duration <= 0) return
+        val cur = id; val pos = p.currentPosition; val dur = p.duration
+        if (pos.toDouble() / dur > 0.92) return // finished → markWatched handles it
+        Thread { runCatching { Core.history.reportPosition(cur, pos, dur) } }.start()
+    }
     override fun onDestroy() { save(); release(); super.onDestroy() }
 }
