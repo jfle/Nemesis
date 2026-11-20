@@ -1,0 +1,97 @@
+package gr.fletouris.stremioffline
+
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import android.widget.Toast
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import java.io.File
+
+/** A playback-scoped picker. Subtitle files stay private and are removed when playback closes. */
+internal class OnlineSubtitlePicker(
+    private val activity: AppCompatActivity,
+    private val stream: JSONObject
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val cacheParent = File(activity.cacheDir, "online-subtitles")
+    private val cache = File(cacheParent, java.util.UUID.randomUUID().toString())
+    private val files = mutableMapOf<Subtitles.OnlineTrack, File>()
+    private var result: Subtitles.OnlineResult? = null
+    private var dialog: AlertDialog? = null
+
+    fun show(select: (File, Subtitles.OnlineTrack) -> Unit) {
+        result?.takeIf { it.tracks.isNotEmpty() }?.let { showChoices(it, select); return }
+        val loading = busy("Looking for subtitles in your add-ons…")
+        val job = scope.launch {
+            val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream) } }.getOrNull()
+            if (!isActive || dialog !== loading) return@launch
+            loading.dismiss()
+            if (found == null || found.tracks.isEmpty()) {
+                val body = if (found == null || found.failed > 0) "Some add-ons didn’t respond. You can try again."
+                    else "Your configured add-ons returned no subtitles for this video."
+                dialog = AlertDialog.Builder(activity).setTitle("No add-on subtitles").setMessage(body)
+                    .setPositiveButton("Try again") { _, _ -> show(select) }
+                    .setNegativeButton("Close", null).show()
+            } else {
+                result = found
+                showChoices(found, select)
+            }
+        }
+        loading.setOnCancelListener { job.cancel() }
+        loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { job.cancel(); loading.dismiss() }
+    }
+
+    private fun showChoices(result: Subtitles.OnlineResult, select: (File, Subtitles.OnlineTrack) -> Unit) {
+        val tracks = result.tracks
+        val duplicates = mutableMapOf<Pair<String, String>, Int>()
+        val labels = tracks.map {
+            val key = it.lang to it.source
+            val index = (duplicates[key] ?: 0) + 1
+            duplicates[key] = index
+            "${AudioLanguages.display(it.lang)} · ${it.source}" + if (index > 1) " · $index" else ""
+        }.toTypedArray()
+        dialog = AlertDialog.Builder(activity).setTitle("Subtitles from your add-ons")
+            .setItems(labels) { _, index -> load(tracks[index], select) }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun load(track: Subtitles.OnlineTrack, select: (File, Subtitles.OnlineTrack) -> Unit) {
+        files[track]?.takeIf { it.exists() }?.let { select(it, track); return }
+        val loading = busy("Loading ${AudioLanguages.display(track.lang)} subtitles…")
+        val job = scope.launch {
+            // Keep the worker responsible for its temporary file if the dialog or player closed.
+            val loaded = runCatching {
+                withContext(Dispatchers.IO) {
+                    cacheParent.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000 }?.forEach { it.deleteRecursively() }
+                    val file = Core.subs.saveOnlineTrack(track, cache)
+                    if (!isActive) {
+                        file.delete()
+                        cache.delete()
+                    }
+                    file
+                }
+            }
+            if (!isActive || dialog !== loading) return@launch
+            loading.dismiss()
+            loaded.onSuccess {
+                files[track] = it
+                select(it, track)
+            }.onFailure { error ->
+                val text = (error as? IllegalArgumentException)?.message ?: "Couldn’t load that subtitle. Try another track."
+                Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
+            }
+        }
+        loading.setOnCancelListener { job.cancel() }
+        loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { job.cancel(); loading.dismiss() }
+    }
+
+    private fun busy(message: String): AlertDialog = AlertDialog.Builder(activity).setTitle("Add-on subtitles")
+        .setMessage(message).setNegativeButton("Cancel", null).show().also { dialog = it }
+
+    fun close() {
+        scope.cancel()
+        dialog?.dismiss()
+        files.values.forEach { it.delete() }
+        cache.delete()
+    }
+}

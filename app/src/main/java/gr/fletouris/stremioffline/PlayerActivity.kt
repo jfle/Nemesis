@@ -63,6 +63,9 @@ class PlayerActivity : AppCompatActivity() {
 
     // Our own subtitle rendering (so timing can be nudged live and the best synced file is used)
     private var local: Library.Local? = null
+    private var onlineSubtitles: OnlineSubtitlePicker? = null
+    private var addonSubtitle: java.io.File? = null
+    private var addonSubtitleLabel: String? = null
     private var subChoice: String? = null          // file name, "off" or "builtin"
     private var subOffset = 0L                      // ms; + = subtitles later
     private var cues: List<Cue> = emptyList()
@@ -259,6 +262,9 @@ class PlayerActivity : AppCompatActivity() {
         } else null
 
         this.local = local
+        onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) }
+        addonSubtitle = null
+        addonSubtitleLabel = null
         syncRec = local?.let { Core.library.syncInfo(it.video)?.optJSONObject("files") }
         val pref = Core.progress.get(id)
         subOffset = pref?.optLong("subOffset", 0) ?: 0
@@ -355,7 +361,7 @@ class PlayerActivity : AppCompatActivity() {
     /* ---------------- subtitles ---------------- */
 
     private fun loadCues() {
-        val f = local?.subs?.firstOrNull { it.file.name == subChoice }?.file
+        val f = if (subChoice == "addon") addonSubtitle else local?.subs?.firstOrNull { it.file.name == subChoice }?.file
         cues = if (f == null) emptyList() else runCatching { SubText.parse(f.readText()) }.getOrDefault(emptyList())
         shownKey = "-"
     }
@@ -396,7 +402,7 @@ class PlayerActivity : AppCompatActivity() {
         loadCues(); renderCues(); savePref()
     }
 
-    private fun savePref() { val cur = id; val c = subChoice; val o = subOffset; Thread { runCatching { Core.progress.setSubPref(cur, c, o) } }.start() }
+    private fun savePref() { if (onlineSubtitles != null) return; val cur = id; val c = subChoice; val o = subOffset; Thread { runCatching { Core.progress.setSubPref(cur, c, o) } }.start() }
 
     private fun hasBuiltinText(): Boolean = player?.currentTracks?.groups?.any { it.type == C.TRACK_TYPE_TEXT } == true
 
@@ -422,6 +428,7 @@ class PlayerActivity : AppCompatActivity() {
             val o = syncRec?.optJSONObject(s.file.name)
             add(subLabel(s, idx, same), SubSyncer.badge(o) ?: "Timing not checked yet", s.file.name)
         }
+        addonSubtitleLabel?.let { add("Add-on subtitle", it, "addon") }
         if (hasBuiltinText()) add("Subtitles inside the video", null, "builtin")
         add("Off", null, "off")
         box.addView(group)
@@ -442,10 +449,21 @@ class PlayerActivity : AppCompatActivity() {
         box.addView(row)
 
         group.setOnCheckedChangeListener { _, checked -> ids[checked]?.let { applyChoice(it) } }
+        val picker = onlineSubtitles
         val scroll = ScrollView(this).apply { addView(box) }
-        AlertDialog.Builder(this).setTitle("Subtitles").setView(scroll)
+        val dialog = AlertDialog.Builder(this).setTitle("Subtitles").setView(scroll)
             .setNeutralButton("Appearance") { _, _ -> captionAppearance() }
-            .setPositiveButton("Done", null).show()
+            .setPositiveButton("Done", null).create()
+        if (picker != null) box.addView(playerButton("My add-ons") {
+            dialog.dismiss()
+            picker.show { file, track ->
+                addonSubtitle = file
+                addonSubtitleLabel = "${AudioLanguages.display(track.lang)} · ${track.source}"
+                applyChoice("addon")
+                Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
+            }
+        }, 0)
+        dialog.show()
     }
 
     private fun playNext() { val n = nextId ?: return; save(); release(); start(n) }
@@ -458,7 +476,14 @@ class PlayerActivity : AppCompatActivity() {
         Thread { runCatching { Core.progress.set(cur, pos, dur) } }.start()
     }
 
-    private fun release() { handler.removeCallbacks(ticker); handler.removeCallbacks(subTicker); player?.release(); player = null }
+    private fun release() {
+        handler.removeCallbacks(ticker)
+        handler.removeCallbacks(subTicker)
+        player?.release()
+        player = null
+        onlineSubtitles?.close()
+        onlineSubtitles = null
+    }
 
     override fun onPause() { super.onPause(); save(); reportToStremio(); player?.pause() }
 

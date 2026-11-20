@@ -3,6 +3,9 @@ package gr.fletouris.stremioffline
 import okhttp3.Request
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStream
+import java.io.ByteArrayOutputStream
+import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
@@ -23,6 +26,74 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                       /** best progress seen of an unfinished AI translation that was skipped */
                       var translating: Int = 0)
 
+    data class OnlineTrack(val url: String, val lang: String, val source: String)
+    data class OnlineResult(val tracks: List<OnlineTrack>, val failed: Int)
+
+    fun onlineTracks(stream: JSONObject): OnlineResult {
+        val type = stream.getString("type")
+        val id = stream.getString("stremioId")
+        val providers = cfg.subtitleAddons.toList()
+        val preferred = cfg.subtitleLangs.toList()
+        val imported = cfg.importedAddons
+        val names = (0 until imported.length()).mapNotNull { imported.optJSONObject(it) }
+            .associate { it.optString("url") to it.optString("name") }
+        fun track(item: JSONObject, source: String): OnlineTrack? {
+            val url = item.str("url") ?: return null
+            if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return null
+            return OnlineTrack(url, AudioLanguages.code(item.str("lang") ?: item.str("language")), source)
+        }
+        val linked = stream.optJSONArray("subtitles")
+        val attached = (0 until (linked?.length() ?: 0)).mapNotNull {
+            linked?.optJSONObject(it)?.let { sub -> track(sub, stream.optString("sourceName", "Stream")) }
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val requests = providers.map { url ->
+                java.util.concurrent.Callable {
+                    val name = names[url]?.takeIf { it.isNotBlank() } ?: U.redact(url)
+                    client.subtitles(url, type, id, stream.str("filename"), stream.str("videoHash"),
+                        stream.optLong("videoSize"), timeoutMs = 12_000).mapNotNull { track(it, name) }
+                }
+            }
+            val results = pool.invokeAll(requests, 22, TimeUnit.SECONDS).map { runCatching { it.get() }.getOrNull() }
+            val tracks = (attached + results.filterNotNull().flatten()).distinctBy { it.url to it.lang }
+                .sortedBy { preferred.indexOf(it.lang).let { index -> if (index < 0) Int.MAX_VALUE else index } }
+                .take(100)
+            return OnlineResult(tracks, results.count { it == null })
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    fun saveOnlineTrack(track: OnlineTrack, dir: File): File {
+        val (text, format) = decode(download(track.url, 35_000), track.lang)
+        require(format != null) { "The add-on did not return a playable subtitle." }
+        val parsed = SubText.parse(text)
+        require(parsed.isNotEmpty()) { "The add-on did not return a playable subtitle." }
+        val translation = SubText.translationProgress(parsed)
+        require(translation == null || translation >= 100) { "This subtitle is still translating. Try it again later." }
+        check(dir.isDirectory || dir.mkdirs()) { "Couldn't open the subtitle cache." }
+        val target = File.createTempFile("online-${track.lang}-", ".$format", dir)
+        try {
+            target.writeText(text, Charsets.UTF_8)
+            return target
+        } catch (error: Exception) {
+            target.delete()
+            throw error
+        }
+    }
+
+    private fun readBounded(input: InputStream): ByteArray {
+        val buffer = ByteArray(8192)
+        val result = ByteArrayOutputStream()
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) return result.toByteArray()
+            require(result.size() + read <= 10 * 1024 * 1024) { "Subtitle is too large." }
+            result.write(buffer, 0, read)
+        }
+    }
+
     private fun utf8Strict(b: ByteArray): String? = try {
         Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(b)).toString()
@@ -42,7 +113,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     /** Returns text + format ("srt" / "vtt") or null format if not a subtitle. */
     fun decode(input: ByteArray, lang: String): Pair<String, String?> {
         var b = input
-        if (b.size > 2 && b[0] == 0x1f.toByte() && b[1] == 0x8b.toByte()) b = GZIPInputStream(ByteArrayInputStream(b)).readBytes()
+        if (b.size > 2 && b[0] == 0x1f.toByte() && b[1] == 0x8b.toByte()) b = GZIPInputStream(ByteArrayInputStream(b)).use(::readBounded)
         if (b.size > 2 && b[0] == 'P'.code.toByte() && b[1] == 'K'.code.toByte()) return "" to null
         var text = when {
             b.size >= 3 && b[0] == 0xEF.toByte() && b[1] == 0xBB.toByte() && b[2] == 0xBF.toByte() -> String(b, 3, b.size - 3, Charsets.UTF_8)
@@ -63,13 +134,11 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     private fun hash(t: String): String = MessageDigest.getInstance("SHA-1").digest(t.replace(Regex("\\s+"), " ").trim().toByteArray())
         .joinToString("") { "%02x".format(it) }
 
-    private fun download(url: String): ByteArray {
-        val c = client.http.newBuilder().callTimeout(cfg.subtitleTimeoutMs, TimeUnit.MILLISECONDS).build()
+    private fun download(url: String, timeoutMs: Long = cfg.subtitleTimeoutMs): ByteArray {
+        val c = client.http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
         c.newCall(Request.Builder().url(url).header("User-Agent", client.ua).build()).execute().use { r ->
             if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code}")
-            val b = r.body!!.bytes()
-            if (b.size > 10 * 1024 * 1024) throw IllegalStateException("subtitle too large")
-            return b
+            return r.body!!.byteStream().use(::readBounded)
         }
     }
 

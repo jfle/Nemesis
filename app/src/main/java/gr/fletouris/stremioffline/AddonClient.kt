@@ -60,19 +60,18 @@ class AddonClient(private val cfg: Config) {
     }
 
     /** Stremio subtitles request. With the video's OpenSubtitles hash + size, addons can return subtitles made for this exact file. */
-    fun subtitles(manifestUrl: String, type: String, id: String, filename: String?, videoHash: String? = null, videoSize: Long = 0): List<JSONObject> {
+    fun subtitles(manifestUrl: String, type: String, id: String, filename: String?, videoHash: String? = null, videoSize: Long = 0, timeoutMs: Long = minOf(cfg.subtitleTimeoutMs, 60_000)): List<JSONObject> {
         val b = "${base(manifestUrl)}/subtitles/$type/${idPart(id)}"
-        val t = minOf(cfg.subtitleTimeoutMs, 60_000)
         fun enc(v: String) = URLEncoder.encode(v, "UTF-8").replace("+", "%20")
         val extras = buildList {
             if (!videoHash.isNullOrEmpty() && videoSize > 0) add("videoHash=$videoHash&videoSize=$videoSize" + (if (!filename.isNullOrEmpty()) "&filename=${enc(filename)}" else ""))
             if (!filename.isNullOrEmpty()) add("filename=${enc(filename)}")
         }
         for (x in extras) runCatching {
-            val a = getJson("$b/$x.json", t).optJSONArray("subtitles")
+            val a = getJson("$b/$x.json", timeoutMs).optJSONArray("subtitles")
             if (a != null && a.length() > 0) return List(a.length()) { a.getJSONObject(it) }
         }
-        val a = getJson("$b.json", t).optJSONArray("subtitles") ?: JSONArray()
+        val a = getJson("$b.json", timeoutMs).optJSONArray("subtitles") ?: JSONArray()
         return List(a.length()) { a.getJSONObject(it) }
     }
 

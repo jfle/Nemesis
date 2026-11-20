@@ -26,7 +26,10 @@ class Candidates(dir: File) {
         val hints = s.optJSONObject("behaviorHints") ?: JSONObject()
         val headers = hints.optJSONObject("proxyHeaders")?.optJSONObject("request") ?: JSONObject()
         map[id] = JSONObject().put("id", id).put("type", type).put("stremioId", stremioId).put("url", url).put("headers", headers)
-            .put("filename", hints.str("filename") ?: JSONObject.NULL).put("sourceManifest", sourceManifest).put("sourceName", sourceName)
+            .put("filename", hints.str("filename") ?: JSONObject.NULL)
+            .put("videoHash", hints.str("videoHash") ?: JSONObject.NULL)
+            .put("videoSize", hints.optLong("videoSize", 0))
+            .put("subtitles", s.optJSONArray("subtitles") ?: JSONArray()).put("sourceManifest", sourceManifest).put("sourceName", sourceName)
             .put("label", U.labelOf(s)).put("createdAt", System.currentTimeMillis())
         save()
         return id

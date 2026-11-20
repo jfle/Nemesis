@@ -33,6 +33,8 @@ class VlcPlayerActivity : AppCompatActivity() {
     private var player: MediaPlayer? = null
     private var id = ""
     private var key: String? = null
+    private var onlineSubtitles: OnlineSubtitlePicker? = null
+    private val attachedSubtitles = mutableSetOf<java.io.File>()
     private lateinit var play: Button
     private lateinit var progress: SeekBar
     private lateinit var elapsed: TextView
@@ -73,6 +75,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             return
         }
 
+        onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -232,16 +235,32 @@ class VlcPlayerActivity : AppCompatActivity() {
     private fun tracks(audio: Boolean) {
         val current = player ?: return
         val choices = (if (audio) current.audioTracks else current.spuTracks).orEmpty()
-        if (choices.isEmpty()) {
+        val picker = if (audio) null else onlineSubtitles
+        if (choices.isEmpty() && picker == null) {
             Toast.makeText(this, if (audio) "No audio tracks available" else "No subtitles available", Toast.LENGTH_SHORT).show()
             return
         }
         val selected = if (audio) current.audioTrack else current.spuTrack
-        AlertDialog.Builder(this).setTitle(if (audio) "Audio tracks" else "Subtitles")
+        val dialog = AlertDialog.Builder(this).setTitle(if (audio) "Audio tracks" else "Subtitles")
             .setSingleChoiceItems(choices.map { it.name }.toTypedArray(), choices.indexOfFirst { it.id == selected }) { dialog, index ->
                 if (audio) current.setAudioTrack(choices[index].id) else current.setSpuTrack(choices[index].id)
                 dialog.dismiss()
-            }.setNegativeButton("Close", null).show()
+            }.setNegativeButton("Close", null)
+        if (picker != null) dialog.setNeutralButton("My add-ons") { _, _ ->
+            picker.show { file, _ ->
+                if (file in attachedSubtitles) {
+                    Toast.makeText(this, "Select the loaded track in Subtitles.", Toast.LENGTH_SHORT).show()
+                    tracks(false)
+                } else if (current.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(file), true)) {
+                    attachedSubtitles += file
+                    Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "VLC couldn’t load that subtitle.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        if (choices.isEmpty() && picker != null) dialog.setMessage("No embedded subtitles. Choose a track from your add-ons.")
+        dialog.show()
     }
 
     private fun playbackMenu() {
@@ -298,6 +317,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         player = null
         engine?.release()
         engine = null
+        onlineSubtitles?.close()
         super.onDestroy()
     }
 }
