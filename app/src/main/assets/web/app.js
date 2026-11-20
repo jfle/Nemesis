@@ -950,6 +950,10 @@ function drawSettings() {
           .map(([key, label]) => `<option value="${key}"${key === (s.player || 'media3') ? ' selected' : ''}>${label}</option>`).join('')}</select>
         </label>` : ''}
       ${audioLanguageField(s, true)}
+      ${APP ? `<label class="r setting-select"><span class="grow"><b>Seek interval</b><small>Used by rewind and fast forward.</small></span>
+        <select id="seek-interval" aria-label="Seek interval">${[5, 10, 15, 20, 30].map((n) => `<option value="${n}"${n === (s.seekSeconds || 10) ? ' selected' : ''}>${n} seconds</option>`).join('')}</select></label>
+        <button class="r setting-action" data-t="progressiveSeek" aria-pressed="${s.progressiveSeek !== false}"><span class="grow"><b>Progressive seeking</b><small>Holding rewind or fast forward increases the jump.</small></span><span class="switch ${s.progressiveSeek !== false ? 'on' : ''}"></span></button>
+        <button class="r setting-action" data-t="autoOnlineSubs" aria-pressed="${s.autoOnlineSubs !== false}"><span class="grow"><b>Automatically select online subtitles</b><small>Try a subtitle from your add-ons in your preferred languages.</small></span><span class="switch ${s.autoOnlineSubs !== false ? 'on' : ''}"></span></button>` : ''}
     </div>
     <div class="section-title">Downloads</div>
     <div class="set">
@@ -984,6 +988,20 @@ function drawSettings() {
       toast(error.message);
     } finally {
       playerSelect.disabled = false;
+    }
+  };
+  const seekSelect = $('#seek-interval');
+  if (seekSelect) seekSelect.onchange = async () => {
+    seekSelect.disabled = true;
+    try {
+      const saved = await api('/api/config', { seekSeconds: Number(seekSelect.value) });
+      s.seekSeconds = saved.seekSeconds;
+      toast('Seek interval saved');
+    } catch (error) {
+      seekSelect.value = s.seekSeconds || 10;
+      toast(error.message);
+    } finally {
+      seekSelect.disabled = false;
     }
   };
   const notifications = $('[data-notifications]');

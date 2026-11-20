@@ -54,25 +54,27 @@ internal object PlaybackLauncher {
                     }.setNegativeButton("Cancel", null).show()
                 return false
             }
+            if (online != null) {
+                val stream = Uri.parse(online.getString("url"))
+                val picker = OnlineSubtitlePicker(activity, online)
+                AlertDialog.Builder(activity).setTitle("External player")
+                    .setItems(arrayOf("Choose add-on subtitles", "Play without an add-on subtitle")) { _, choice ->
+                        if (choice == 0) picker.show { file, _ ->
+                            if (launchExternal(activity, stream, file, false)) picker.keepForExternalPlayback(file)
+                            picker.close()
+                        } else {
+                            picker.close()
+                            launchExternal(activity, stream, null, false)
+                        }
+                    }.setNegativeButton("Cancel") { _, _ -> picker.close() }
+                    .setOnCancelListener { picker.close() }.show()
+                return false
+            }
             return try {
-                val authority = "${activity.packageName}.playback"
-                val uri = local?.let { FileProvider.getUriForFile(activity, authority, it.video) }
-                    ?: Uri.parse(online!!.getString("url"))
-                val request = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*")
-                if (local != null) {
-                    request.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    val clip = ClipData.newUri(activity.contentResolver, "Video", uri)
-                    local.subs.firstOrNull()?.let { subtitle ->
-                        val subUri = FileProvider.getUriForFile(activity, authority, subtitle.file)
-                        clip.addItem(ClipData.Item(subUri))
-                        request.putExtra("subtitles_location", subUri.toString())
-                    }
-                    request.clipData = clip
-                }
-                activity.startActivity(Intent.createChooser(request, "Choose video player"))
-                true
+                val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.playback", local!!.video)
+                launchExternal(activity, uri, local.subs.firstOrNull()?.file, true)
             } catch (_: RuntimeException) {
-                message(activity, "Couldn't open an external video player. Try Media3 or VLC.")
+                message(activity, "Couldn't share this file with an external player.")
                 false
             }
         }
@@ -89,6 +91,28 @@ internal object PlaybackLauncher {
         val target = if (mode == "vlc" && !requiresMedia3) VlcPlayerActivity::class.java else PlayerActivity::class.java
         activity.startActivity(Intent(activity, target).putExtra("id", id).putExtra("candidate", key))
         return true
+    }
+
+    private fun launchExternal(activity: AppCompatActivity, uri: Uri, subtitle: java.io.File?, local: Boolean): Boolean {
+        return try {
+            val request = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*")
+            if (local) request.clipData = ClipData.newUri(activity.contentResolver, "Video", uri)
+            if (subtitle != null) {
+                val subUri = FileProvider.getUriForFile(activity, "${activity.packageName}.playback", subtitle)
+                val clip = request.clipData
+                if (clip == null) request.clipData = ClipData.newUri(activity.contentResolver, "Subtitle", subUri)
+                else clip.addItem(ClipData.Item(subUri))
+                request.putExtra("subtitles_location", subUri.toString())
+                request.putExtra("subs", arrayOf(subUri))
+                request.putExtra("subs.enable", arrayOf(subUri))
+            }
+            if (request.clipData != null) request.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            activity.startActivity(Intent.createChooser(request, "Choose video player"))
+            true
+        } catch (_: RuntimeException) {
+            message(activity, "Couldn't open an external video player. Try Media3 or VLC.")
+            false
+        }
     }
 
     private fun message(activity: AppCompatActivity, text: String) {

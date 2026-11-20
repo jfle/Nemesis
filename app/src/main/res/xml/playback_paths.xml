@@ -3,4 +3,5 @@
     <files-path name="private_downloads" path="StremiOffline/"/>
     <external-files-path name="device_downloads" path="StremiOffline/"/>
     <external-path name="shared_downloads" path="StremiOffline/"/>
+    <cache-path name="online_subtitles" path="online-subtitles/"/>
 </paths>

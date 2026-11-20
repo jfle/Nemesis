@@ -34,7 +34,12 @@ class VlcPlayerActivity : AppCompatActivity() {
     private var id = ""
     private var key: String? = null
     private var onlineSubtitles: OnlineSubtitlePicker? = null
+    private var casting: CastPlayback? = null
     private val attachedSubtitles = mutableSetOf<java.io.File>()
+    private var selectedAddonSubtitle: java.io.File? = null
+    private var selectedAddonLanguage: String? = null
+    private var playbackReady = false
+    private var pendingSubtitle: Pair<java.io.File, Subtitles.OnlineTrack>? = null
     private lateinit var play: Button
     private lateinit var progress: SeekBar
     private lateinit var elapsed: TextView
@@ -100,15 +105,22 @@ class VlcPlayerActivity : AppCompatActivity() {
             ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(TextView(this).apply { text = "VLC"; setTextColor(0xFF86BDFF.toInt()); setPadding(dp(8), 0, dp(10), 0) })
+        val castControls = LinearLayout(this)
+        header.addView(castControls)
+        val url = online?.str("url")?.takeIf { PlaybackLauncher.headers(online).isEmpty() }
+        casting = CastPlayback(this, url, local?.video, { title.ifBlank { "StremiOffline" } }, { player?.time ?: 0 }, {
+            selectedAddonSubtitle?.let { CastPlayback.Caption(it, selectedAddonLanguage ?: "und") }
+                ?: local?.subs?.firstOrNull()?.let { CastPlayback.Caption(it.file, it.lang) }
+        }, { player?.pause() }).also { it.attach(castControls, ::button) }
         root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         chrome = bar()
-        chrome.addView(button("−10s") { seek(lastPosition - 10_000) })
+        chrome.addView(button("−${Core.cfg.seekSeconds}s") { seek(lastPosition - SeekControls.stepMs) })
         play = button("Pause") {
             player?.let { current -> if (current.isPlaying) current.pause() else current.play() }
         }
         chrome.addView(play)
-        chrome.addView(button("+10s") { seek(lastPosition + 10_000) })
+        chrome.addView(button("+${Core.cfg.seekSeconds}s") { seek(lastPosition + SeekControls.stepMs) })
         progress = SeekBar(this).apply {
             max = 1000
             contentDescription = "Playback position"
@@ -169,6 +181,9 @@ class VlcPlayerActivity : AppCompatActivity() {
                 when (event.type) {
                     MediaPlayer.Event.Playing -> {
                         play.text = "Pause"
+                        playbackReady = true
+                        pendingSubtitle?.let { (file, track) -> attachSubtitle(controller, file, track, false) }
+                        pendingSubtitle = null
                         if (resume > 0 && controller.isSeekable) {
                             controller.setTime(resume)
                             resume = 0
@@ -189,6 +204,9 @@ class VlcPlayerActivity : AppCompatActivity() {
                 }
             }
             controller.play()
+            if (Core.cfg.autoOnlineSubs) onlineSubtitles?.selectPreferred { file, track ->
+                attachSubtitle(controller, file, track, false)
+            }
             handler.post(ticker)
         } catch (_: RuntimeException) {
             Toast.makeText(this, "VLC could not start. Try Media3.", Toast.LENGTH_LONG).show()
@@ -243,24 +261,48 @@ class VlcPlayerActivity : AppCompatActivity() {
         val selected = if (audio) current.audioTrack else current.spuTrack
         val dialog = AlertDialog.Builder(this).setTitle(if (audio) "Audio tracks" else "Subtitles")
             .setSingleChoiceItems(choices.map { it.name }.toTypedArray(), choices.indexOfFirst { it.id == selected }) { dialog, index ->
-                if (audio) current.setAudioTrack(choices[index].id) else current.setSpuTrack(choices[index].id)
+                if (audio) current.setAudioTrack(choices[index].id)
+                else {
+                    onlineSubtitles?.cancelAutomatic()
+                    pendingSubtitle = null
+                    current.setSpuTrack(choices[index].id)
+                    selectedAddonSubtitle = null
+                    selectedAddonLanguage = null
+                }
                 dialog.dismiss()
             }.setNegativeButton("Close", null)
         if (picker != null) dialog.setNeutralButton("My add-ons") { _, _ ->
-            picker.show { file, _ ->
-                if (file in attachedSubtitles) {
-                    Toast.makeText(this, "Select the loaded track in Subtitles.", Toast.LENGTH_SHORT).show()
-                    tracks(false)
-                } else if (current.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(file), true)) {
-                    attachedSubtitles += file
-                    Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "VLC couldn’t load that subtitle.", Toast.LENGTH_LONG).show()
-                }
-            }
+            pendingSubtitle = null
+            picker.show { file, track -> attachSubtitle(current, file, track, true) }
         }
         if (choices.isEmpty() && picker != null) dialog.setMessage("No embedded subtitles. Choose a track from your add-ons.")
         dialog.show()
+    }
+
+    private fun attachSubtitle(current: MediaPlayer, file: java.io.File, track: Subtitles.OnlineTrack, manual: Boolean) {
+        if (!playbackReady && !manual) {
+            pendingSubtitle = file to track
+            return
+        }
+        if (file in attachedSubtitles) {
+            if (manual) tracks(false)
+        } else if (current.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(file), true)) {
+            attachedSubtitles += file
+            selectedAddonSubtitle = file
+            selectedAddonLanguage = track.lang
+            if (manual) Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
+        } else if (manual) {
+            Toast.makeText(this, "VLC couldn’t load that subtitle.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val offset = SeekControls.offset(event, ::chrome.isInitialized && chrome.visibility != android.view.View.VISIBLE)
+        if (offset != null && player?.isSeekable == true) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) seek(lastPosition + offset)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun playbackMenu() {
@@ -317,6 +359,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         player = null
         engine?.release()
         engine = null
+        casting?.close()
         onlineSubtitles?.close()
         super.onDestroy()
     }

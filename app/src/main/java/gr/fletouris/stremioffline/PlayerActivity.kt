@@ -56,6 +56,7 @@ class PlayerActivity : AppCompatActivity() {
     private var nextId: String? = null
     private lateinit var toolbar: LinearLayout
     private lateinit var castControls: LinearLayout
+    private var casting: CastPlayback? = null
     private val playerPrefs by lazy { getSharedPreferences("player_appearance", MODE_PRIVATE) }
     private val captionSizes = floatArrayOf(.85f, 1.15f, 1.4f, 1.7f, 2f)
     private val captionColors = intArrayOf(Color.WHITE, 0xFFFFE057.toInt(), 0xFFB9E6FF.toInt())
@@ -66,6 +67,7 @@ class PlayerActivity : AppCompatActivity() {
     private var onlineSubtitles: OnlineSubtitlePicker? = null
     private var addonSubtitle: java.io.File? = null
     private var addonSubtitleLabel: String? = null
+    private var addonSubtitleLanguage: String? = null
     private var subChoice: String? = null          // file name, "off" or "builtin"
     private var subOffset = 0L                      // ms; + = subtitles later
     private var cues: List<Cue> = emptyList()
@@ -265,6 +267,7 @@ class PlayerActivity : AppCompatActivity() {
         onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) }
         addonSubtitle = null
         addonSubtitleLabel = null
+        addonSubtitleLanguage = null
         syncRec = local?.let { Core.library.syncInfo(it.video)?.optJSONObject("files") }
         val pref = Core.progress.get(id)
         subOffset = pref?.optLong("subOffset", 0) ?: 0
@@ -279,6 +282,7 @@ class PlayerActivity : AppCompatActivity() {
         configureCast(online)
         val item = MediaItem.Builder().setUri(if (local != null) Uri.fromFile(local.video) else Uri.parse(url)).build()
         val builder = ExoPlayer.Builder(this, DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+            .setSeekBackIncrementMs(SeekControls.stepMs).setSeekForwardIncrementMs(SeekControls.stepMs)
         if (online != null) {
             val headers = online.optJSONObject("headers")
             val http = androidx.media3.datasource.DefaultHttpDataSource.Factory().setUserAgent(Core.client.ua)
@@ -316,46 +320,19 @@ class PlayerActivity : AppCompatActivity() {
             })
             pl.prepare(); pl.playWhenReady = true
         }
+        if (Core.cfg.autoOnlineSubs && subChoice != "off") onlineSubtitles?.selectPreferred(::selectAddonSubtitle)
         handler.removeCallbacks(ticker); handler.postDelayed(ticker, 5000)
         handler.removeCallbacks(subTicker); handler.post(subTicker)
     }
 
     private fun configureCast(online: org.json.JSONObject?) {
+        casting?.close()
         castControls.removeAllViews()
-        val url = online?.str("url") ?: return
-        if (!url.startsWith("https://", ignoreCase = true) || (online.optJSONObject("headers")?.length() ?: 0) > 0) return
-        val contentType = when (Uri.parse(url).path?.substringAfterLast('.')?.lowercase()) {
-            "m3u8" -> "application/x-mpegURL"
-            "mpd" -> "application/dash+xml"
-            "webm" -> "video/webm"
-            "mkv", "avi" -> return
-            else -> "video/mp4"
-        }
-        runCatching {
-            val context = com.google.android.gms.cast.framework.CastContext.getSharedInstance(this)
-            val route = androidx.mediarouter.app.MediaRouteButton(this)
-            route.contentDescription = "Choose Cast device"
-            com.google.android.gms.cast.framework.CastButtonFactory.setUpMediaRouteButton(this, route)
-            castControls.addView(route, LinearLayout.LayoutParams(dp(44), dp(44)))
-            castControls.addView(playerButton("Play on TV") {
-                val remote = context.sessionManager.currentCastSession?.remoteMediaClient
-                if (remote == null) {
-                    route.performClick()
-                    return@playerButton
-                }
-                val metadata = com.google.android.gms.cast.MediaMetadata(com.google.android.gms.cast.MediaMetadata.MEDIA_TYPE_MOVIE)
-                metadata.putString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE, titleView.text.toString())
-                val media = com.google.android.gms.cast.MediaInfo.Builder(url)
-                    .setStreamType(com.google.android.gms.cast.MediaInfo.STREAM_TYPE_BUFFERED)
-                    .setContentType(contentType).setMetadata(metadata).build()
-                val request = com.google.android.gms.cast.MediaLoadRequestData.Builder()
-                    .setMediaInfo(media).setCurrentTime(player?.currentPosition ?: 0).setAutoplay(true).build()
-                remote.load(request).setResultCallback { result ->
-                    if (result.status.isSuccess) player?.pause()
-                    else Toast.makeText(this, "The TV couldn't load this stream.", Toast.LENGTH_LONG).show()
-                }
-            })
-        }
+        val url = online?.str("url")?.takeIf { PlaybackLauncher.headers(online).isEmpty() }
+        casting = CastPlayback(this, url, local?.video, { titleView.text.toString() }, { player?.currentPosition ?: 0 }, {
+            if (subChoice == "addon") addonSubtitle?.let { CastPlayback.Caption(it, addonSubtitleLanguage ?: "und", subOffset) }
+            else local?.subs?.firstOrNull { it.file.name == subChoice }?.let { CastPlayback.Caption(it.file, it.lang, subOffset) }
+        }, { player?.pause() }).also { it.attach(castControls, ::playerButton) }
     }
 
     /* ---------------- subtitles ---------------- */
@@ -394,7 +371,28 @@ class PlayerActivity : AppCompatActivity() {
         return lang + (if (same > 1) " ${i + 1}" else "")
     }
 
+    private fun selectAddonSubtitle(file: java.io.File, track: Subtitles.OnlineTrack) {
+        addonSubtitle = file
+        addonSubtitleLanguage = track.lang
+        addonSubtitleLabel = "${AudioLanguages.display(track.lang)} · ${track.source}"
+        applyChoice("addon")
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val pl = player
+        val offset = SeekControls.offset(event, ::view.isInitialized && !view.isControllerFullyVisible)
+        if (pl != null && offset != null && pl.isCurrentMediaItemSeekable) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                val end = pl.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+                pl.seekTo((pl.currentPosition + offset).coerceIn(0, end))
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     private fun applyChoice(choice: String?) {
+        if (choice != "addon") onlineSubtitles?.cancelAutomatic()
         val builtin = choice == "builtin"
         subChoice = choice
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !builtin).build() }
@@ -457,9 +455,7 @@ class PlayerActivity : AppCompatActivity() {
         if (picker != null) box.addView(playerButton("My add-ons") {
             dialog.dismiss()
             picker.show { file, track ->
-                addonSubtitle = file
-                addonSubtitleLabel = "${AudioLanguages.display(track.lang)} · ${track.source}"
-                applyChoice("addon")
+                selectAddonSubtitle(file, track)
                 Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
             }
         }, 0)
@@ -481,6 +477,8 @@ class PlayerActivity : AppCompatActivity() {
         handler.removeCallbacks(subTicker)
         player?.release()
         player = null
+        casting?.close()
+        casting = null
         onlineSubtitles?.close()
         onlineSubtitles = null
     }
