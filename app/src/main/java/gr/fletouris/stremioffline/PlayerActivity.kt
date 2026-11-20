@@ -111,7 +111,7 @@ class PlayerActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(6), dp(12), dp(6))
-            setBackgroundColor(0xDC080F1E.toInt())
+            setBackgroundColor(0xEE0A1322.toInt())
         }
         toolbar.addView(playerButton("Back") { finish() })
         titleView = TextView(this).apply {
@@ -144,15 +144,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    private fun playerButton(label: String, action: () -> Unit) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        setTextColor(Color.WHITE)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        minWidth = 0
-        setPadding(dp(10), 0, dp(10), 0)
-        setOnClickListener { action() }
-    }
+    private fun playerButton(label: String, action: () -> Unit) = playerControl(this, label, action)
 
     private fun preferenceIndex(key: String, fallback: Int, count: Int): Int =
         playerPrefs.getInt(key, fallback).coerceIn(0, count - 1)

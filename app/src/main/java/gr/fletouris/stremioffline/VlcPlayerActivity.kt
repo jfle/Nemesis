@@ -220,18 +220,10 @@ class VlcPlayerActivity : AppCompatActivity() {
     private fun bar() = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(8), dp(4), dp(8), dp(4))
-        setBackgroundColor(0xDF080F1E.toInt())
+        setBackgroundColor(0xEE0A1322.toInt())
     }
 
-    private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        minWidth = 0
-        minimumWidth = 0
-        setPadding(dp(8), 0, dp(8), 0)
-        setTextColor(Color.WHITE)
-        setOnClickListener { onClick() }
-    }
+    private fun button(label: String, onClick: () -> Unit) = playerControl(this, label, onClick)
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 

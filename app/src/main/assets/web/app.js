@@ -19,6 +19,7 @@ async function api(path, body) {
 }
 
 const ICON = {
+  info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg>',
   calendar: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-14 5h2m3 0h2m3 0h1"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--bg)"/><circle cx="15" cy="12" r="2" fill="var(--bg)"/><circle cx="9" cy="18" r="2" fill="var(--bg)"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" style="width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2"><path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/></svg>',
@@ -59,12 +60,48 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3000);
 }
 
+const actionSheet = $('#sheet');
+let beforeSheet = null;
 function sheet(html) {
-  $('#sheet').innerHTML = `<div class="grab"></div>${html}`;
-  $('#sheet').hidden = false; $('#sheet-backdrop').hidden = false;
+  if (actionSheet.hidden) beforeSheet = document.activeElement;
+  actionSheet.innerHTML = `<div class="sheet-chrome"><div class="grab"></div><button class="sheet-close" aria-label="Close dialog">${ICON.x}</button></div>${html}`;
+  actionSheet.setAttribute('aria-label', actionSheet.querySelector('h3')?.textContent || 'Options');
+  actionSheet.hidden = false;
+  $('#sheet-backdrop').hidden = false;
+  $('#app').inert = true;
+  $('#tabs').inert = true;
+  const closeButton = $('.sheet-close', actionSheet);
+  closeButton.onclick = closeSheet;
+  closeButton.focus({ preventScroll: true });
 }
-function closeSheet() { $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true; }
+function closeSheet() {
+  if (actionSheet.hidden) return;
+  actionSheet.hidden = true;
+  $('#sheet-backdrop').hidden = true;
+  $('#app').inert = false;
+  $('#tabs').inert = false;
+  if (beforeSheet?.isConnected) beforeSheet.focus({ preventScroll: true });
+  beforeSheet = null;
+}
 $('#sheet-backdrop').onclick = closeSheet;
+actionSheet.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') { event.preventDefault(); closeSheet(); return; }
+  if (event.key !== 'Tab') return;
+  const focusable = [...actionSheet.querySelectorAll('button:not(:disabled),a[href],select,input,textarea')]
+    .filter((control) => control.getClientRects().length);
+  const first = focusable[0], last = focusable.at(-1);
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+  if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+});
+
+function pageHeader(title, { brand = false, back = '', backLabel = 'Back', action = '', detail = '' } = {}) {
+  return `<header class="top">
+    ${back ? `<a class="back" href="${esc(back)}" aria-label="${esc(backLabel)}">${ICON.back}</a>` : ''}
+    <div class="page-identity">${brand ? '<img class="header-logo" src="/icon-192.png" alt="StremiOffline">' : ''}
+      <div class="page-heading"><h1>${esc(title)}</h1>${detail ? `<p class="page-detail">${esc(detail)}</p>` : ''}</div>
+    </div>${action ? `<div class="page-actions">${action}</div>` : ''}
+  </header>`;
+}
 
 // ---------------------------------------------------------------- state
 let LIB = null; // /api/library
@@ -91,7 +128,7 @@ async function render() {
   const tab = h.split('/')[1];
   document.querySelectorAll('#tabs a').forEach((a) => {
     const activeTab = tab === 'title' ? (window.titleSource || 'search')
-      : tab === 'calendar' ? 'home' : tab === 'setup' ? 'library' : tab === 'sources' ? 'settings' : tab === 'activity' ? 'downloads' : tab;
+      : tab === 'calendar' ? 'home' : tab === 'setup' ? 'library' : ['sources', 'about'].includes(tab) ? 'settings' : tab === 'activity' ? 'downloads' : tab;
     a.classList.toggle('on', a.dataset.tab === activeTab);
     if (a.dataset.tab === activeTab) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -102,7 +139,7 @@ async function render() {
   }
   location.hash = '#/home';
 }
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => { closeSheet(); window.scrollTo(0, 0); render(); });
 
 // ---------------------------------------------------------------- Downloads tab
 route(/^\/downloads$/, async () => {
@@ -116,17 +153,17 @@ function drawDownloads() {
   const { library, jobs, disk, settings } = LIB;
   const active = jobs.filter((j) => ['downloading', 'queued', 'paused', 'error'].includes(j.status));
   const mine = library.reduce((n, t) => n + (t.size || 0), 0);
-  let html = `<div class="top"><h1>Downloads</h1></div><div class="page">
-    ${storageAvailable(disk)}<div class="row-actions download-actions">
+  let html = `${pageHeader('Downloads', { brand: true })}<div class="page">
+    <div class="download-overview">${storageAvailable(disk)}<div class="row-actions download-actions">
       <a class="btn blue" href="#/activity">Download activity${active.length ? ` (${active.length})` : ''}</a>
       ${library.length ? '<button class="btn grey" id="watched-cleanup">Delete watched</button>' : ''}
-    </div>`;
+    </div></div>`;
   if (APP && !settings.allFiles) html += `<button class="smart" style="width:100%;text-align:left;border:0" onclick="window.Android.requestStorage()">${ICON.err}<div style="flex:1"><b>Use a shared download folder</b><div class="muted small">Optional. Android’s file access setting lets you see downloads in My Files.</div></div>${ICON.chev}</button>`;
   if (!settings.hasSources) html += `<a class="smart" href="#/setup">${ICON.err}<div style="flex:1"><b>Set up downloads</b><div class="muted small">Connect your account and check for download sources.</div></div>${ICON.chev}</a>`;
   html += `<a class="smart" href="#/settings">${ICON.spark}<div style="flex:1"><b>Smart Downloads</b> <span class="muted small">${settings.smartDownloads ? 'ON' : 'OFF'}</span><div class="muted small">${settings.smartDownloads ? 'Finish an episode and the next one downloads automatically.' : 'Turn on to download the next episode automatically.'}</div></div>${ICON.chev}</a>`;
 
   if (active.length) {
-    html += `<div class="section-title">Downloading</div>`;
+    html += `<h2 class="section-title">Downloading</h2>`;
     for (const j of active) {
       const pct = j.total ? Math.floor((j.bytes / j.total) * 100) : 0;
       const st = j.status === 'error' ? `<span style="color:var(--error)">${esc(j.error || 'Failed')}</span>`
@@ -139,7 +176,7 @@ function drawDownloads() {
   if (!library.length && !active.length) {
     html += `<div class="empty"><div class="big">${ICON.down}</div><h2>Movies and series you download appear here.</h2><p class="muted">Download with Greek subtitles and watch without internet.</p><a class="btn white" style="margin:20px auto 0;max-width:280px" href="#/search">Find something to download</a></div>`;
   } else if (library.length) {
-    html += `<div class="section-title">On this tablet</div>`;
+    html += `<h2 class="section-title">On this device</h2>`;
     for (const t of library) {
       const img = t.background ? `/art/${t.id}/background.jpg` : t.poster ? `/art/${t.id}/poster.jpg` : '';
       if (t.type === 'movie') {
@@ -179,7 +216,7 @@ function storageAvailable(disk) {
 }
 
 route(/^\/activity$/, async () => {
-  $('#app').innerHTML = `<div class="top"><a class="back" href="#/downloads" aria-label="Back to Downloads">${ICON.back}</a><h1>Download activity</h1></div>
+  $('#app').innerHTML = `${pageHeader('Download activity', { back: '#/downloads', backLabel: 'Back to Downloads' })}
     <div class="page"><div id="activity-storage"></div><section><h2>Active</h2><div id="activity-active"></div></section><section><h2>Completed</h2><div id="activity-completed"></div></section></div>`;
   async function updateActivity() {
     try {
@@ -324,8 +361,7 @@ function vlcIntent(item) {
 // ---------------------------------------------------------------- Home and release calendar
 route(/^\/home$/, async () => {
   window.titleSource = 'home';
-  $('#app').innerHTML = `<div class="top"><div><span class="wordmark"><img src="/icon-192.png" alt="">StremiOffline</span><h1>Home</h1></div>
-    <a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a></div>
+  $('#app').innerHTML = `${pageHeader('Home', { brand: true, action: `<a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a>` })}
     <div class="page"><div id="home-setup"></div><div id="home-continue"></div><section class="home-discover"><div class="section-heading">
       <h2>Discover</h2><a class="inline-action" href="#/discover">Explore catalogs${ICON.chev}</a>
     </div><div id="home-rows"><p class="muted">Loading titles…</p></div></section></div>`;
@@ -352,7 +388,7 @@ route(/^\/home$/, async () => {
 
 route(/^\/calendar$/, async () => {
   window.titleSource = 'home';
-  $('#app').innerHTML = `<div class="top"><a class="back" href="#/home" aria-label="Back">${ICON.back}</a><h1>Release calendar</h1><a class="header-action" href="#/settings" aria-label="Episode notification settings" title="Episode notification settings">${ICON.settings}</a></div>
+  $('#app').innerHTML = `${pageHeader('Release calendar', { back: '#/home', action: `<a class="header-action" href="#/settings" aria-label="Episode notification settings" title="Episode notification settings">${ICON.settings}</a>` })}
     <div class="page"><div id="calendar-body"><p class="muted">Checking saved series…</p></div></div>`;
   const box = $('#calendar-body');
   try {
@@ -420,7 +456,7 @@ async function playOnline(type, id, providerCatalog) {
 const DISCOVER = { type: 'movie', catalog: 'top', filter: '' };
 route(/^\/discover$/, async () => {
   window.titleSource = 'discover';
-  $('#app').innerHTML = '<div class="top"><h1>Discover</h1></div><div class="page"><div id="discover-filters"></div><div id="discover-results" aria-live="polite"><p class="muted">Loading catalogs…</p></div></div>';
+  $('#app').innerHTML = `${pageHeader('Discover', { brand: true })}<div class="page"><div id="discover-filters"></div><div id="discover-results" aria-live="polite"><p class="muted">Loading catalogs…</p></div></div>`;
   const controls = $('#discover-filters');
   const box = $('#discover-results');
   let catalogs;
@@ -516,7 +552,7 @@ function filterSelect(id, label, options, value) {
 let lastQuery = '';
 route(/^\/search$/, async () => {
   window.titleSource = 'search';
-  $('#app').innerHTML = `<div class="top"><h1>Search</h1></div><div class="page">
+  $('#app').innerHTML = `${pageHeader('Search', { brand: true })}<div class="page">
     <label class="searchbox">${ICON.search}<input id="q" type="search" placeholder="Search movies and series" autocomplete="off" value="${esc(lastQuery)}"></label>
     <div id="results"></div></div>`;
   const input = $('#q');
@@ -660,7 +696,7 @@ async function loadStremioLib(refresh) {
 }
 route(/^\/library$/, async () => {
   window.titleSource = 'library';
-  $('#app').innerHTML = `<div class="top"><div><span class="wordmark"><img src="/icon-192.png" alt="">StremiOffline</span><h1>My Library</h1></div><button class="iconbtn" id="librefresh" aria-label="Refresh library" title="Refresh library">${ICON.refresh}</button></div><div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid" aria-label="Loading library">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
+  $('#app').innerHTML = `${pageHeader('My Library', { brand: true, action: `<button class="header-action" id="librefresh" aria-label="Refresh library" title="Refresh library">${ICON.refresh}</button>` })}<div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid" aria-label="Loading library">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
   const refreshButton = $('#librefresh');
   refreshButton.onclick = () => { toast('Refreshing from Stremio…'); loadStremioLib(true); };
   const cfg = await api('/api/config');
@@ -942,8 +978,8 @@ function bindAudioLanguage(settings) {
 function drawSettings() {
   const s = LIB.settings;
   const q = [['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
-  $('#app').innerHTML = `<div class="top"><div><h1>Settings</h1>${APP ? `<p class="settings-version">Version ${esc(window.Android.version())}</p>` : ''}</div></div><div class="page">
-    <div class="section-title">Playback</div>
+  $('#app').innerHTML = `${pageHeader('Settings', { brand: true, detail: APP ? `Version ${window.Android.version()}` : '' })}<div class="page settings-grid">
+    <section class="settings-section settings-playback"><h2 class="section-title">Playback</h2>
     <div class="set">
       ${APP ? `<label class="r setting-select"><span class="grow"><b>Default player</b><small>Used for downloaded videos and Play now.</small></span>
         <select id="default-player" aria-label="Default player">${[['media3', 'Media3 (ExoPlayer)'], ['vlc', 'VLC (built-in)'], ['external', 'External player'], ['ask', 'Ask every time']]
@@ -955,25 +991,27 @@ function drawSettings() {
         <button class="r setting-action" data-t="progressiveSeek" aria-pressed="${s.progressiveSeek !== false}"><span class="grow"><b>Progressive seeking</b><small>Holding rewind or fast forward increases the jump.</small></span><span class="switch ${s.progressiveSeek !== false ? 'on' : ''}"></span></button>
         <button class="r setting-action" data-t="autoOnlineSubs" aria-pressed="${s.autoOnlineSubs !== false}"><span class="grow"><b>Automatically select online subtitles</b><small>Try a subtitle from your add-ons in your preferred languages.</small></span><span class="switch ${s.autoOnlineSubs !== false ? 'on' : ''}"></span></button>` : ''}
     </div>
-    <div class="section-title">Downloads</div>
+    </section><section class="settings-section"><h2 class="section-title">Downloads</h2>
     <div class="set">
-      <button class="r" style="width:100%;text-align:left" data-t="smartDownloads"><span class="grow"><b>Smart Downloads</b><small>Finish an episode and the next one downloads automatically.</small></span><span class="switch ${s.smartDownloads ? 'on' : ''}"></span></button>
-      <button class="r" style="width:100%;text-align:left" data-t="deleteWatched"><span class="grow"><b>Delete watched episodes</b><small>Free up space once you finish an episode.</small></span><span class="switch ${s.deleteWatched ? 'on' : ''}"></span></button>
-      <button class="r" style="width:100%;text-align:left" data-t="preferCompatible"><span class="grow"><b>Prefer compatible files</b><small>Choose H.264 over HEVC so videos play in the built-in player.</small></span><span class="switch ${s.preferCompatible ? 'on' : ''}"></span></button>
+      <button class="r" data-t="smartDownloads"><span class="grow"><b>Smart Downloads</b><small>Finish an episode and the next one downloads automatically.</small></span><span class="switch ${s.smartDownloads ? 'on' : ''}"></span></button>
+      <button class="r" data-t="deleteWatched"><span class="grow"><b>Delete watched episodes</b><small>Free up space once you finish an episode.</small></span><span class="switch ${s.deleteWatched ? 'on' : ''}"></span></button>
+      <button class="r" data-t="preferCompatible"><span class="grow"><b>Prefer compatible files</b><small>Choose H.264 over HEVC so videos play in the built-in player.</small></span><span class="switch ${s.preferCompatible ? 'on' : ''}"></span></button>
     </div>
-    <div class="section-title">Video quality</div>
-    <div class="set">${q.map(([v, t, d]) => `<button class="r" style="width:100%;text-align:left" data-q="${v}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div>
-    <div class="section-title">Notifications</div>
+    </section><section class="settings-section"><h2 class="section-title">Video quality</h2>
+    <div class="set">${q.map(([v, t, d]) => `<button class="r" data-q="${v}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div>
+    </section><section class="settings-section"><h2 class="section-title">Notifications</h2>
     <div class="set"><button class="r setting-action" data-t="episodeAlerts"><span class="grow"><b>New episode alerts</b><small>Notify me when an episode from a saved series is released.</small></span><span class="switch ${s.episodeAlerts ? 'on' : ''}"></span></button>
       ${APP && window.Android.canRequestNotifications?.() ? `<button class="r setting-action" data-notifications><span class="grow"><b>Enable download notifications</b><small>See download progress in Android notifications.</small></span>${ICON.chev}</button>` : ''}
     </div>
-    <div class="section-title">Sources & subtitles</div>
+    </section><section class="settings-section"><h2 class="section-title">Sources & subtitles</h2>
     <div class="set">
       <a class="r" href="#/sources"><span class="grow"><b>Stremio account & sources</b><small>${s.signedIn ? `Signed in as ${esc(s.stremioEmail)} · addons sync automatically` : s.hasSources ? 'Using manual links · sign in with Stremio to import your addons' : '⚠ Sign in with Stremio to import your addons'}</small></span>${ICON.chev}</a>
     </div>
-    <div class="section-title">Storage</div>
+    </section><section class="settings-section"><h2 class="section-title">Storage</h2>
     <div class="set"><div class="r"><span class="grow"><b>Download location</b><small>${esc(LIB.downloadDir)}${LIB.disk ? ` · ${fmt(LIB.disk.free)} free` : ''}</small></span></div></div>
-    ${APP ? '' : `<p class="muted small">Tip: in Chrome use the menu ⋮ → <b>Install app</b> to get a StremiOffline icon that opens full-screen.</p>`}
+    </section><section class="settings-section"><h2 class="section-title">Application</h2>
+      <div class="set"><a class="r" href="#/about"><span class="grow"><b>About StremiOffline</b><small>Version, build and release notes</small></span>${ICON.chev}</a></div>
+    </section>
   </div>`;
   bindAudioLanguage(s);
   const playerSelect = $('#default-player');
@@ -1023,6 +1061,26 @@ function drawSettings() {
   });
 }
 
+// ---------------------------------------------------------------- About
+route(/^\/about$/, async () => {
+  $('#app').innerHTML = `${pageHeader('About StremiOffline', { back: '#/settings' })}<div class="page about-page">
+    <section class="about-card"><img src="/icon-192.png" alt=""><div><h2>StremiOffline</h2><p>Android media library and player</p></div></section>
+    <section class="settings-section"><h2 class="section-title">Installed build</h2><dl class="set about-build" id="build-fields" aria-live="polite"><div class="r"><dt>Version</dt><dd>${APP ? esc(window.Android.version()) : 'Loading…'}</dd></div></dl></section>
+    <section class="settings-section"><h2 class="section-title">Release notes</h2><div class="set">
+      <div class="r"><span class="grow"><b>Navigation and layout</b><small>Consistent screen headers, a navigation rail on wide screens, and clearer download and settings controls.</small></span></div>
+      <div class="r"><span class="grow"><b>Build information</b><small>The installed version and Android build number are available here.</small></span></div>
+    </div></section></div>`;
+  const fields = $('#build-fields');
+  try {
+    const info = await api('/api/build-info');
+    if (fields.isConnected) fields.innerHTML = [
+      ['Version', info.version], ['Build number', info.build], ['Build type', info.buildType === 'debug' ? 'Development' : 'Release']
+    ].map(([label, value]) => `<div class="r"><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('');
+  } catch {
+    if (fields.isConnected) fields.insertAdjacentHTML('beforeend', '<div class="r"><dt>Build details</dt><dd>Unavailable</dd></div>');
+  }
+});
+
 // ---------------------------------------------------------------- Sources (Stremio account + extras)
 route(/^\/(sources|setup)$/, async (view) => {
   const setup = view === 'setup';
@@ -1051,7 +1109,7 @@ route(/^\/(sources|setup)$/, async (view) => {
     ${acct}<div id="out" role="status"></div>
     <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${c.signedIn && !hasSources ? '<a class="btn grey" href="#/sources">Manage sources</a>' : ""}</div>
   </section>` : "";
-  $('#app').innerHTML = `<div class="top"><a class="back" href="#/${setup ? "library" : "settings"}" aria-label="Back">${ICON.back}</a><h1>${heading}</h1></div><div class="page">${setup ? setupPanel : `
+  $('#app').innerHTML = `${pageHeader(heading, { back: setup ? '#/library' : '#/settings' })}<div class="page">${setup ? setupPanel : `
     <div class="section-title">Stremio account</div>${acct}<div id="out" style="margin-top:10px"></div>
     <div class="section-title">Subtitle languages</div>
     <div class="set">${langs.map(([k, n]) => `<button class="r" style="width:100%;text-align:left" data-lang="${k}"><span class="grow"><b>${n}</b></span><span class="switch ${c.subtitleLangs.includes(k) ? 'on' : ''}"></span></button>`).join('')}</div>

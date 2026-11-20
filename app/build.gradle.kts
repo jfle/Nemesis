@@ -9,8 +9,8 @@ android {
         applicationId = "gr.fletouris.stremioffline"
         minSdk = 29
         targetSdk = 36
-        versionCode = 17
-        versionName = "2.10.0"
+        versionCode = providers.gradleProperty("stremiVersionCode").get().toInt()
+        versionName = providers.gradleProperty("stremiVersionName").get()
     }
     buildTypes {
         release {

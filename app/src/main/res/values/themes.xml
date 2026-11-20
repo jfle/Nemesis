@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.StremiOffline" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:windowBackground">#080F1E</item>
-        <item name="android:statusBarColor">#080F1E</item>
-        <item name="android:navigationBarColor">#080F1E</item>
-        <item name="colorAccent">#86BDFF</item>
+        <item name="android:windowBackground">#0A1322</item>
+        <item name="android:statusBarColor">#0A1322</item>
+        <item name="android:navigationBarColor">#0A1322</item>
+        <item name="colorAccent">#91C2FF</item>
     </style>
     <style name="Theme.StremiOffline.Player">
         <item name="android:windowFullscreen">true</item>

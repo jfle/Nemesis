@@ -48,3 +48,10 @@ JDK 17+ and Android SDK (platform 36). Create `local.properties` with `sdk.dir=/
 - `MainActivity.kt` shows the UI in a WebView. `PlayerActivity.kt` is the Media3 ExoPlayer player.
 
 Stremio itself can't install this as an addon: Stremio 2.x only accepts HTTPS addons with a publicly trusted certificate, and that can't exist for 127.0.0.1.
+
+## App versioning
+
+The release version and Android build number are defined in `gradle.properties` as
+`stremiVersionName` and `stremiVersionCode`. Increase the build number for an app update
+and keep the signing key consistent across updates to the same package. Settings → About
+StremiOffline reads both values from the running Android build.
