@@ -265,3 +265,14 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .audio-setting { align-items:end; }
 .audio-setting p { flex:1 1 180px; margin:0; }
 .setup-panel .audio-setting { margin-top:20px; }
+
+.home-actions { flex-wrap:wrap; margin-bottom:20px; }
+.episode-actions { display:flex; flex-direction:column; align-items:stretch; gap:4px; }
+.episode-actions .btn { min-height:36px; padding:5px 10px; white-space:nowrap; }
+.tv :focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+.tv .page { padding-inline:32px; }
+@media(max-width:480px) {
+  #tabs a { min-width:0; font-size:11px; }
+  #tabs a.on svg { padding-inline:8px; }
+  .ep { flex-wrap:wrap; }
+}

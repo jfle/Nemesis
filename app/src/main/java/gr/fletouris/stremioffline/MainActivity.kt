@@ -56,7 +56,8 @@ class MainActivity : AppCompatActivity() {
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.setPadding(b.left, b.top, b.right, b.bottom); insets
         }
-        web.loadUrl("http://127.0.0.1:${Core.PORT}/#/library")
+        openStart(intent)
+        EpisodeAlerts.schedule(this, Core.cfg.episodeAlerts)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -66,6 +67,16 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+    }
+
+    private fun openStart(intent: Intent) {
+        val entry = if (intent.getBooleanExtra("calendar", false)) "calendar" else "home"
+        web.loadUrl("http://127.0.0.1:${Core.PORT}/#/$entry")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("calendar", false)) openStart(intent)
     }
 
     override fun onResume() {
@@ -82,6 +93,12 @@ class MainActivity : AppCompatActivity() {
 
     inner class Bridge {
         @JavascriptInterface fun play(id: String) = runOnUiThread { startActivity(Intent(this@MainActivity, PlayerActivity::class.java).putExtra("id", id)) }
+        @JavascriptInterface fun playOnline(id: String, candidate: String) = runOnUiThread {
+            if (Core.cands.get(candidate)?.optString("stremioId") == id) {
+                startActivity(Intent(this@MainActivity, PlayerActivity::class.java).putExtra("id", id).putExtra("candidate", candidate))
+            }
+        }
+        @JavascriptInterface fun isTelevision(): Boolean = packageManager.hasSystemFeature("android.software.leanback")
         @JavascriptInterface fun hasStorage(): Boolean = Core.cfg.hasAllFiles()
         @JavascriptInterface fun requestStorage() = runOnUiThread { openStorageSettings() }
         @JavascriptInterface fun canRequestNotifications(): Boolean =

@@ -31,28 +31,54 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         out
     }
 
-    fun discoverFilters(): JSONArray {
-        val manifest = client.manifest("${cfg.metaUrl}/manifest.json")
-        val entries = manifest.optJSONArray("catalogs") ?: throw ApiError(503, "Could not load catalogs.")
-        val catalogs = JSONArray()
-        for (i in 0 until entries.length()) {
-            val catalog = entries.getJSONObject(i)
-            val type = catalog.optString("type")
-            val id = catalog.optString("id")
-            if (type !in setOf("movie", "series") || id !in setOf("top", "imdbRating", "year")) continue
-            val extra = catalog.optJSONArray("extra") ?: JSONArray()
-            val genre = (0 until extra.length()).map { extra.getJSONObject(it) }.firstOrNull { it.optString("name") == "genre" }
-            catalogs.put(JSONObject().put("type", type).put("id", id).put("name", catalog.optString("name", id))
-                .put("options", genre?.optJSONArray("options") ?: catalog.optJSONArray("genres") ?: JSONArray())
-                .put("required", genre?.optBoolean("isRequired") == true))
+    private fun availableCatalogs(): List<JSONObject> {
+        val builtIn = "${cfg.metaUrl}/manifest.json"
+        val installed = cfg.importedAddons
+        val providers = listOf(builtIn) + (0 until installed.length()).mapNotNull { i ->
+            val entry = installed.optJSONObject(i) ?: return@mapNotNull null
+            val kinds = entry.optJSONArray("kinds") ?: return@mapNotNull null
+            entry.str("url")?.takeIf { (0 until kinds.length()).any { index -> kinds.optString(index) == "catalog" } }
+        }.distinct().filterNot { client.base(it) == cfg.metaUrl }.take(12)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        val manifests = try {
+            pool.invokeAll(providers.map { url -> java.util.concurrent.Callable { url to client.manifest(url) } },
+                18, java.util.concurrent.TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+        } finally {
+            pool.shutdownNow()
         }
-        return catalogs
+        return manifests.flatMap { (url, manifest) ->
+            val entries = manifest.optJSONArray("catalogs") ?: return@flatMap emptyList()
+            (0 until entries.length()).mapNotNull { i ->
+                val entry = entries.optJSONObject(i) ?: return@mapNotNull null
+                val type = entry.optString("type")
+                val id = entry.optString("id")
+                if (type !in setOf("movie", "series", "tv", "channel", "other") || !Regex("^[A-Za-z0-9_.:-]+$").matches(id)) return@mapNotNull null
+                if (url == builtIn && (type !in setOf("movie", "series") || id !in setOf("top", "imdbRating", "year"))) return@mapNotNull null
+                val extras = entry.optJSONArray("extra") ?: JSONArray()
+                val fields = (0 until extras.length()).mapNotNull { extras.optJSONObject(it) }
+                if (fields.any { it.optBoolean("isRequired") && it.optString("name") != "genre" }) return@mapNotNull null
+                val genre = fields.firstOrNull { it.optString("name") == "genre" }
+                val hash = java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
+                    .take(8).joinToString("") { "%02x".format(it) }
+                val key = if (url == builtIn) id else "$hash:$id"
+                val name = entry.optString("name", id) + if (url == builtIn) "" else " · ${manifest.optString("name", "Provider")}"
+                JSONObject().put("type", type).put("id", key).put("name", name)
+                    .put("options", genre?.optJSONArray("options") ?: entry.optJSONArray("genres") ?: JSONArray())
+                    .put("required", genre?.optBoolean("isRequired") == true)
+                    .put("base", client.base(url)).put("manifest", url).put("remoteId", id)
+                    .put("canPage", fields.any { it.optString("name") == "skip" })
+            }
+        }
+    }
+
+    fun discoverFilters(): JSONArray {
+        val catalogs = availableCatalogs()
+        if (catalogs.isEmpty()) throw ApiError(503, "Could not load catalogs.")
+        return JSONArray(catalogs.map { JSONObject(it.toString()).apply { remove("base"); remove("manifest"); remove("remoteId"); remove("canPage") } })
     }
 
     fun discoverPage(type: String, id: String, filter: String, skip: Int): JSONObject {
-        val filters = discoverFilters()
-        val catalog = (0 until filters.length()).map { filters.getJSONObject(it) }
-            .firstOrNull { it.optString("type") == type && it.optString("id") == id }
+        val catalog = availableCatalogs().firstOrNull { it.optString("type") == type && it.optString("id") == id }
             ?: throw ApiError(400, "Choose an available catalog.")
         val options = catalog.getJSONArray("options")
         if ((filter.isEmpty() && catalog.optBoolean("required")) ||
@@ -65,13 +91,54 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             if (offset > 0) add("skip=$offset")
         }
         val suffix = if (extras.isEmpty()) "" else "/" + extras.joinToString("&")
-        val url = "${cfg.metaUrl}/catalog/$type/$id$suffix.json"
+        val url = "${catalog.getString("base")}/catalog/$type/${catalog.getString("remoteId")}$suffix.json"
         return client.cached("discover-page:$url", 600_000) {
             val metas = client.getJson(url).optJSONArray("metas") ?: JSONArray()
             val items = (0 until metas.length()).map { metas.getJSONObject(it) }
-                .filter { Regex("^tt\\d+$").matches(it.optString("id")) }.map { preview(it, type) }
+                .filter { Regex("^[A-Za-z0-9_.:-]{1,160}$").matches(it.optString("id")) }
+                .map {
+                    val item = preview(it, type)
+                    if (type !in setOf("movie", "series") || !Regex("^tt\\d+$").matches(it.optString("id"))) item.put("providerCatalog", id)
+                    item
+                }
             JSONObject().put("items", JSONArray(items))
-                .put("nextSkip", if (metas.length() > 0 && offset + metas.length() <= 10_000) offset + metas.length() else JSONObject.NULL)
+                .put("nextSkip", if (catalog.optBoolean("canPage") && metas.length() > 0 && offset + metas.length() <= 10_000) offset + metas.length() else JSONObject.NULL)
+        }
+    }
+
+    fun providerStreams(type: String, catalogId: String, id: String): JSONObject {
+        if (!Regex("^[A-Za-z0-9_.:-]{1,160}$").matches(id)) throw ApiError(400, "Invalid catalog title.")
+        val catalog = availableCatalogs().firstOrNull { it.optString("type") == type && it.optString("id") == catalogId }
+            ?: throw ApiError(404, "This provider catalog is unavailable.")
+        return streams(type, id, online = true, manifests = (listOf(catalog.getString("manifest")) + cfg.sourceAddons).distinct())
+    }
+
+    // Upcoming episodes from saved series, with metadata fetched in parallel.
+    fun calendar(): JSONArray {
+        val followed = history?.all()?.values.orEmpty().filter { !it.optBoolean("removed") && it.optString("type") == "series" }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        val since = java.time.Instant.now().minusSeconds(86_400 * 2)
+        val until = since.plusSeconds(86_400 * 62)
+        try {
+            val tasks = followed.map { series -> java.util.concurrent.Callable {
+                val id = series.optString("_id")
+                val videos = runCatching { client.meta("series", id)?.optJSONArray("videos") }.getOrNull() ?: JSONArray()
+                (0 until videos.length()).mapNotNull { i ->
+                    val episode = videos.optJSONObject(i) ?: return@mapNotNull null
+                    val date = episode.str("released")?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() } ?: return@mapNotNull null
+                    if (date < since || date > until) return@mapNotNull null
+                    val season = episode.optInt("season", -1)
+                    val number = episode.optInt("episode", episode.optInt("number", -1))
+                    if (season < 1 || number < 1) return@mapNotNull null
+                    JSONObject().put("id", "$id:$season:$number").put("showId", id)
+                        .put("show", series.optString("name")).put("title", episode.optString("name", "Episode $number"))
+                        .put("code", U.epCode(season, number)).put("release", date.toEpochMilli())
+                }
+            } }
+            return JSONArray(pool.invokeAll(tasks, 30, java.util.concurrent.TimeUnit.SECONDS)
+                .flatMap { runCatching { it.get() }.getOrDefault(emptyList()) }.sortedBy { it.optLong("release") })
+        } finally {
+            pool.shutdownNow()
         }
     }
 
@@ -146,6 +213,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             .put("genres", meta?.optJSONArray("genres") ?: inf.optJSONArray("genres") ?: JSONArray())
             .put("runtime", meta?.str("runtime") ?: inf.optString("runtime"))
             .put("rating", meta?.str("imdbRating") ?: inf.optString("imdbRating"))
+            .put("saved", history?.all()?.get(id)?.optBoolean("removed") == false)
+            .put("canDismiss", history?.let { it.lastWatched(id) > 0 && !it.isDismissed(id) } == true)
             .put("poster", meta?.str("poster") ?: (if (local != null) "/art/$id/poster.jpg" else JSONObject.NULL))
             .put("background", meta?.str("background") ?: (if (local != null) "/art/$id/background.jpg" else JSONObject.NULL))
             .put("logo", meta?.str("logo") ?: JSONObject.NULL)
@@ -206,7 +275,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     val id = it.optString("_id"); val type = it.optString("type")
                     val card = JSONObject().put("id", id).put("type", type).put("name", it.optString("name"))
                         .put("poster", it.str("poster") ?: JSONObject.NULL).put("lastWatched", h.lastWatched(id))
-                        .put("added", it.str("_ctime") ?: "").put("inLibrary", !it.optBoolean("removed"))
+                        .put("added", it.str("_ctime") ?: "").put("inLibrary", !it.optBoolean("removed")).put("dismissed", h.isDismissed(id))
                         .put("timesWatched", it.optJSONObject("state")?.optInt("timesWatched") ?: 0)
                     if (type == "movie") {
                         val st = h.movieStatus(id)
@@ -258,7 +327,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     fun continueWatching(): JSONArray {
         val h = history ?: return JSONArray()
         val items = h.all(force = true).values.filter { !it.optBoolean("removed") || it.optJSONObject("state")?.str("lastWatched") != null }
-            .filter { h.lastWatched(it.optString("_id")) > 0 }
+            .filter { h.lastWatched(it.optString("_id")) > 0 && !h.isDismissed(it.optString("_id")) }
             .sortedByDescending { h.lastWatched(it.optString("_id")) }.take(30)
         val res = arrayOfNulls<JSONObject>(items.size)
         items.mapIndexed { i, it ->
@@ -300,20 +369,23 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         return s - i * 0.5
     }
 
-    fun streams(type: String, sid: String): JSONObject {
-        if (cfg.sourceAddons.isEmpty()) throw ApiError(400, "No download source yet — sign in with Stremio in Settings › Stremio account & sources.")
+    fun streams(type: String, sid: String, online: Boolean = false, manifests: List<String> = cfg.sourceAddons.toList()): JSONObject {
+        if (manifests.isEmpty()) throw ApiError(400, "No download source yet — sign in with Stremio in Settings › Stremio account & sources.")
         val out = mutableListOf<JSONObject>(); val errors = JSONArray()
         var i = 0
-        val results = cfg.sourceAddons.toList().map { m ->
+        val results = manifests.map { m ->
             val th = arrayOfNulls<Any>(1)
             val t = Thread {
                 th[0] = try {
                     val man = client.manifest(m)
                     val name = man.optString("name", U.redact(m))
-                    if (!servesStreams(man, type)) null
+                    if (!servesStreams(man, type, sid)) null
                     else {
                         val all = client.streams(m, type, sid)
-                        val direct = all.filter { U.isDownloadable(it) }
+                        val direct = all.filter {
+                            if (online) Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(it.optString("url"))
+                            else U.isDownloadable(it)
+                        }
                         if (all.isNotEmpty() && direct.isEmpty()) synchronized(errors) { errors.put("$name: ${whyNotDirect(all)}") }
                         Triple(m, name, direct)
                     }
@@ -363,7 +435,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     }
 
     /** Only ask addons that actually serve streams for this type (e.g. not a subtitle addon with a helper stream resource). */
-    private fun servesStreams(man: JSONObject, type: String): Boolean {
+    private fun servesStreams(man: JSONObject, type: String, sid: String): Boolean {
         if (man.has("_error")) return true // unknown: try it and report what happens
         val res = man.optJSONArray("resources") ?: return true
         var ok = false
@@ -374,7 +446,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 val types = r.optJSONArray("types")
                 ok = types == null || (0 until types.length()).any { types.optString(it) == type }
                 val pre = r.optJSONArray("idPrefixes")
-                if (pre != null && (0 until pre.length()).none { "tt".startsWith(pre.optString(it)) || pre.optString(it).startsWith("tt") }) ok = false
+                if (pre != null && (0 until pre.length()).none { sid.startsWith(pre.optString(it)) }) ok = false
             }
         }
         val types = man.optJSONArray("types")

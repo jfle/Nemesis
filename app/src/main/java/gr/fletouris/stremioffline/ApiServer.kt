@@ -77,7 +77,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         return JSONObject().put("library", Core.library.summary()).put("jobs", Core.dl.list()).put("progress", Core.progress.all())
             .put("notices", Core.dl.notices()).put("disk", disk ?: JSONObject.NULL).put("downloadDir", dir.absolutePath)
             .put("settings", JSONObject().put("quality", c.quality).put("smartDownloads", c.smartDownloads).put("deleteWatched", c.deleteWatched)
-                .put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
+                .put("episodeAlerts", c.episodeAlerts).put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
                 .put("preferCompatible", c.preferCompatible).put("hasSources", c.sourceAddons.isNotEmpty()).put("signedIn", c.stremioAuthKey != null).put("stremioEmail", c.stremioEmail ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
     }
 
@@ -91,6 +91,10 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/library" -> return json(libraryState())
                 p == "/api/config" -> return json(Core.cfg.publicJson())
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))
+                p == "/api/discover/online" -> {
+                    fun param(key: String) = s.parameters[key]?.firstOrNull().orEmpty()
+                    return json(Core.browse.providerStreams(param("type"), param("catalog"), param("id")))
+                }
                 p == "/api/discover/page" -> {
                     fun param(key: String) = s.parameters[key]?.firstOrNull().orEmpty()
                     return json(Core.browse.discoverPage(param("type"), param("catalog"), param("filter"), param("skip").toIntOrNull() ?: 0))
@@ -98,11 +102,12 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/library/watched-downloads" -> return json(JSONObject().put("items", Core.browse.watchedDownloads()))
                 p == "/api/discover" -> return json(JSONObject().put("rows", Core.browse.discover()))
                 p == "/api/stremio-library" -> return json(JSONObject().put("items", Core.browse.stremioLibrary(s.parameters["refresh"] != null)).put("signedIn", Core.cfg.stremioAuthKey != null))
+                p == "/api/calendar" -> return json(JSONObject().put("items", Core.browse.calendar()))
                 p == "/api/continue" -> return json(JSONObject().put("items", Core.browse.continueWatching()))
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
             }
             Regex("^/api/title/(movie|series)/(tt\\d+)$").find(p)?.let { return json(Core.browse.title(it.groupValues[1], it.groupValues[2])) }
-            Regex("^/api/streams/(movie|series)/([\\w:]+)$").find(p)?.let { return json(Core.browse.streams(it.groupValues[1], it.groupValues[2])) }
+            Regex("^/api/streams/(movie|series)/([\\w:]+)$").find(p)?.let { return json(Core.browse.streams(it.groupValues[1], it.groupValues[2], s.parameters["online"] != null)) }
             Regex("^/art/(tt\\d+)/(poster|background)\\.jpg$").find(p)?.let {
                 val t = Core.library.title(it.groupValues[1]) ?: return err(404, "Not found")
                 return file(File(t.dir, "${it.groupValues[2]}.jpg"), s)
@@ -120,6 +125,12 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         checkPost(s)
         val b = body(s)
         when (p) {
+            "/api/library/item" -> {
+                val id = b.optString("id")
+                if (!Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) throw ApiError(400, "Invalid title.")
+                Core.history.editItem(id, b.optString("type"), b.optString("action"))
+                return json(JSONObject().put("ok", true))
+            }
             "/api/get" -> {
                 val type = if (b.optString("type") == "series") "series" else "movie"
                 val id = b.optString("id")
@@ -127,13 +138,14 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 val cid = b.str("cid")
                 return if (cid != null) {
                     val c = Core.cands.get(cid) ?: throw ApiError(410, "Stream link expired, reopen the title")
+                    if (!U.isDownloadable(c)) throw ApiError(400, "This source supports online playback only.")
                     json(JSONObject().put("ok", true).put("already", Core.dl.enqueue(c) ?: JSONObject.NULL))
                 } else json(Core.browse.downloadAuto(type, id))
             }
             "/api/get-next" -> return json(Core.browse.downloadNext(b.optString("imdbId"), b.optInt("count", 1)))
             "/api/get-season" -> return json(Core.browse.downloadSeason(b.optString("imdbId"), b.optInt("season"), b.optBoolean("unwatchedOnly", true)))
             "/api/progress" -> return json(Core.progress.set(b.optString("id"), b.optDouble("pos", 0.0), b.optDouble("dur", 0.0)))
-            "/api/config" -> { Core.cfg.update(b); Core.library.invalidate(); return json(Core.cfg.publicJson()) }
+            "/api/config" -> { Core.cfg.update(b); EpisodeAlerts.schedule(ctx, Core.cfg.episodeAlerts); Core.library.invalidate(); return json(Core.cfg.publicJson()) }
             "/api/stremio/login" -> return json(Core.account.login(b.optString("email"), b.optString("password")))
             "/api/stremio/sync" -> return json(Core.account.sync())
             "/api/stremio/logout" -> { Core.account.logout(); Core.history.clear(); return json(JSONObject().put("ok", true)) }

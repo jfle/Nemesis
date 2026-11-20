@@ -54,6 +54,7 @@ class PlayerActivity : AppCompatActivity() {
     private var id = ""
     private var nextId: String? = null
     private lateinit var toolbar: LinearLayout
+    private lateinit var castControls: LinearLayout
     private val playerPrefs by lazy { getSharedPreferences("player_appearance", MODE_PRIVATE) }
     private val captionSizes = floatArrayOf(.85f, 1.15f, 1.4f, 1.7f, 2f)
     private val captionColors = intArrayOf(Color.WHITE, 0xFFFFE057.toInt(), 0xFFB9E6FF.toInt())
@@ -119,6 +120,8 @@ class PlayerActivity : AppCompatActivity() {
         toolbar.addView(playerButton("Audio") { audioDialog() })
         toolbar.addView(playerButton("Subtitles") { subtitleDialog() })
         toolbar.addView(playerButton("Playback") { playbackDialog() })
+        castControls = LinearLayout(this)
+        toolbar.addView(castControls)
         root.addView(toolbar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         nextBtn = Button(this).apply {
             text = "▶  Next episode"; setTextColor(Color.BLACK); setBackgroundColor(Color.WHITE); isAllCaps = false
@@ -130,7 +133,7 @@ class PlayerActivity : AppCompatActivity() {
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { toolbar.visibility = it })
         applyCaptionStyle()
         applyPlaybackPreferences()
-        start(intent.getStringExtra("id") ?: "")
+        start(intent.getStringExtra("id") ?: "", intent.getStringExtra("candidate"))
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -229,17 +232,18 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); save(); release(); start(intent.getStringExtra("id") ?: "") }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); save(); release(); start(intent.getStringExtra("id") ?: "", intent.getStringExtra("candidate")) }
 
-    private fun start(newId: String) {
+    private fun start(newId: String, candidate: String? = null) {
         id = newId
-        val local = Core.library.find(id)
-        if (local == null) { Toast.makeText(this, "Not downloaded", Toast.LENGTH_SHORT).show(); finish(); return }
+        val online = candidate?.let { Core.cands.get(it) }?.takeIf { it.optString("stremioId") == id }
+        val local = if (online == null) Core.library.find(id) else null
+        if (local == null && online == null) { Toast.makeText(this, "Not downloaded", Toast.LENGTH_SHORT).show(); finish(); return }
         val p = U.parseId(id)
         val title = Core.library.title(p.imdbId)
         val ep = if (p.isEpisode) title?.episodes?.get("${p.season}:${p.episode}") else null
         titleView.text = buildString {
-            append(title?.info?.optString("name") ?: "")
+            append(title?.info?.optString("name") ?: if (p.isEpisode) U.epCode(p.season!!, p.episode!!) else "Online playback")
             if (ep != null) { append(" · ${U.epCode(ep.season, ep.episode)}"); if (ep.title.isNotEmpty()) append(" · ${ep.title}") }
         }
         nextId = if (p.isEpisode && title != null) {
@@ -249,20 +253,28 @@ class PlayerActivity : AppCompatActivity() {
         } else null
 
         this.local = local
-        syncRec = Core.library.syncInfo(local.video)?.optJSONObject("files")
+        syncRec = local?.let { Core.library.syncInfo(it.video)?.optJSONObject("files") }
         val pref = Core.progress.get(id)
         subOffset = pref?.optLong("subOffset", 0) ?: 0
         val want = pref?.str("sub")
         subChoice = when {
             want == "off" || want == "builtin" -> want
-            want != null && local.subs.any { it.file.name == want } -> want
-            else -> local.subs.firstOrNull()?.file?.name ?: "builtin"
+            want != null && local?.subs?.any { it.file.name == want } == true -> want
+            else -> local?.subs?.firstOrNull()?.file?.name ?: "builtin"
         }
         loadCues()
-        val item = MediaItem.Builder().setUri(Uri.fromFile(local.video)).build()
+        val url = online?.optString("url")
+        configureCast(online)
+        val item = MediaItem.Builder().setUri(if (local != null) Uri.fromFile(local.video) else Uri.parse(url)).build()
+        val builder = ExoPlayer.Builder(this, DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+        if (online != null) {
+            val headers = online.optJSONObject("headers")
+            val http = androidx.media3.datasource.DefaultHttpDataSource.Factory().setUserAgent(Core.client.ua)
+            if (headers != null) http.setDefaultRequestProperties(headers.keys().asSequence().associateWith { headers.optString(it) })
+            builder.setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(http))
+        }
         val prefLang = U.lang2(Core.cfg.subtitleLangs.firstOrNull() ?: "ell")
-        val renderers = DefaultRenderersFactory(this).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER).setEnableDecoderFallback(true)
-        player = ExoPlayer.Builder(this, renderers).build().also { pl ->
+        player = builder.build().also { pl ->
             pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
                 .setPreferredAudioLanguages(*AudioLanguages.allowed(Core.cfg.audioLanguage).flatMap { AudioLanguages.tags(it) }.toTypedArray())
                 .setPreferredTextLanguage(prefLang).setSelectUndeterminedTextLanguage(true)
@@ -294,6 +306,44 @@ class PlayerActivity : AppCompatActivity() {
         }
         handler.removeCallbacks(ticker); handler.postDelayed(ticker, 5000)
         handler.removeCallbacks(subTicker); handler.post(subTicker)
+    }
+
+    private fun configureCast(online: org.json.JSONObject?) {
+        castControls.removeAllViews()
+        val url = online?.str("url") ?: return
+        if (!url.startsWith("https://", ignoreCase = true) || (online.optJSONObject("headers")?.length() ?: 0) > 0) return
+        val contentType = when (Uri.parse(url).path?.substringAfterLast('.')?.lowercase()) {
+            "m3u8" -> "application/x-mpegURL"
+            "mpd" -> "application/dash+xml"
+            "webm" -> "video/webm"
+            "mkv", "avi" -> return
+            else -> "video/mp4"
+        }
+        runCatching {
+            val context = com.google.android.gms.cast.framework.CastContext.getSharedInstance(this)
+            val route = androidx.mediarouter.app.MediaRouteButton(this)
+            route.contentDescription = "Choose Cast device"
+            com.google.android.gms.cast.framework.CastButtonFactory.setUpMediaRouteButton(this, route)
+            castControls.addView(route, LinearLayout.LayoutParams(dp(44), dp(44)))
+            castControls.addView(playerButton("Play on TV") {
+                val remote = context.sessionManager.currentCastSession?.remoteMediaClient
+                if (remote == null) {
+                    route.performClick()
+                    return@playerButton
+                }
+                val metadata = com.google.android.gms.cast.MediaMetadata(com.google.android.gms.cast.MediaMetadata.MEDIA_TYPE_MOVIE)
+                metadata.putString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE, titleView.text.toString())
+                val media = com.google.android.gms.cast.MediaInfo.Builder(url)
+                    .setStreamType(com.google.android.gms.cast.MediaInfo.STREAM_TYPE_BUFFERED)
+                    .setContentType(contentType).setMetadata(metadata).build()
+                val request = com.google.android.gms.cast.MediaLoadRequestData.Builder()
+                    .setMediaInfo(media).setCurrentTime(player?.currentPosition ?: 0).setAutoplay(true).build()
+                remote.load(request).setResultCallback { result ->
+                    if (result.status.isSuccess) player?.pause()
+                    else Toast.makeText(this, "The TV couldn't load this stream.", Toast.LENGTH_LONG).show()
+                }
+            })
+        }
     }
 
     /* ---------------- subtitles ---------------- */
@@ -345,7 +395,6 @@ class PlayerActivity : AppCompatActivity() {
     private fun hasBuiltinText(): Boolean = player?.currentTracks?.groups?.any { it.type == C.TRACK_TYPE_TEXT } == true
 
     private fun subtitleDialog() {
-        val l = local ?: return
         val pad = (16 * resources.displayMetrics.density).toInt()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad * 3 / 2, pad, pad * 3 / 2, 0) }
         val group = RadioGroup(this)
@@ -359,8 +408,9 @@ class PlayerActivity : AppCompatActivity() {
             ids[rb.id] = value; group.addView(rb)
             if (value == subChoice) rb.isChecked = true
         }
-        val byLang = l.subs.groupBy { it.lang }
-        l.subs.forEach { s ->
+        val subtitles = local?.subs.orEmpty()
+        val byLang = subtitles.groupBy { it.lang }
+        subtitles.forEach { s ->
             val same = byLang[s.lang]?.size ?: 1
             val idx = byLang[s.lang]?.indexOf(s) ?: 0
             val o = syncRec?.optJSONObject(s.file.name)
@@ -396,7 +446,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun save() {
         val p = player ?: return
-        if (p.duration <= 0) return
+        if (p.duration <= 0 || !Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) return
         val pos = p.currentPosition / 1000.0; val dur = p.duration / 1000.0
         val cur = id
         Thread { runCatching { Core.progress.set(cur, pos, dur) } }.start()
@@ -409,7 +459,7 @@ class PlayerActivity : AppCompatActivity() {
     /** Resume point → Stremio account (so Stremio's Continue Watching matches what you watched offline). */
     private fun reportToStremio() {
         val p = player ?: return
-        if (p.duration <= 0) return
+        if (p.duration <= 0 || !Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) return
         val cur = id; val pos = p.currentPosition; val dur = p.duration
         if (pos.toDouble() / dur > 0.92) return // finished → markWatched handles it
         Thread { runCatching { Core.history.reportPosition(cur, pos, dur) } }.start()

@@ -84,12 +84,12 @@ const routes = [];
 const route = (re, fn) => routes.push([re, fn]);
 async function render() {
   clearInterval(pollTimer);
-  const h = location.hash.replace(/^#/, '') || '/library';
+  const h = location.hash.replace(/^#/, '') || '/home';
   document.body.classList.toggle('playing', h.startsWith('/play/'));
   const tab = h.split('/')[1];
   document.querySelectorAll('#tabs a').forEach((a) => {
     const activeTab = tab === 'title' ? (window.titleSource || 'search')
-      : tab === 'setup' ? 'library' : tab === 'sources' ? 'settings' : tab === 'activity' ? 'downloads' : tab;
+      : tab === 'calendar' ? 'home' : tab === 'setup' ? 'library' : tab === 'sources' ? 'settings' : tab === 'activity' ? 'downloads' : tab;
     a.classList.toggle('on', a.dataset.tab === activeTab);
     if (a.dataset.tab === activeTab) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -98,7 +98,7 @@ async function render() {
     const m = h.match(re);
     if (m) { try { await fn(...m.slice(1).map(decodeURIComponent)); } catch (e) { $('#app').innerHTML = `<div class="page"><div class="empty"><h2>Something went wrong</h2><p class="muted">${esc(e.message)}</p></div></div>`; } return; }
   }
-  location.hash = '#/library';
+  location.hash = '#/home';
 }
 window.addEventListener('hashchange', render);
 
@@ -318,6 +318,90 @@ function vlcIntent(item) {
   return `intent://${host}${mediaUrl(item.path)}#Intent;scheme=http;type=video/*;package=org.videolan.vlc${sub};end`;
 }
 
+// ---------------------------------------------------------------- Home and release calendar
+route(/^\/home$/, async () => {
+  window.titleSource = 'home';
+  $('#app').innerHTML = `<div class="top"><div><span class="wordmark"><img src="/icon-192.png" alt="">StremiOffline</span><h1>Home</h1></div></div>
+    <div class="page"><div class="row-actions home-actions"><a class="btn grey" href="#/calendar">Release calendar</a><a class="btn grey" href="#/discover">Explore catalogs</a></div><div id="home-rows"><p class="muted">Loading titles…</p></div></div>`;
+  const box = $('#home-rows');
+  const [cfg, watch, catalogs] = await Promise.all([
+    api('/api/config').catch(() => null), api('/api/continue').catch(() => ({ items: [] })),
+    api('/api/discover').catch(() => ({ rows: [] }))
+  ]);
+  if (!box.isConnected) return;
+  const setup = cfg && !cfg.signedIn ? '<p><a class="btn blue" href="#/setup">Connect your Stremio account</a></p>' : '';
+  const continuation = watch.items.length ? `<section class="rowline"><h2>Continue watching</h2><div class="scroller">${watch.items.map(contCard).join('')}</div></section>` : '';
+  const discovery = catalogs.rows.map((row) => `<section class="rowline"><h2>${esc(row.title)}</h2><div class="scroller">${row.items.map(posterCard).join('')}</div></section>`).join('');
+  box.innerHTML = setup + continuation + discovery || '<p class="muted">Discovery needs internet. Your saved files are under Downloads.</p>';
+});
+
+route(/^\/calendar$/, async () => {
+  window.titleSource = 'home';
+  $('#app').innerHTML = `<div class="top"><a class="back" href="#/home" aria-label="Back">${ICON.back}</a><h1>Release calendar</h1></div>
+    <div class="page"><div id="calendar-body"><p class="muted">Checking saved series…</p></div></div>`;
+  const box = $('#calendar-body');
+  try {
+    const cfg = await api('/api/config');
+    if (!box.isConnected) return;
+    if (!cfg.signedIn) {
+      box.innerHTML = '<p>Connect your Stremio account to see upcoming episodes from saved series.</p><a class="btn blue" href="#/setup">Connect account</a>';
+      return;
+    }
+    const { items } = await api('/api/calendar');
+    if (!box.isConnected) return;
+    const date = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+    const groups = new Map();
+    for (const item of items) {
+      const day = date.format(item.release);
+      if (!groups.has(day)) groups.set(day, []);
+      groups.get(day).push(item);
+    }
+    box.innerHTML = `<p><a href="#/settings">Episode notification settings</a></p>` +
+      ([...groups].map(([day, episodes]) => `<section><h2>${esc(day)}</h2>${episodes.map((episode) =>
+        `<a class="item" href="#/title/series/${esc(episode.showId)}"><span class="info"><strong>${esc(episode.show)}</strong><br><span class="muted">${esc(episode.code)} · ${esc(episode.title)}</span></span>${ICON.chev}</a>`).join('')}</section>`).join('')
+       || '<p class="muted">No scheduled releases found for your saved series.</p>');
+  } catch (error) {
+    if (box.isConnected) box.textContent = error.message;
+  }
+});
+
+async function changeLibrary(id, type, action) {
+  try {
+    await api('/api/library/item', { id, type, action });
+    SLIB = null;
+    forceLibraryRefresh = true;
+    closeSheet();
+    toast({ add: 'Added to My Library', remove: 'Removed from My Library', watched: 'Marked watched',
+      unwatched: 'Marked unwatched', dismiss: 'Removed from Continue Watching' }[action]);
+    render();
+  } catch (error) { toast(error.message); }
+}
+
+async function playOnline(type, id, providerCatalog) {
+  const page = location.hash;
+  sheet('<h3>Play now</h3><p class="sheet-copy muted">Finding online streams…</p>');
+  const loading = $('#sheet').lastElementChild;
+  try {
+    const endpoint = providerCatalog ? `/api/discover/online?${new URLSearchParams({ type, catalog: providerCatalog, id })}`
+      : `/api/streams/${type}/${id}?online=1`;
+    const { streams, errors } = await api(endpoint);
+    if (location.hash !== page || $('#sheet').hidden || $('#sheet').lastElementChild !== loading) return;
+    if (!streams.length) {
+      sheet(`<h3>No playable streams</h3><p class="sheet-copy muted">${esc(errors.join(' · ') || 'Your sources returned no compatible links.')}</p>`);
+      return;
+    }
+    sheet(`<h3>Choose a stream</h3>${streams.slice().sort((a, b) => (b.audioRank || 0) - (a.audioRank || 0) || b.score - a.score).slice(0, 30).map((stream) =>
+      `<button class="opt" data-play-cid="${esc(stream.cid)}">${ICON.play}<span>${esc(stream.res || stream.name || 'Play stream')}<span class="sub">${esc(stream.source)}${stream.audio?.length ? ` · ${esc(stream.audio.join(', '))}` : ''}</span></span></button>`).join('')}`);
+    $('#sheet').querySelectorAll('[data-play-cid]').forEach((button) => {
+      button.onclick = () => { closeSheet(); window.Android.playOnline(id, button.dataset.playCid); };
+    });
+  } catch (error) {
+    if (location.hash === page && !$('#sheet').hidden && $('#sheet').lastElementChild === loading) {
+      sheet(`<h3>Couldn't load streams</h3><p class="sheet-copy muted">${esc(error.message)}</p>`);
+    }
+  }
+}
+
 // ---------------------------------------------------------------- Discover
 const DISCOVER = { type: 'movie', catalog: 'top', filter: '' };
 route(/^\/discover$/, async () => {
@@ -352,7 +436,7 @@ route(/^\/discover$/, async () => {
     DISCOVER.catalog = catalog.id;
     if (!catalog.options.includes(DISCOVER.filter)) DISCOVER.filter = catalog.required ? catalog.options[0] || '' : '';
     controls.innerHTML = `<div class="filter-bar">
-      ${filterSelect('discover-type', 'Type', [['movie', 'Movies'], ['series', 'Series']].filter(([type]) => catalogs.some((item) => item.type === type)), DISCOVER.type)}
+      ${filterSelect('discover-type', 'Type', [['movie', 'Movies'], ['series', 'Series'], ['tv', 'Live TV'], ['channel', 'Channels'], ['other', 'Other']].filter(([type]) => catalogs.some((item) => item.type === type)), DISCOVER.type)}
       ${filterSelect('discover-catalog', 'Catalog', available.map((item) => [item.id, item.name]), catalog.id)}
       ${catalog.options.length ? filterSelect('discover-filter', catalog.id === 'year' ? 'Year' : 'Genre',
         [...(catalog.required ? [] : [['', 'All genres']]), ...catalog.options.map((option) => [option, option])], DISCOVER.filter) : ''}
@@ -381,8 +465,17 @@ route(/^\/discover$/, async () => {
       const added = data.items.filter((item) => !ids.has(item.id));
       results = results.concat(added);
       offset = data.nextSkip;
-      box.innerHTML = results.length ? `<div class="lgrid discover-grid">${results.map((item) => `<div>${posterCard(item)}<div class="lc-t">${esc(item.name)}</div></div>`).join('')}</div>`
+      box.innerHTML = results.length ? `<div class="lgrid discover-grid">${results.map((item, index) => `<div>${item.providerCatalog
+        ? `<button class="poster" data-provider-item="${index}" aria-label="Play ${esc(item.name)}">${item.poster ? `<img src="${esc(item.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span class="ph">${esc(item.name)}</span></button>`
+        : posterCard(item)}<div class="lc-t">${esc(item.name)}</div></div>`).join('')}</div>`
         : '<div class="empty"><h2>No titles found</h2><p class="muted">Try a different catalog or filter.</p></div>';
+      box.querySelectorAll('[data-provider-item]').forEach((button) => {
+        button.onclick = () => {
+          const item = results[Number(button.dataset.providerItem)];
+          if (APP && item) playOnline(item.type, item.id, item.providerCatalog);
+          else toast('Open StremiOffline on Android to play provider streams.');
+        };
+      });
       if (offset !== null && added.length) {
         box.insertAdjacentHTML('beforeend', '<button class="btn grey" id="more-discover">Load more</button>');
         $('#more-discover', box).onclick = () => loadPage(false);
@@ -452,6 +545,7 @@ async function runSearch(q) {
 
 
 // ---------------------------------------------------------------- Library tab (Stremio library, poster grid)
+let forceLibraryRefresh = false;
 let LIBF = { type: 'all', filter: 'all', sort: 'recent' }; let SLIB = null;
 const LIB_FILTERS = [['all', 'All'], ['unwatched', 'Unwatched'], ['progress', 'In progress'], ['downloaded', 'Downloaded']];
 function libMatch(m, filter = LIBF.filter) {
@@ -482,9 +576,10 @@ function libSorted(list) {
 function drawLibrary() {
   const box = $('#libbody'); if (!box || !SLIB) return;
   const items = SLIB.items;
-  const cont = items.filter((m) => libMatch(m, 'all')).filter((m) => (m.type === 'movie' && m.status === 'progress') || (m.type === 'series' && m.next && m.watched > 0)).slice(0, 15);
-  const list = libSorted(items);
-  const counts = Object.fromEntries(LIB_FILTERS.map(([k]) => [k, items.filter((m) => libMatch(m, k)).length]));
+  const cont = items.filter((m) => !m.dismissed && libMatch(m, 'all')).filter((m) => (m.type === 'movie' && m.status === 'progress') || (m.type === 'series' && m.next && m.watched > 0)).slice(0, 15);
+  const saved = items.filter((item) => item.inLibrary !== false);
+  const list = libSorted(saved);
+  const counts = Object.fromEntries(LIB_FILTERS.map(([k]) => [k, saved.filter((m) => libMatch(m, k)).length]));
   box.innerHTML = `<div class="filter-bar">
     ${filterSelect('libtype', 'Type', [['all', 'All'], ['movie', 'Movies'], ['series', 'Series']], LIBF.type)}
     ${filterSelect('libsort', 'Sort by', [['recent', 'Recent'], ['last-watched', 'Last watched'], ['az', 'A–Z'], ['za', 'Z–A'],
@@ -525,12 +620,16 @@ function libSheet(m) {
     if (m.unwatched > 1) opts += `<button class="opt" data-a="next5">${ICON.down}<span>Download next ${Math.min(5, m.unwatched)} unwatched</span></button>`;
     if (m.unwatched > 5) opts += `<button class="opt" data-a="nextall">${ICON.down}<span>Download all ${m.unwatched} unwatched<span class="sub">Downloads one after another</span></span></button>`;
   }
+  if (m.type === 'movie') opts += `<button class="opt" data-a="${m.status === 'watched' ? 'unwatched' : 'watched'}">${ICON.ok}<span>Mark ${m.status === 'watched' ? 'unwatched' : 'watched'}</span></button>`;
+  if (m.status === 'progress' || (m.next && m.watched > 0 && !m.dismissed)) opts += `<button class="opt" data-a="dismiss">${ICON.x}<span>Dismiss from Continue Watching</span></button>`;
+  opts += `<button class="opt" data-a="${m.inLibrary === false ? 'add' : 'remove'}">${ICON.check}<span>${m.inLibrary === false ? 'Add to My Library' : 'Remove from My Library'}</span></button>`;
   const info = m.type === 'series' ? `${m.watched} of ${m.total} episodes watched${m.downloaded ? ` · ${m.downloaded} on this tablet` : ''}` : (m.status === 'watched' ? 'Watched' : m.status === 'progress' ? `${m.pct}% watched` : 'Not watched yet');
   sheet(`<div class="lsheet">${m.poster ? `<img src="${esc(m.poster)}" alt="">` : ''}<div><h3>${esc(m.name)}</h3><p class="muted small">${info}</p></div></div>${opts}<button class="opt" data-a="open">${ICON.chev}<span>${m.type === 'series' ? 'Choose an episode' : 'Movie details'}</span></button>`);
   document.querySelectorAll('#sheet [data-a]').forEach((b) => {
     b.onclick = async () => {
       const a = b.dataset.a;
       if (a === 'open') return open();
+      if (['watched', 'unwatched', 'dismiss', 'add', 'remove'].includes(a)) return changeLibrary(m.id, m.type, a);
       closeSheet();
       try {
         if (a === 'play') location.hash = `#/play/${m.id}`;
@@ -554,7 +653,9 @@ route(/^\/library$/, async () => {
   if (location.hash && location.hash !== '#/library') return;
   if (cfg && !cfg.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Connect your Stremio account to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
   if (SLIB) drawLibrary();
-  await loadStremioLib(false);
+  const refresh = forceLibraryRefresh;
+  forceLibraryRefresh = false;
+  await loadStremioLib(refresh);
 });
 
 // ---------------------------------------------------------------- Title page
@@ -578,6 +679,13 @@ function drawTitle(T) {
   html += `<h1>${esc(T.name)}</h1><div class="metaline">${T.rating ? `<span class="match">★ ${esc(T.rating)}</span>` : ''}${T.year ? `<span>${esc(T.year)}</span>` : ''}${T.runtime ? `<span>${esc(T.runtime)}</span>` : ''}${(T.genres || []).slice(0, 3).map((g) => `<span>${esc(g)}</span>`).join(' · ')}${T.online ? '' : '<span class="pill">Offline</span>'}${T.watch && T.watch.status === 'watched' ? `<span class="pill seen">${ICON.ok} Watched</span>` : T.watch && T.watch.status === 'progress' ? `<span class="pill">${T.watch.pct}% watched</span>` : ''}${T.type === 'series' && T.watchedCount ? `<span class="pill seen">${T.watchedCount} watched</span>` : ''}</div>`;
 
   if (LIB?.disk && T.online) html += storageAvailable(LIB.disk);
+  if (LIB?.settings.signedIn) {
+    html += `<div class="row-actions"><button class="btn grey" data-library-action="${T.saved ? 'remove' : 'add'}">${T.saved ? 'Remove from My Library' : 'Add to My Library'}</button>
+      ${T.type === 'movie' ? `<button class="btn grey" data-library-action="${T.watch?.status === 'watched' ? 'unwatched' : 'watched'}">Mark ${T.watch?.status === 'watched' ? 'unwatched' : 'watched'}</button>` : ''}
+      ${T.canDismiss ? '<button class="btn grey" data-library-action="dismiss">Dismiss from Continue Watching</button>' : ''}</div>`;
+  }
+  if (APP && T.online && T.type === 'movie') html += `<button class="btn blue" data-play-online="${T.id}">${ICON.play} Play now</button>`;
+
 
   if (T.type === 'movie') {
     const d = T.download;
@@ -614,6 +722,10 @@ function drawTitle(T) {
         html += `<div class="ep${e.upcoming ? ' upcoming' : ''}${e.watched ? ' seen' : ''}${T.upNext === e.id ? ' upnext' : ''}">
           <${playable ? `a href="#/play/${e.id}"` : 'div'} class="thumb">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ''}${playable ? `<div class="play"><span>${ICON.play}</span></div>` : ''}${p && p.dur ? `<div class="prog"><i style="width:${Math.min(100, (p.pos / p.dur) * 100)}%"></i></div>` : ''}</${playable ? 'a' : 'div'}>
           <div class="t"><b>${e.episode}. ${esc(e.title)}</b><span class="muted small">${T.upNext === e.id ? '<span class="tag next">UP NEXT</span> ' : ''}${e.watched ? `<span class="tag seen">${ICON.ok} Watched</span> ` : e.pct ? `<span class="tag">${e.pct}% watched</span> ` : ''}${e.upcoming ? `Coming ${esc((e.released || '').slice(0, 10))}` : playable ? fmt(e.download.size) : ''}</span><div class="o">${esc(e.overview)}</div></div>
+          ${!e.upcoming ? `<span class="episode-actions">
+            ${APP && T.online ? `<button class="btn grey" data-play-online="${e.id}">Play now</button>` : ''}
+            ${LIB?.settings.signedIn ? `<button class="linkbtn" data-watch-episode="${e.id}" data-watched="${e.watched === true}">Mark ${e.watched ? 'unwatched' : 'watched'}</button>` : ''}
+            </span>` : ''}
           ${e.upcoming ? '<span class="dl"></span>' : `<button class="epdl" data-ep="${e.id}" data-state="${e.download.state}" data-job="${e.download.jobId || ''}">${dlIcon(e.download)}</button>`}
         </div>`;
       }
@@ -623,6 +735,9 @@ function drawTitle(T) {
   $('#app').innerHTML = html;
   window.scrollTo(0, scrollY);
 
+  $('#app').querySelectorAll('[data-library-action]').forEach((button) => { button.onclick = () => changeLibrary(T.id, T.type, button.dataset.libraryAction); });
+  $('#app').querySelectorAll('[data-watch-episode]').forEach((button) => { button.onclick = () => changeLibrary(button.dataset.watchEpisode, 'series', button.dataset.watched === 'true' ? 'unwatched' : 'watched'); });
+  $('#app').querySelectorAll('[data-play-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.playOnline); });
   const sel = $('#season');
   if (sel) sel.onchange = () => { titleSeason[T.id] = +sel.value; drawTitle(T); };
   document.querySelectorAll('[data-get]').forEach((b) => { b.onclick = () => startDownload(b.dataset.type, b.dataset.get, T); });
@@ -815,6 +930,8 @@ function drawSettings() {
     ${audioLanguageField(s)}
     <div class="section-title">Video quality</div>
     <div class="set">${q.map(([v, t, d]) => `<button class="r" style="width:100%;text-align:left" data-q="${v}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div>
+    <div class="section-title">Notifications</div>
+    <div class="set"><button class="r setting-action" data-t="episodeAlerts"><span class="grow"><b>New episode alerts</b><small>Notify me when an episode from a saved series is released.</small></span><span class="switch ${s.episodeAlerts ? 'on' : ''}"></span></button></div>
     <div class="section-title">Sources & subtitles</div>
     <div class="set">
       ${APP && window.Android.canRequestNotifications?.() ? `<button class="r setting-action" data-notifications><span class="grow"><b>Enable download notifications</b><small>See download progress in Android notifications.</small></span>${ICON.chev}</button>` : ''}
@@ -828,7 +945,16 @@ function drawSettings() {
   const notifications = $('[data-notifications]');
   if (notifications) notifications.onclick = () => window.Android.requestNotifications();
   document.querySelectorAll('[data-t]').forEach((b) => {
-    b.onclick = async () => { const k = b.dataset.t; try { await api('/api/config', { [k]: !LIB.settings[k] }); await loadLibrary(); drawSettings(); } catch (e) { toast(e.message); } };
+    b.onclick = async () => {
+      const k = b.dataset.t;
+      const enabled = !LIB.settings[k];
+      try {
+        await api('/api/config', { [k]: enabled });
+        if (k === 'episodeAlerts' && enabled && APP && window.Android.canRequestNotifications?.()) window.Android.requestNotifications();
+        await loadLibrary();
+        drawSettings();
+      } catch (e) { toast(e.message); }
+    };
   });
   document.querySelectorAll('[data-q]').forEach((b) => {
     b.onclick = async () => { try { await api('/api/config', { quality: b.dataset.q }); await loadLibrary(); drawSettings(); } catch (e) { toast(e.message); } };
@@ -845,7 +971,7 @@ route(/^\/(sources|setup)$/, async (view) => {
   const imported = c.importedAddons || [];
   const acct = c.signedIn
     ? `<div class="set"><div class="r"><span class="grow"><b>Signed in as ${esc(c.stremioEmail)}</b><small>Addons imported from your Stremio account · synced ${ago(c.lastSync)}</small></span></div>
-        ${imported.map((a) => `<div class="r"><span class="grow"><b>${esc(a.name)}</b><small>${a.kinds.includes('stream') ? 'Download source' : ''}${a.kinds.length > 1 ? ' · ' : ''}${a.kinds.includes('subtitles') ? 'Subtitles' : ''}</small></span></div>`).join('') || '<div class="r"><span class="grow muted">No stream or subtitle addons found in this account.</span></div>'}
+        ${imported.map((a) => `<div class="r"><span class="grow"><b>${esc(a.name)}</b><small>${a.kinds.includes('stream') ? 'Download source' : a.kinds.includes('catalog') ? 'Discover catalog' : ''}${a.kinds.length > 1 ? ' · ' : ''}${a.kinds.includes('subtitles') ? 'Subtitles' : ''}</small></span></div>`).join('') || '<div class="r"><span class="grow muted">No stream or subtitle addons found in this account.</span></div>'}
       </div>
       <div class="row-actions"><button class="btn grey" id="sync">Sync now</button><button class="btn grey" id="logout">Sign out</button></div>`
     : `<form id="connect-form" class="connect-form">
@@ -914,10 +1040,35 @@ route(/^\/(sources|setup)$/, async (view) => {
 });
 
 // Android back button + app resume hooks
-window.appBack = () => { if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/library') return false; history.back(); return true; };
+window.appBack = () => { if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/home') return false; history.back(); return true; };
 window.appResume = () => { if (/^#\/(downloads|settings)$|^#\/title\//.test(location.hash)) render(); };
 
 // ---------------------------------------------------------------- boot
 if (APP) document.body.classList.add('app');
 if (!APP && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 render();
+
+if (APP && window.Android.isTelevision?.()) {
+  document.body.classList.add('tv');
+  document.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key) || event.target.matches('input,select,textarea')) return;
+    const scope = $('#sheet').hidden ? document : $('#sheet');
+    const controls = [...scope.querySelectorAll('a[href],button:not(:disabled),select,input')].filter((element) => element.getClientRects().length);
+    if (!controls.length) return;
+    event.preventDefault();
+    const current = document.activeElement;
+    if (!controls.includes(current)) { controls[0].focus(); return; }
+    const from = current.getBoundingClientRect();
+    const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+    const sign = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+    const ranked = controls.filter((element) => element !== current).map((element) => {
+      const rect = element.getBoundingClientRect();
+      const dx = (rect.left + rect.right - from.left - from.right) / 2;
+      const dy = (rect.top + rect.bottom - from.top - from.bottom) / 2;
+      const primary = sign * (horizontal ? dx : dy);
+      const cross = Math.abs(horizontal ? dy : dx);
+      return { element, primary, score: primary + 3 * cross };
+    }).filter(({ primary }) => primary > 8).sort((a, b) => a.score - b.score);
+    ranked[0]?.element.focus();
+  });
+}

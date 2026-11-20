@@ -21,6 +21,7 @@ class Config(private val ctx: Context) {
     var preferCompatible = true
     var smartDownloads = true
     var deleteWatched = false
+    @Volatile var episodeAlerts = false
     var subtitleRetries = 15
     // Stremio account (only the auth token is kept, never the password)
     var stremioAuthKey: String? = null; private set
@@ -59,6 +60,7 @@ class Config(private val ctx: Context) {
         quality = j.optString("quality", quality)
         preferCompatible = j.optBoolean("preferCompatible", preferCompatible)
         smartDownloads = j.optBoolean("smartDownloads", smartDownloads)
+        episodeAlerts = j.optBoolean("episodeAlerts", false)
         deleteWatched = j.optBoolean("deleteWatched", deleteWatched)
         stremioAuthKey = j.str("stremioAuthKey"); stremioEmail = j.str("stremioEmail"); lastSync = j.optLong("lastSync")
         importedAddons = j.optJSONArray("importedAddons") ?: JSONArray()
@@ -98,6 +100,7 @@ class Config(private val ctx: Context) {
         put("downloadDir", downloadDir.absolutePath)
         put("sourceAddons", JSONArray(sourceAddons))
         put("subtitleAddons", JSONArray(subtitleAddons))
+        put("episodeAlerts", episodeAlerts)
         put("audioLanguage", audioLanguage)
         put("subtitleLangs", JSONArray(subtitleLangs))
         put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
@@ -142,6 +145,7 @@ class Config(private val ctx: Context) {
         if (p.has("quality") && p.optString("quality") in U.RES) quality = p.optString("quality")
         if (p.has("preferCompatible")) preferCompatible = p.optBoolean("preferCompatible")
         if (p.has("smartDownloads")) smartDownloads = p.optBoolean("smartDownloads")
+        if (p.has("episodeAlerts")) episodeAlerts = p.optBoolean("episodeAlerts")
         if (p.has("deleteWatched")) deleteWatched = p.optBoolean("deleteWatched")
         save()
     }

@@ -94,6 +94,7 @@ class StremioAccount(private val cfg: Config, private val client: AddonClient) {
                 val greek = Regex("greek|ελλην|\\bgr\\b", RegexOption.IGNORE_CASE).containsMatchIn("$name ${m.optString("description")}")
                 subs += url to greek; kinds += "subtitles"
             }
+            if ((m.optJSONArray("catalogs")?.length() ?: 0) > 0) kinds += "catalog"
             if (kinds.isNotEmpty()) imported.put(JSONObject().put("name", name).put("url", url).put("kinds", JSONArray(kinds)))
         }
         // Greek-specific subtitle addons (e.g. AI-Greek-Subs) are asked first.
