@@ -40,6 +40,14 @@
         <activity android:name=".PlayerActivity" android:exported="false" android:launchMode="singleTop"
             android:theme="@style/Theme.StremiOffline.Player"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
+        <activity android:name=".VlcPlayerActivity" android:exported="false"
+            android:theme="@style/Theme.StremiOffline.Player"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.playback" android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/playback_paths"/>
+        </provider>
         <service android:name=".DownloadService" android:exported="false" android:foregroundServiceType="dataSync"/>
     </application>
 </manifest>

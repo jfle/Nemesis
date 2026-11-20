@@ -92,11 +92,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class Bridge {
-        @JavascriptInterface fun play(id: String) = runOnUiThread { startActivity(Intent(this@MainActivity, PlayerActivity::class.java).putExtra("id", id)) }
+        @JavascriptInterface fun play(id: String) = runOnUiThread {
+            PlaybackLauncher.open(this@MainActivity, id)
+        }
+
         @JavascriptInterface fun playOnline(id: String, candidate: String) = runOnUiThread {
-            if (Core.cands.get(candidate)?.optString("stremioId") == id) {
-                startActivity(Intent(this@MainActivity, PlayerActivity::class.java).putExtra("id", id).putExtra("candidate", candidate))
-            }
+            PlaybackLauncher.open(this@MainActivity, id, candidate)
+        }
+
+        @JavascriptInterface fun choosePlayer(id: String) = runOnUiThread {
+            PlaybackLauncher.choose(this@MainActivity, id)
         }
         @JavascriptInterface fun isTelevision(): Boolean = packageManager.hasSystemFeature("android.software.leanback")
         @JavascriptInterface fun hasStorage(): Boolean = Core.cfg.hasAllFiles()

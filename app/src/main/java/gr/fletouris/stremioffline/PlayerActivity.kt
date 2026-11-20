@@ -52,6 +52,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var titleView: TextView
     private val handler = Handler(Looper.getMainLooper())
     private var id = ""
+    private var streamKey: String? = null
     private var nextId: String? = null
     private lateinit var toolbar: LinearLayout
     private lateinit var castControls: LinearLayout
@@ -195,7 +196,11 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun playbackDialog() {
-        AlertDialog.Builder(this).setTitle("Playback").setItems(arrayOf("Playback speed", "Picture fit")) { _, which ->
+        AlertDialog.Builder(this).setTitle("Playback").setItems(arrayOf("Playback speed", "Picture fit", "Switch player")) { _, which ->
+            if (which == 2) {
+                PlaybackLauncher.choose(this, id, streamKey, "media3")
+                return@setItems
+            }
             val key = if (which == 0) "speed" else "pictureFit"
             val labels = if (which == 0) arrayOf("0.75×", "Normal", "1.25×", "1.5×", "2×") else arrayOf("Fit screen", "Zoom to fill")
             choose(if (which == 0) "Playback speed" else "Picture fit", labels, preferenceIndex(key, if (which == 0) 1 else 0, labels.size)) {
@@ -236,7 +241,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun start(newId: String, candidate: String? = null) {
         id = newId
-        val online = candidate?.let { Core.cands.get(it) }?.takeIf { it.optString("stremioId") == id }
+        streamKey = candidate
+        val online = PlaybackLauncher.candidate(id, candidate)
         val local = if (online == null) Core.library.find(id) else null
         if (local == null && online == null) { Toast.makeText(this, "Not downloaded", Toast.LENGTH_SHORT).show(); finish(); return }
         val p = U.parseId(id)

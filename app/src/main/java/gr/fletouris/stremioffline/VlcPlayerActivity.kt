@@ -1,0 +1,303 @@
+package gr.fletouris.stremioffline
+
+import android.content.pm.ActivityInfo
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.interfaces.IMedia
+import org.videolan.libvlc.util.VLCVideoLayout
+import java.util.Locale
+
+/** VLC engine for saved video and direct URLs. Both built-in engines write to the same resume store. */
+class VlcPlayerActivity : AppCompatActivity() {
+    private var engine: LibVLC? = null
+    private var player: MediaPlayer? = null
+    private var id = ""
+    private var key: String? = null
+    private lateinit var play: Button
+    private lateinit var progress: SeekBar
+    private lateinit var elapsed: TextView
+    private lateinit var chrome: LinearLayout
+    private lateinit var header: LinearLayout
+    private val handler = Handler(Looper.getMainLooper())
+    private var seeking = false
+    private var lastPosition = 0L
+    private var duration = 0L
+    private var resume = 0L
+    private var ended = false
+    private var savedAt = 0L
+    private val preferences by lazy { getSharedPreferences("player_appearance", MODE_PRIVATE) }
+    private val speeds = floatArrayOf(.75f, 1f, 1.25f, 1.5f, 2f)
+    private val ticker = object : Runnable {
+        override fun run() {
+            val current = player ?: return
+            if (current.length > 0) duration = current.length
+            if (!ended && current.time >= 0) lastPosition = current.time
+            if (!seeking && duration > 0) progress.progress = (lastPosition * 1000 / duration).toInt().coerceIn(0, 1000)
+            progress.isEnabled = duration > 0 && current.isSeekable
+            showTime(lastPosition)
+            if (current.isPlaying && android.os.SystemClock.elapsedRealtime() - savedAt >= 5000) save(false)
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Core.init(this)
+        id = intent.getStringExtra("id").orEmpty()
+        key = intent.getStringExtra("candidate")
+        val online = PlaybackLauncher.candidate(id, key)
+        val local = if (key == null) Core.library.find(id) else null
+        if (local == null && online == null) {
+            Toast.makeText(this, "This video is unavailable.", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val video = VLCVideoLayout(this)
+        root.addView(video, FrameLayout.LayoutParams(-1, -1))
+        val parsed = U.parseId(id)
+        val title = Core.library.title(parsed.imdbId)?.info?.optString("name").orEmpty()
+        val episode = if (parsed.isEpisode) U.epCode(parsed.season!!, parsed.episode!!) else ""
+        header = bar()
+        header.addView(button("Back") { finish() })
+        header.addView(TextView(this).apply {
+            text = listOf(title.ifBlank { "Online playback" }, episode).filter { it.isNotBlank() }.joinToString(" · ")
+            setTextColor(Color.WHITE)
+            setPadding(dp(8), 0, dp(8), 0)
+            textSize = 16f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(TextView(this).apply { text = "VLC"; setTextColor(0xFF86BDFF.toInt()); setPadding(dp(8), 0, dp(10), 0) })
+        root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        chrome = bar()
+        chrome.addView(button("−10s") { seek(lastPosition - 10_000) })
+        play = button("Pause") {
+            player?.let { current -> if (current.isPlaying) current.pause() else current.play() }
+        }
+        chrome.addView(play)
+        chrome.addView(button("+10s") { seek(lastPosition + 10_000) })
+        progress = SeekBar(this).apply {
+            max = 1000
+            contentDescription = "Playback position"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: SeekBar) { seeking = true }
+                override fun onStopTrackingTouch(bar: SeekBar) { seeking = false; seek(duration * bar.progress / 1000) }
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    if (seeking) showTime(duration * value / 1000) else seek(duration * value / 1000)
+                }
+            })
+        }
+        chrome.addView(progress, LinearLayout.LayoutParams(0, -2, 1f))
+        elapsed = TextView(this).apply { setTextColor(Color.WHITE); setPadding(dp(4), 0, dp(4), 0) }
+        chrome.addView(elapsed)
+        chrome.addView(button("Audio") { tracks(true) })
+        chrome.addView(button("Subtitles") { tracks(false) })
+        chrome.addView(button("Playback") { playbackMenu() })
+        root.addView(chrome, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        video.setOnClickListener {
+            val visibility = if (chrome.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
+            chrome.visibility = visibility
+            header.visibility = visibility
+        }
+
+        setContentView(root)
+        Core.progress.get(id)?.let { stored ->
+            if (!stored.optBoolean("finished")) resume = (stored.optDouble("pos", 0.0) * 1000).toLong()
+        }
+        showTime(0)
+        try {
+            val vlc = LibVLC(this)
+            engine = vlc
+            val controller = MediaPlayer(vlc)
+            player = controller
+            controller.attachViews(video, null, true, true)
+            val uri = local?.video?.let(Uri::fromFile) ?: Uri.parse(online!!.getString("url"))
+            val media = Media(vlc, uri)
+            try {
+                // Keep VLC independent of the platform hardware decoder used by Media3.
+                media.setHWDecoderEnabled(false, false)
+                media.addOption(":audio-language=${AudioLanguages.allowed(Core.cfg.audioLanguage).joinToString(",")}")
+                media.addOption(":sub-language=${Core.cfg.subtitleLangs.joinToString(",")}")
+                for ((name, value) in PlaybackLauncher.headers(online)) {
+                    when (name.lowercase(Locale.ROOT)) {
+                        "user-agent" -> media.addOption(":http-user-agent=$value")
+                        "referer" -> media.addOption(":http-referrer=$value")
+                    }
+                }
+                local?.subs?.forEach { subtitle ->
+                    media.addSlave(IMedia.Slave(IMedia.Slave.Type.Subtitle, 4, Uri.fromFile(subtitle.file).toString()))
+                }
+                controller.media = media
+            } finally {
+                media.release()
+            }
+            controller.setEventListener { event ->
+                when (event.type) {
+                    MediaPlayer.Event.Playing -> {
+                        play.text = "Pause"
+                        if (resume > 0 && controller.isSeekable) {
+                            controller.setTime(resume)
+                            resume = 0
+                        }
+                        applyPlayback()
+                    }
+                    MediaPlayer.Event.Paused -> play.text = "Play"
+                    MediaPlayer.Event.EndReached -> {
+                        ended = true
+                        if (duration <= 0) duration = controller.length
+                        lastPosition = duration
+                        save(false)
+                        finish()
+                    }
+                    MediaPlayer.Event.EncounteredError -> AlertDialog.Builder(this).setTitle("VLC couldn't play this video")
+                        .setPositiveButton("Switch player") { _, _ -> choosePlayer() }
+                        .setNegativeButton("Close") { _, _ -> finish() }.show()
+                }
+            }
+            controller.play()
+            handler.post(ticker)
+        } catch (_: RuntimeException) {
+            Toast.makeText(this, "VLC could not start. Try Media3.", Toast.LENGTH_LONG).show()
+            finish()
+        } catch (_: LinkageError) {
+            Toast.makeText(this, "VLC is unavailable on this device. Try Media3.", Toast.LENGTH_LONG).show()
+            finish()
+        }
+    }
+
+    private fun bar() = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        setBackgroundColor(0xDF080F1E.toInt())
+    }
+
+    private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        minWidth = 0
+        minimumWidth = 0
+        setPadding(dp(8), 0, dp(8), 0)
+        setTextColor(Color.WHITE)
+        setOnClickListener { onClick() }
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun seek(target: Long) {
+        val current = player ?: return
+        if (duration <= 0 || !current.isSeekable) return
+        lastPosition = target.coerceIn(0, duration)
+        current.setTime(lastPosition)
+    }
+
+    private fun showTime(position: Long) {
+        fun clock(time: Long): String {
+            val seconds = time / 1000
+            return "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60)
+        }
+        elapsed.text = if (duration > 0) "${clock(position)} / ${clock(duration)}" else clock(position)
+    }
+
+    private fun tracks(audio: Boolean) {
+        val current = player ?: return
+        val choices = (if (audio) current.audioTracks else current.spuTracks).orEmpty()
+        if (choices.isEmpty()) {
+            Toast.makeText(this, if (audio) "No audio tracks available" else "No subtitles available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val selected = if (audio) current.audioTrack else current.spuTrack
+        AlertDialog.Builder(this).setTitle(if (audio) "Audio tracks" else "Subtitles")
+            .setSingleChoiceItems(choices.map { it.name }.toTypedArray(), choices.indexOfFirst { it.id == selected }) { dialog, index ->
+                if (audio) current.setAudioTrack(choices[index].id) else current.setSpuTrack(choices[index].id)
+                dialog.dismiss()
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun playbackMenu() {
+        AlertDialog.Builder(this).setTitle("Playback").setItems(arrayOf("Playback speed", "Picture fit", "Switch player")) { _, index ->
+            if (index == 2) { choosePlayer(); return@setItems }
+            val setting = if (index == 0) "speed" else "pictureFit"
+            val options = if (index == 0) arrayOf("0.75×", "Normal", "1.25×", "1.5×", "2×") else arrayOf("Fit screen", "Zoom to fill")
+            val preset = preferences.getInt(setting, if (index == 0) 1 else 0).coerceIn(options.indices)
+            AlertDialog.Builder(this).setTitle(if (index == 0) "Playback speed" else "Picture fit")
+                .setSingleChoiceItems(options, preset) { dialog, value ->
+                    preferences.edit().putInt(setting, value).apply()
+                    applyPlayback()
+                    dialog.dismiss()
+                }.setNegativeButton("Cancel", null).show()
+        }.setNegativeButton("Close", null).show()
+    }
+
+    private fun applyPlayback() {
+        player?.apply {
+            rate = speeds[preferences.getInt("speed", 1).coerceIn(speeds.indices)]
+            videoScale = if (preferences.getInt("pictureFit", 0) == 1) MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
+                else MediaPlayer.ScaleType.SURFACE_BEST_FIT
+        }
+    }
+
+    private fun choosePlayer() {
+        PlaybackLauncher.choose(this, id, key, "vlc")
+    }
+
+    private fun save(sync: Boolean) {
+        if (duration <= 0 || !Regex("""^tt\d+(:\d+:\d+)?$""").matches(id)) return
+        val position = lastPosition
+        val length = duration
+        savedAt = android.os.SystemClock.elapsedRealtime()
+        Thread {
+            runCatching { Core.progress.set(id, position / 1000.0, length / 1000.0) }
+            if (sync && position.toDouble() / length <= .92) Core.history.reportPosition(id, position, length)
+        }.start()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        player?.let { current ->
+            if (!ended && current.time >= 0) lastPosition = current.time
+            if (current.length > 0) duration = current.length
+            current.pause()
+        }
+        save(true)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(ticker)
+        player?.apply { setEventListener(null); stop(); detachViews(); release() }
+        player = null
+        engine?.release()
+        engine = null
+        super.onDestroy()
+    }
+}

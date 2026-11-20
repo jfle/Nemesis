@@ -1,0 +1,97 @@
+package gr.fletouris.stremioffline
+
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+
+internal object PlaybackLauncher {
+    private val players = linkedMapOf("media3" to "Media3 (ExoPlayer)", "vlc" to "VLC", "external" to "External player")
+
+    fun preference(value: String) = if (value in players || value == "ask") value else "media3"
+
+    fun headers(candidate: JSONObject?): Map<String, String> =
+        candidate?.optJSONObject("headers")?.let { json -> json.keys().asSequence().associateWith { json.optString(it) } }.orEmpty()
+
+    fun candidate(id: String, key: String?): JSONObject? = key?.let(Core.cands::get)?.takeIf {
+        it.optString("stremioId") == id && Uri.parse(it.optString("url")).scheme?.lowercase() in setOf("http", "https")
+    }
+
+    fun open(activity: AppCompatActivity, id: String, key: String? = null) {
+        if (Core.cfg.player == "ask") choose(activity, id, key)
+        else launch(activity, Core.cfg.player, id, key)
+    }
+
+    fun choose(activity: AppCompatActivity, id: String, key: String? = null, current: String? = null) {
+        val modes = players.filterKeys { it != current }
+        AlertDialog.Builder(activity).setTitle("Open with")
+            .setItems(modes.values.toTypedArray()) { _, which ->
+                if (launch(activity, modes.keys.elementAt(which), id, key) && current != null) activity.finish()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun launch(activity: AppCompatActivity, mode: String, id: String, key: String?): Boolean {
+        val online = candidate(id, key)
+        if (key != null && online == null) {
+            message(activity, "This stream expired. Choose it again from the title.")
+            return false
+        }
+        val local = if (online == null) Core.library.find(id) else null
+        if (online == null && local == null) {
+            message(activity, "This file is not downloaded.")
+            return false
+        }
+        if (mode == "external") {
+            if (headers(online).isNotEmpty()) {
+                AlertDialog.Builder(activity).setTitle("This stream needs the built-in player")
+                    .setMessage("The source requires request headers that external players may not support.")
+                    .setPositiveButton("Use Media3") { _, _ ->
+                        if (launch(activity, "media3", id, key) && activity is VlcPlayerActivity) activity.finish()
+                    }.setNegativeButton("Cancel", null).show()
+                return false
+            }
+            return try {
+                val authority = "${activity.packageName}.playback"
+                val uri = local?.let { FileProvider.getUriForFile(activity, authority, it.video) }
+                    ?: Uri.parse(online!!.getString("url"))
+                val request = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*")
+                if (local != null) {
+                    request.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val clip = ClipData.newUri(activity.contentResolver, "Video", uri)
+                    local.subs.firstOrNull()?.let { subtitle ->
+                        val subUri = FileProvider.getUriForFile(activity, authority, subtitle.file)
+                        clip.addItem(ClipData.Item(subUri))
+                        request.putExtra("subtitles_location", subUri.toString())
+                    }
+                    request.clipData = clip
+                }
+                activity.startActivity(Intent.createChooser(request, "Choose video player"))
+                true
+            } catch (_: RuntimeException) {
+                message(activity, "Couldn't open an external video player. Try Media3 or VLC.")
+                false
+            }
+        }
+
+        // LibVLC exposes options for User-Agent and Referer, but not arbitrary request headers.
+        val requiresMedia3 = mode == "vlc" && headers(online).keys.any { it.lowercase() !in setOf("user-agent", "referer") }
+        if (requiresMedia3) {
+            if (activity is PlayerActivity) {
+                message(activity, "VLC cannot send this stream's required request headers.")
+                return false
+            }
+            message(activity, "Using Media3 for this stream's required request headers.")
+        }
+        val target = if (mode == "vlc" && !requiresMedia3) VlcPlayerActivity::class.java else PlayerActivity::class.java
+        activity.startActivity(Intent(activity, target).putExtra("id", id).putExtra("candidate", key))
+        return true
+    }
+
+    private fun message(activity: AppCompatActivity, text: String) {
+        Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
+    }
+}

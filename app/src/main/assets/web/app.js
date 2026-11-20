@@ -19,6 +19,8 @@ async function api(path, body) {
 }
 
 const ICON = {
+  calendar: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-14 5h2m3 0h2m3 0h1"/></svg>',
+  settings: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--bg)"/><circle cx="15" cy="12" r="2" fill="var(--bg)"/><circle cx="9" cy="18" r="2" fill="var(--bg)"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" style="width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2"><path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/></svg>',
   cc: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10.5 10.2a2.3 2.3 0 1 0 0 3.6M17 10.2a2.3 2.3 0 1 0 0 3.6"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>',
@@ -293,7 +295,7 @@ function localMenu(id) {
   const name = f.item.episode ? `${f.title.name} · ${code(f.item.season, f.item.episode)}` : f.title.name;
   sheet(`<h3>${esc(name)}</h3>
     <button class="opt" data-a="play">${ICON.play}<span>Play</span></button>
-    ${APP ? '' : `<button class="opt" data-a="vlc">${ICON.vlc}<span>Open in VLC<span class="sub">For formats the built-in player can't play</span></span></button>`}
+    ${APP ? `<button class="opt" data-a="open-with">${ICON.play}<span>Open with…</span></button>` : `<button class="opt" data-a="vlc">${ICON.vlc}<span>Open in VLC<span class="sub">For formats the built-in player can't play</span></span></button>`}
     <button class="opt" data-a="subs">${ICON.cc}<span>Check subtitles<span class="sub">${esc(subLine(f.item.subs))}</span></span></button>
     ${subList(f.item.subs)}
     <button class="opt" data-a="del" style="color:#ff6b6b">${ICON.trash}<span>Delete download<span class="sub">${fmt(f.item.size)}</span></span></button>`);
@@ -301,6 +303,7 @@ function localMenu(id) {
     b.onclick = async () => {
       closeSheet();
       if (b.dataset.a === 'play') location.hash = `#/play/${id}`;
+      if (b.dataset.a === 'open-with') window.Android.choosePlayer(id);
       if (b.dataset.a === 'vlc') location.href = vlcIntent(f.item);
       if (b.dataset.a === 'subs') {
         try { await api('/api/library/subsync', { stremioId: id }); toast('Checking subtitles — this takes a minute'); } catch (e) { toast(e.message); }
@@ -321,23 +324,35 @@ function vlcIntent(item) {
 // ---------------------------------------------------------------- Home and release calendar
 route(/^\/home$/, async () => {
   window.titleSource = 'home';
-  $('#app').innerHTML = `<div class="top"><div><span class="wordmark"><img src="/icon-192.png" alt="">StremiOffline</span><h1>Home</h1></div></div>
-    <div class="page"><div class="row-actions home-actions"><a class="btn grey" href="#/calendar">Release calendar</a><a class="btn grey" href="#/discover">Explore catalogs</a></div><div id="home-rows"><p class="muted">Loading titles…</p></div></div>`;
-  const box = $('#home-rows');
-  const [cfg, watch, catalogs] = await Promise.all([
-    api('/api/config').catch(() => null), api('/api/continue').catch(() => ({ items: [] })),
-    api('/api/discover').catch(() => ({ rows: [] }))
+  $('#app').innerHTML = `<div class="top"><div><span class="wordmark"><img src="/icon-192.png" alt="">StremiOffline</span><h1>Home</h1></div>
+    <a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a></div>
+    <div class="page"><div id="home-setup"></div><div id="home-continue"></div><section class="home-discover"><div class="section-heading">
+      <h2>Discover</h2><a class="inline-action" href="#/discover">Explore catalogs${ICON.chev}</a>
+    </div><div id="home-rows"><p class="muted">Loading titles…</p></div></section></div>`;
+  const setup = $('#home-setup');
+  const continuation = $('#home-continue');
+  const discovery = $('#home-rows');
+  await Promise.all([
+    api('/api/config').then((cfg) => {
+      if (setup.isConnected && !cfg.signedIn) setup.innerHTML = '<p><a class="btn blue" href="#/setup">Connect your Stremio account</a></p>';
+    }).catch(() => {}),
+    api('/api/continue').then(({ items }) => {
+      if (continuation.isConnected && items.length) continuation.innerHTML =
+        `<section class="rowline"><h2>Continue watching</h2><div class="scroller">${items.map(contCard).join('')}</div></section>`;
+    }).catch(() => {}),
+    api('/api/discover').then(({ rows }) => {
+      if (discovery.isConnected) discovery.innerHTML = rows.length ? rows.map((row) =>
+        `<section class="rowline"><h3>${esc(row.title)}</h3><div class="scroller">${row.items.map(posterCard).join('')}</div></section>`).join('')
+        : '<p class="muted">No discovery titles are available right now.</p>';
+    }).catch(() => {
+      if (discovery.isConnected) discovery.innerHTML = '<p class="muted">Discovery needs internet. Your saved files are under Downloads.</p>';
+    })
   ]);
-  if (!box.isConnected) return;
-  const setup = cfg && !cfg.signedIn ? '<p><a class="btn blue" href="#/setup">Connect your Stremio account</a></p>' : '';
-  const continuation = watch.items.length ? `<section class="rowline"><h2>Continue watching</h2><div class="scroller">${watch.items.map(contCard).join('')}</div></section>` : '';
-  const discovery = catalogs.rows.map((row) => `<section class="rowline"><h2>${esc(row.title)}</h2><div class="scroller">${row.items.map(posterCard).join('')}</div></section>`).join('');
-  box.innerHTML = setup + continuation + discovery || '<p class="muted">Discovery needs internet. Your saved files are under Downloads.</p>';
 });
 
 route(/^\/calendar$/, async () => {
   window.titleSource = 'home';
-  $('#app').innerHTML = `<div class="top"><a class="back" href="#/home" aria-label="Back">${ICON.back}</a><h1>Release calendar</h1></div>
+  $('#app').innerHTML = `<div class="top"><a class="back" href="#/home" aria-label="Back">${ICON.back}</a><h1>Release calendar</h1><a class="header-action" href="#/settings" aria-label="Episode notification settings" title="Episode notification settings">${ICON.settings}</a></div>
     <div class="page"><div id="calendar-body"><p class="muted">Checking saved series…</p></div></div>`;
   const box = $('#calendar-body');
   try {
@@ -356,9 +371,8 @@ route(/^\/calendar$/, async () => {
       if (!groups.has(day)) groups.set(day, []);
       groups.get(day).push(item);
     }
-    box.innerHTML = `<p><a href="#/settings">Episode notification settings</a></p>` +
-      ([...groups].map(([day, episodes]) => `<section><h2>${esc(day)}</h2>${episodes.map((episode) =>
-        `<a class="item" href="#/title/series/${esc(episode.showId)}"><span class="info"><strong>${esc(episode.show)}</strong><br><span class="muted">${esc(episode.code)} · ${esc(episode.title)}</span></span>${ICON.chev}</a>`).join('')}</section>`).join('')
+    box.innerHTML = ([...groups].map(([day, episodes]) => `<section><h2>${esc(day)}</h2>${episodes.map((episode) =>
+        `<a class="item calendar-entry" href="#/title/series/${esc(episode.showId)}"><span class="info"><strong>${esc(episode.show)}</strong><br><span class="muted">${esc(episode.code)} · ${esc(episode.title)}</span></span>${ICON.chev}</a>`).join('')}</section>`).join('')
        || '<p class="muted">No scheduled releases found for your saved series.</p>');
   } catch (error) {
     if (box.isConnected) box.textContent = error.message;
@@ -887,8 +901,15 @@ route(/^\/settings$/, async () => {
   drawSettings();
 });
 
-function audioLanguageField(settings) {
+function audioLanguageField(settings, inSettings = false) {
   const options = Object.entries(settings.audioOptions || { eng: 'English', ell: 'Greek' });
+  if (inSettings) return `<label class="r audio-setting setting-select">
+    <span class="grow"><b>Audio language</b><small>${settings.audioLanguage && settings.audioLanguage !== 'eng'
+      ? `Downloads require ${esc(settings.audioOptions?.[settings.audioLanguage] || settings.audioLanguage)} or English audio.`
+      : 'Downloads require a labeled English audio track.'}</small></span>
+    <select id="audio-language" aria-label="Audio language">${options.map(([key, label]) =>
+      `<option value="${esc(key)}"${key === (settings.audioLanguage || 'eng') ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>
+    </label>`;
   return `<div class="audio-setting filter-bar">
     ${filterSelect('audio-language', 'Audio language', options, settings.audioLanguage || 'eng')}
     <p class="muted small">Downloads require a labeled ${settings.audioLanguage && settings.audioLanguage !== 'eng' ? `${esc(settings.audioOptions?.[settings.audioLanguage] || settings.audioLanguage)} or English` : 'English'} audio track.</p>
@@ -904,7 +925,8 @@ function bindAudioLanguage(settings) {
       const updated = await api('/api/config', { audioLanguage: select.value });
       settings.audioLanguage = updated.audioLanguage;
       const panel = select.closest('.audio-setting');
-      panel.outerHTML = audioLanguageField(updated);
+      if (!panel.isConnected) return;
+      panel.outerHTML = audioLanguageField(updated, panel.classList.contains("setting-select"));
       bindAudioLanguage(settings);
       $('#audio-language')?.focus();
       toast('Audio language saved');
@@ -921,20 +943,28 @@ function drawSettings() {
   const s = LIB.settings;
   const q = [['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
   $('#app').innerHTML = `<div class="top"><div><h1>Settings</h1>${APP ? `<p class="settings-version">Version ${esc(window.Android.version())}</p>` : ''}</div></div><div class="page">
+    <div class="section-title">Playback</div>
+    <div class="set">
+      ${APP ? `<label class="r setting-select"><span class="grow"><b>Default player</b><small>Used for downloaded videos and Play now.</small></span>
+        <select id="default-player" aria-label="Default player">${[['media3', 'Media3 (ExoPlayer)'], ['vlc', 'VLC (built-in)'], ['external', 'External player'], ['ask', 'Ask every time']]
+          .map(([key, label]) => `<option value="${key}"${key === (s.player || 'media3') ? ' selected' : ''}>${label}</option>`).join('')}</select>
+        </label>` : ''}
+      ${audioLanguageField(s, true)}
+    </div>
     <div class="section-title">Downloads</div>
     <div class="set">
       <button class="r" style="width:100%;text-align:left" data-t="smartDownloads"><span class="grow"><b>Smart Downloads</b><small>Finish an episode and the next one downloads automatically.</small></span><span class="switch ${s.smartDownloads ? 'on' : ''}"></span></button>
       <button class="r" style="width:100%;text-align:left" data-t="deleteWatched"><span class="grow"><b>Delete watched episodes</b><small>Free up space once you finish an episode.</small></span><span class="switch ${s.deleteWatched ? 'on' : ''}"></span></button>
       <button class="r" style="width:100%;text-align:left" data-t="preferCompatible"><span class="grow"><b>Prefer compatible files</b><small>Choose H.264 over HEVC so videos play in the built-in player.</small></span><span class="switch ${s.preferCompatible ? 'on' : ''}"></span></button>
     </div>
-    ${audioLanguageField(s)}
     <div class="section-title">Video quality</div>
     <div class="set">${q.map(([v, t, d]) => `<button class="r" style="width:100%;text-align:left" data-q="${v}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div>
     <div class="section-title">Notifications</div>
-    <div class="set"><button class="r setting-action" data-t="episodeAlerts"><span class="grow"><b>New episode alerts</b><small>Notify me when an episode from a saved series is released.</small></span><span class="switch ${s.episodeAlerts ? 'on' : ''}"></span></button></div>
+    <div class="set"><button class="r setting-action" data-t="episodeAlerts"><span class="grow"><b>New episode alerts</b><small>Notify me when an episode from a saved series is released.</small></span><span class="switch ${s.episodeAlerts ? 'on' : ''}"></span></button>
+      ${APP && window.Android.canRequestNotifications?.() ? `<button class="r setting-action" data-notifications><span class="grow"><b>Enable download notifications</b><small>See download progress in Android notifications.</small></span>${ICON.chev}</button>` : ''}
+    </div>
     <div class="section-title">Sources & subtitles</div>
     <div class="set">
-      ${APP && window.Android.canRequestNotifications?.() ? `<button class="r setting-action" data-notifications><span class="grow"><b>Enable download notifications</b><small>See download progress in Android notifications.</small></span>${ICON.chev}</button>` : ''}
       <a class="r" href="#/sources"><span class="grow"><b>Stremio account & sources</b><small>${s.signedIn ? `Signed in as ${esc(s.stremioEmail)} · addons sync automatically` : s.hasSources ? 'Using manual links · sign in with Stremio to import your addons' : '⚠ Sign in with Stremio to import your addons'}</small></span>${ICON.chev}</a>
     </div>
     <div class="section-title">Storage</div>
@@ -942,6 +972,20 @@ function drawSettings() {
     ${APP ? '' : `<p class="muted small">Tip: in Chrome use the menu ⋮ → <b>Install app</b> to get a StremiOffline icon that opens full-screen.</p>`}
   </div>`;
   bindAudioLanguage(s);
+  const playerSelect = $('#default-player');
+  if (playerSelect) playerSelect.onchange = async () => {
+    playerSelect.disabled = true;
+    try {
+      const saved = await api('/api/config', { player: playerSelect.value });
+      s.player = saved.player;
+      toast('Default player saved');
+    } catch (error) {
+      playerSelect.value = s.player || 'media3';
+      toast(error.message);
+    } finally {
+      playerSelect.disabled = false;
+    }
+  };
   const notifications = $('[data-notifications]');
   if (notifications) notifications.onclick = () => window.Android.requestNotifications();
   document.querySelectorAll('[data-t]').forEach((b) => {

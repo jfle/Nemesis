@@ -9,8 +9,8 @@ android {
         applicationId = "gr.fletouris.stremioffline"
         minSdk = 29
         targetSdk = 36
-        versionCode = 14
-        versionName = "2.8.0"
+        versionCode = 15
+        versionName = "2.9.0"
     }
     buildTypes {
         release {
@@ -27,6 +27,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
+    implementation("org.videolan.android:libvlc-all:3.7.5")
     implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
     implementation("androidx.media3:media3-exoplayer-dash:1.8.0")
     implementation("com.google.android.gms:play-services-cast-framework:22.3.1")

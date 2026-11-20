@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="private_downloads" path="StremiOffline/"/>
+    <external-files-path name="device_downloads" path="StremiOffline/"/>
+    <external-path name="shared_downloads" path="StremiOffline/"/>
+</paths>

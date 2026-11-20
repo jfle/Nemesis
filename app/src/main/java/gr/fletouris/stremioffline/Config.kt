@@ -12,6 +12,7 @@ class Config(private val ctx: Context) {
     var downloadDir: File = defaultDir()
     var sourceAddons = mutableListOf<String>()
     var subtitleAddons = mutableListOf("https://opensubtitles-v3.strem.io/manifest.json")
+    @Volatile var player = "media3"
     @Volatile var audioLanguage = "eng"
     var subtitleLangs = mutableListOf("ell")
     var maxSubsPerLang = 2
@@ -52,6 +53,7 @@ class Config(private val ctx: Context) {
         j.str("downloadDir")?.let { downloadDir = File(it) }
         j.optJSONArray("sourceAddons")?.let { a -> sourceAddons = MutableList(a.length()) { a.getString(it) } }
         j.optJSONArray("subtitleAddons")?.let { a -> subtitleAddons = MutableList(a.length()) { a.getString(it) } }
+        player = PlaybackLauncher.preference(j.optString("player"))
         audioLanguage = AudioLanguages.preference(j.optString("audioLanguage"))
         j.optJSONArray("subtitleLangs")?.let { a -> subtitleLangs = MutableList(a.length()) { a.getString(it) } }
         maxSubsPerLang = j.optInt("maxSubsPerLang", maxSubsPerLang)
@@ -100,6 +102,7 @@ class Config(private val ctx: Context) {
         put("downloadDir", downloadDir.absolutePath)
         put("sourceAddons", JSONArray(sourceAddons))
         put("subtitleAddons", JSONArray(subtitleAddons))
+        put("player", player)
         put("episodeAlerts", episodeAlerts)
         put("audioLanguage", audioLanguage)
         put("subtitleLangs", JSONArray(subtitleLangs))
@@ -138,6 +141,7 @@ class Config(private val ctx: Context) {
         if (p.has("sourceAddons")) extraSources = list(p.get("sourceAddons")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
         if (p.has("subtitleAddons")) extraSubs = list(p.get("subtitleAddons")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
         recompute()
+        if (p.has("player")) player = PlaybackLauncher.preference(p.optString("player"))
         if (p.has("audioLanguage")) audioLanguage = AudioLanguages.preference(p.optString("audioLanguage"))
         if (p.has("subtitleLangs")) subtitleLangs = list(p.get("subtitleLangs")).map { U.normLang(it) }.filter { it != "und" }.distinct().toMutableList().ifEmpty { mutableListOf("ell") }
         if (p.has("maxSubsPerLang")) maxSubsPerLang = p.optInt("maxSubsPerLang", 2).coerceIn(1, 5)
