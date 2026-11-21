@@ -54,6 +54,7 @@ class PlayerActivity : AppCompatActivity() {
     private var id = ""
     private var streamKey: String? = null
     private var nextId: String? = null
+    private val onlinePlayback by lazy { OnlinePlayback(this, "media3") }
     private lateinit var toolbar: LinearLayout
     private lateinit var castControls: LinearLayout
     private var casting: CastPlayback? = null
@@ -82,7 +83,7 @@ class PlayerActivity : AppCompatActivity() {
             save()
             player?.let { p ->
                 val left = p.duration - p.currentPosition
-                nextBtn.visibility = if (nextId != null && p.duration > 0 && left in 0..40_000) android.view.View.VISIBLE else android.view.View.GONE
+                nextBtn.visibility = if ((nextId != null || streamKey != null && OnlinePlayback.isEpisode(id)) && p.duration > 0 && left in 0..40_000) android.view.View.VISIBLE else android.view.View.GONE
             }
             handler.postDelayed(this, 5000)
         }
@@ -139,7 +140,7 @@ class PlayerActivity : AppCompatActivity() {
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { toolbar.visibility = it })
         applyCaptionStyle()
         applyPlaybackPreferences()
-        start(intent.getStringExtra("id") ?: "", intent.getStringExtra("candidate"))
+        start(intent)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -193,7 +194,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun playbackDialog() {
-        AlertDialog.Builder(this).setTitle("Playback").setItems(arrayOf("Playback speed", "Picture fit", "Switch player")) { _, which ->
+        val options = listOf("Playback speed", "Picture fit", "Switch player") +
+            if (streamKey != null) listOf("Choose another stream") else emptyList()
+        AlertDialog.Builder(this).setTitle("Playback").setItems(options.toTypedArray()) { _, which ->
+            if (which == 3) {
+                streamKey?.let { onlinePlayback.recover(id, it, player?.currentPosition, automatic = false) }
+                return@setItems
+            }
             if (which == 2) {
                 PlaybackLauncher.choose(this, id, streamKey, "media3")
                 return@setItems
@@ -234,13 +241,23 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); save(); release(); start(intent.getStringExtra("id") ?: "", intent.getStringExtra("candidate")) }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        save()
+        release()
+        start(intent)
+    }
 
-    private fun start(newId: String, candidate: String? = null) {
-        id = newId
+    private fun start(request: Intent) {
+        id = request.getStringExtra("id").orEmpty()
+        val candidate = request.getStringExtra("candidate")
         streamKey = candidate
+        val resumed = request.getLongExtra("resumeAt", -1)
+        val renewed = request.getBooleanExtra("renewed", false)
+        nextBtn.visibility = View.GONE
         val online = PlaybackLauncher.candidate(id, candidate)
-        val local = if (online == null) Core.library.find(id) else null
+        val local = if (candidate == null) Core.library.find(id) else null
         if (local == null && online == null) { Toast.makeText(this, "Not downloaded", Toast.LENGTH_SHORT).show(); finish(); return }
         val p = U.parseId(id)
         val title = Core.library.title(p.imdbId)
@@ -290,24 +307,53 @@ class PlayerActivity : AppCompatActivity() {
             pl.setPlaybackSpeed(playbackSpeeds[preferenceIndex("speed", 1, playbackSpeeds.size)])
             view.player = pl
             pl.setMediaItem(item)
-            Core.progress.get(id)?.let { pr ->
+            if (resumed >= 0) pl.seekTo(resumed)
+            else Core.progress.get(id)?.let { pr ->
                 val pos = pr.optDouble("pos", 0.0); val dur = pr.optDouble("dur", 0.0)
                 if (pos > 30 && !pr.optBoolean("finished") && (dur <= 0 || pos < dur - 20)) pl.seekTo((pos * 1000).toLong())
             }
             pl.addListener(object : Player.Listener {
                 private var checkedAudio = false
+                private var rejectedAudio = false
+                private var rememberedSource = false
                 override fun onTracksChanged(tracks: Tracks) {
-                    val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-                    if (checkedAudio || audio.isEmpty()) return
+                    if (checkedAudio || !tracks.containsType(C.TRACK_TYPE_AUDIO)) return
                     checkedAudio = true
+                    val languages = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group ->
+                        (0 until group.length).filter { group.isTrackSupported(it) }
+                            .map { AudioLanguages.code(group.getTrackFormat(it).language) }
+                    }
                     val allowed = AudioLanguages.allowed(Core.cfg.audioLanguage)
-                    if (audio.none { group -> (0 until group.length).any { group.isTrackSupported(it) && AudioLanguages.code(group.getTrackFormat(it).language) in allowed } }) {
+                    if (languages.any { it in allowed }) return
+                    if (candidate != null && online?.optString("type") in setOf("movie", "series") && languages.any { it != "und" }) {
+                        rejectedAudio = true
+                        pl.pause()
+                        onlinePlayback.failed(id, candidate, resumePosition(pl, resumed), "No matching audio on this stream", wrongAudio = true)
+                    } else if (candidate == null) {
                         Toast.makeText(this@PlayerActivity, "No preferred or English audio in this download. Tap Audio to check tracks.", Toast.LENGTH_LONG).show()
                     }
                 }
-                override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) { save(); if (nextId != null) playNext() else finish() } }
+
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_READY && online != null && !rememberedSource && !rejectedAudio) {
+                        rememberedSource = true
+                        OnlinePlayback.remember(online)
+                    }
+                    if (state == Player.STATE_ENDED) playNext(ended = true)
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
-                    Toast.makeText(this@PlayerActivity, "Can't play this file: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                    if (candidate == null) {
+                        Toast.makeText(this@PlayerActivity, "Can't play this file: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    val status = generateSequence<Throwable>(error) { it.cause }
+                        .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                        .firstOrNull()?.responseCode
+                    val position = resumePosition(pl, resumed)
+                    if (!renewed && status in setOf(401, 403, 404, 410)) {
+                        onlinePlayback.recover(id, candidate, position, automatic = true)
+                    } else onlinePlayback.failed(id, candidate, position, "Couldn't play this stream")
                 }
             })
             pl.prepare(); pl.playWhenReady = true
@@ -454,7 +500,21 @@ class PlayerActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun playNext() { val n = nextId ?: return; save(); release(); start(n) }
+    private fun playNext(ended: Boolean = false) {
+        save()
+        val key = streamKey
+        if (key != null && OnlinePlayback.isEpisode(id)) {
+            onlinePlayback.next(id, key, ended)
+            return
+        }
+        val next = nextId
+        if (next != null) PlaybackLauncher.replace(this, "media3", next, null, null, false)
+        else if (ended) finish()
+    }
+
+    private fun resumePosition(current: Player, requested: Long): Long? =
+        if (current.duration > 0 || current.currentPosition > 0) current.currentPosition.coerceAtLeast(0)
+        else requested.takeIf { it >= 0 }
 
     private fun save() {
         val p = player ?: return
@@ -465,6 +525,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun release() {
+        onlinePlayback.close()
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(subTicker)
         player?.release()

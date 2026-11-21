@@ -404,9 +404,10 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             val (m, name, list) = t3
             for (s in list) {
                 val label = U.labelOf(s); val tok = U.qualityTokens(label)
-                val res = ladder.firstOrNull { it in tok }; val size = U.parseSize(label)
+                val res = ladder.firstOrNull { it in tok }
                 val hevc = "hevc" in tok || "av1" in tok
                 val hints = s.optJSONObject("behaviorHints")
+                val size = hints?.optLong("videoSize")?.takeIf { it > 0 } ?: U.parseSize(label)
                 val hinted = s.optJSONArray("audioLanguages") ?: hints?.optJSONArray("audioLanguages")
                 val audio = if (hinted != null) (0 until hinted.length()).map { AudioLanguages.code(hinted.optString(it)) }
                     .filter { it != "und" }.distinct() else emptyList()
@@ -421,18 +422,26 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 out += JSONObject().put("cid", cid).put("source", name).put("name", s.optString("name").replace(Regex("\\s*\\n\\s*"), " "))
                     .put("title", s.optString("title", s.optString("description"))).put("label", label)
                     .put("res", res ?: JSONObject.NULL).put("size", size ?: JSONObject.NULL).put("hevc", hevc)
-                    .put("hdr", "hdr" in tok || "dv" in tok).put("remux", "remux" in tok)
+                    .put("hdr", "hdr" in tok || "dv" in tok).put("dolbyVision", "dv" in tok).put("remux", "remux" in tok)
                     .put("audio", JSONArray(audio.map { AudioLanguages.display(it) }))
                     .put("audioRank", audioRank)
                     .put("audioAllowed", audio.isEmpty() || audio.any { it in allowed })
                     .put("score", score(res, tok, hevc, "remux" in tok, size, i++))
             }
         }
-        out.filter { it.optBoolean("audioAllowed") }
-            .maxWithOrNull(compareBy<JSONObject> { it.optInt("audioRank") }.thenBy { it.getDouble("score") })
+        val preferred = if (online) OnlinePlayback.preferredSource(type, sid) else null
+        val options = out.distinctBy { it.getString("cid") }
+        val ranked = options.sortedWith(compareByDescending<JSONObject> { it.optInt("audioRank") }
+            .thenByDescending { preferred != null && candidateSource(it) == preferred }
+            .thenByDescending { it.getDouble("score") })
+        ranked.firstOrNull { it.optBoolean("audioAllowed") || type !in setOf("movie", "series") }
             ?.put("recommended", true)
-        return JSONObject().put("streams", JSONArray(out)).put("errors", errors)
+        return JSONObject().put("streams", JSONArray(ranked)).put("errors", errors)
+            .put("audioPolicy", AudioLanguages.allowed(cfg.audioLanguage).joinToString(" or ") { AudioLanguages.display(it) })
     }
+
+    private fun candidateSource(option: JSONObject) =
+        cands.get(option.getString("cid"))?.str("sourceManifest")?.let(OnlinePlayback::sourceKey)
 
     /** Only ask addons that actually serve streams for this type (e.g. not a subtitle addon with a helper stream resource). */
     private fun servesStreams(man: JSONObject, type: String, sid: String): Boolean {

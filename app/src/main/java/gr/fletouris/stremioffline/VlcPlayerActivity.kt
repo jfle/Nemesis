@@ -33,6 +33,8 @@ class VlcPlayerActivity : AppCompatActivity() {
     private var player: MediaPlayer? = null
     private var id = ""
     private var key: String? = null
+    private val onlinePlayback by lazy { OnlinePlayback(this, "vlc") }
+    private var nextButton: Button? = null
     private var onlineSubtitles: OnlineSubtitlePicker? = null
     private var casting: CastPlayback? = null
     private val attachedSubtitles = mutableSetOf<java.io.File>()
@@ -62,6 +64,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             if (!seeking && duration > 0) progress.progress = (lastPosition * 1000 / duration).toInt().coerceIn(0, 1000)
             progress.isEnabled = duration > 0 && current.isSeekable
             showTime(lastPosition)
+            nextButton?.visibility = if (duration > 0 && (duration - lastPosition) in 0..40_000) android.view.View.VISIBLE else android.view.View.GONE
             if (current.isPlaying && android.os.SystemClock.elapsedRealtime() - savedAt >= 5000) save(false)
             handler.postDelayed(this, 500)
         }
@@ -73,6 +76,8 @@ class VlcPlayerActivity : AppCompatActivity() {
         id = intent.getStringExtra("id").orEmpty()
         key = intent.getStringExtra("candidate")
         val online = PlaybackLauncher.candidate(id, key)
+        val onlineKey = key
+        val renewed = intent.getBooleanExtra("renewed", false)
         val local = if (key == null) Core.library.find(id) else null
         if (local == null && online == null) {
             Toast.makeText(this, "This video is unavailable.", Toast.LENGTH_LONG).show()
@@ -140,6 +145,18 @@ class VlcPlayerActivity : AppCompatActivity() {
         chrome.addView(button("Subtitles") { tracks(false) })
         chrome.addView(button("Playback") { playbackMenu() })
         root.addView(chrome, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        if (onlineKey != null && OnlinePlayback.isEpisode(id)) {
+            nextButton = button("Next episode") {
+                save(false)
+                onlinePlayback.next(id, onlineKey, ended = false)
+            }.also { next ->
+                next.visibility = android.view.View.GONE
+                root.addView(next, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+                    bottomMargin = dp(64)
+                    marginEnd = dp(8)
+                })
+            }
+        }
         video.setOnClickListener {
             val visibility = if (chrome.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
             chrome.visibility = visibility
@@ -147,7 +164,9 @@ class VlcPlayerActivity : AppCompatActivity() {
         }
 
         setContentView(root)
-        Core.progress.get(id)?.let { stored ->
+        val requested = intent.getLongExtra("resumeAt", -1)
+        if (requested >= 0) resume = requested
+        else Core.progress.get(id)?.let { stored ->
             if (!stored.optBoolean("finished")) resume = (stored.optDouble("pos", 0.0) * 1000).toLong()
         }
         showTime(0)
@@ -180,6 +199,24 @@ class VlcPlayerActivity : AppCompatActivity() {
             controller.setEventListener { event ->
                 when (event.type) {
                     MediaPlayer.Event.Playing -> {
+                        if (!playbackReady && online != null && onlineKey != null) {
+                            val media = controller.media
+                            val audio = try {
+                                (0 until (media?.trackCount ?: 0)).mapNotNull { media?.getTrack(it) as? IMedia.AudioTrack }
+                            } finally {
+                                media?.release()
+                            }
+                            val allowed = AudioLanguages.allowed(Core.cfg.audioLanguage)
+                            val track = allowed.firstNotNullOfOrNull { lang -> audio.firstOrNull { AudioLanguages.code(it.language) == lang } }
+                            if (track != null) controller.setAudioTrack(track.id)
+                            if (track == null && online.optString("type") in setOf("movie", "series") &&
+                                audio.any { AudioLanguages.code(it.language) != "und" }) {
+                                controller.pause()
+                                onlinePlayback.failed(id, onlineKey, lastPosition.takeIf { it > 0 } ?: resume, "No matching audio on this stream", wrongAudio = true)
+                                return@setEventListener
+                            }
+                            OnlinePlayback.remember(online)
+                        }
                         play.text = "Pause"
                         playbackReady = true
                         pendingSubtitle?.let { (file, track) -> attachSubtitle(controller, file, track, false) }
@@ -196,11 +233,17 @@ class VlcPlayerActivity : AppCompatActivity() {
                         if (duration <= 0) duration = controller.length
                         lastPosition = duration
                         save(false)
-                        finish()
+                        if (onlineKey != null && OnlinePlayback.isEpisode(id)) onlinePlayback.next(id, onlineKey, ended = true)
+                        else finish()
                     }
-                    MediaPlayer.Event.EncounteredError -> AlertDialog.Builder(this).setTitle("VLC couldn't play this video")
-                        .setPositiveButton("Switch player") { _, _ -> choosePlayer() }
-                        .setNegativeButton("Close") { _, _ -> finish() }.show()
+                    MediaPlayer.Event.EncounteredError -> {
+                        val position = lastPosition.takeIf { it > 0 } ?: resume.takeIf { it > 0 }
+                        if (onlineKey == null) AlertDialog.Builder(this).setTitle("VLC couldn't play this video")
+                            .setPositiveButton("Switch player") { _, _ -> choosePlayer() }
+                            .setNegativeButton("Close") { _, _ -> finish() }.show()
+                        else if (!renewed) onlinePlayback.recover(id, onlineKey, position, automatic = true)
+                        else onlinePlayback.failed(id, onlineKey, position, "VLC couldn't play this stream")
+                    }
                 }
             }
             controller.play()
@@ -298,7 +341,13 @@ class VlcPlayerActivity : AppCompatActivity() {
     }
 
     private fun playbackMenu() {
-        AlertDialog.Builder(this).setTitle("Playback").setItems(arrayOf("Playback speed", "Picture fit", "Switch player")) { _, index ->
+        val options = listOf("Playback speed", "Picture fit", "Switch player") +
+            if (key != null) listOf("Choose another stream") else emptyList()
+        AlertDialog.Builder(this).setTitle("Playback").setItems(options.toTypedArray()) { _, index ->
+            if (index == 3) {
+                key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }
+                return@setItems
+            }
             if (index == 2) { choosePlayer(); return@setItems }
             val setting = if (index == 0) "speed" else "pictureFit"
             val options = if (index == 0) arrayOf("0.75×", "Normal", "1.25×", "1.5×", "2×") else arrayOf("Fit screen", "Zoom to fill")
@@ -346,6 +395,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        onlinePlayback.close()
         handler.removeCallbacks(ticker)
         player?.apply { setEventListener(null); stop(); detachViews(); release() }
         player = null

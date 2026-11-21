@@ -34,7 +34,14 @@ internal object PlaybackLauncher {
             }.setNegativeButton("Cancel", null).show()
     }
 
-    private fun launch(activity: AppCompatActivity, mode: String, id: String, key: String?): Boolean {
+    fun replace(activity: AppCompatActivity, mode: String, id: String, key: String?, position: Long?, renewed: Boolean) {
+        if (launch(activity, mode, id, key, position, renewed) && activity is VlcPlayerActivity) activity.finish()
+    }
+
+    private fun launch(
+        activity: AppCompatActivity, mode: String, id: String, key: String?,
+        position: Long? = null, renewed: Boolean = false
+    ): Boolean {
         val online = candidate(id, key)
         if (key != null && online == null) {
             message(activity, "This stream expired. Choose it again from the title.")
@@ -60,11 +67,14 @@ internal object PlaybackLauncher {
                 AlertDialog.Builder(activity).setTitle("External player")
                     .setItems(arrayOf("Choose add-on subtitles", "Play without an add-on subtitle")) { _, choice ->
                         if (choice == 0) picker.show { file, _ ->
-                            if (launchExternal(activity, stream, file, false)) picker.keepForExternalPlayback(file)
+                            if (launchExternal(activity, stream, file, false)) {
+                                picker.keepForExternalPlayback(file)
+                                OnlinePlayback.remember(online)
+                            }
                             picker.close()
                         } else {
                             picker.close()
-                            launchExternal(activity, stream, null, false)
+                            if (launchExternal(activity, stream, null, false)) OnlinePlayback.remember(online)
                         }
                     }.setNegativeButton("Cancel") { _, _ -> picker.close() }
                     .setOnCancelListener { picker.close() }.show()
@@ -89,7 +99,9 @@ internal object PlaybackLauncher {
             message(activity, "Using Media3 for this stream's required request headers.")
         }
         val target = if (mode == "vlc" && !requiresMedia3) VlcPlayerActivity::class.java else PlayerActivity::class.java
-        activity.startActivity(Intent(activity, target).putExtra("id", id).putExtra("candidate", key))
+        val intent = Intent(activity, target).putExtra("id", id).putExtra("candidate", key).putExtra("renewed", renewed)
+        if (position != null) intent.putExtra("resumeAt", position)
+        activity.startActivity(intent)
         return true
     }
 

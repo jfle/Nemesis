@@ -22,9 +22,11 @@ class Candidates(dir: File) {
     }
     fun create(s: JSONObject, type: String, stremioId: String, sourceManifest: String, sourceName: String): String {
         val url = s.optString("url")
-        val id = MessageDigest.getInstance("SHA-1").digest("$stremioId|$url".toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
         val hints = s.optJSONObject("behaviorHints") ?: JSONObject()
         val headers = hints.optJSONObject("proxyHeaders")?.optJSONObject("request") ?: JSONObject()
+        val id = MessageDigest.getInstance("SHA-256")
+            .digest(listOf(type, stremioId, sourceManifest, url, headers.toString()).joinToString("\u0000").toByteArray())
+            .take(12).joinToString("") { "%02x".format(it) }
         map[id] = JSONObject().put("id", id).put("type", type).put("stremioId", stremioId).put("url", url).put("headers", headers)
             .put("filename", hints.str("filename") ?: JSONObject.NULL)
             .put("videoHash", hints.str("videoHash") ?: JSONObject.NULL)

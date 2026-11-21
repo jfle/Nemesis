@@ -427,28 +427,87 @@ async function changeLibrary(id, type, action) {
   } catch (error) { toast(error.message); }
 }
 
-async function playOnline(type, id, providerCatalog) {
+function showStreamPicker({ heading, streams, audioPolicy, disk, choose }) {
+  const resolutions = [...new Set(streams.map((stream) => stream.res).filter(Boolean))];
+  const languages = [...new Set(streams.flatMap((stream) => stream.audio || []))].sort();
+  sheet(`<h3>${esc(heading)}</h3>
+    <div class="sheet-copy">${storageAvailable(disk)}${audioPolicy ? `<p class="muted small">Audio preference: ${esc(audioPolicy)}. Unlabeled tracks are checked when available.</p>` : ''}</div>
+    <div class="stream-filters filter-bar">
+      ${filterSelect('stream-resolution', 'Resolution', [['', 'Any'], ...resolutions.map((res) => [res, res])], '')}
+      ${filterSelect('stream-audio', 'Audio', [['', 'Any match'], ...languages.map((lang) => [lang, lang]), ['unknown', 'Unlabeled']], '')}
+      ${filterSelect('stream-hdr', 'Dynamic range', [['', 'Any'], ['hdr', 'HDR'], ['dv', 'Dolby Vision'], ['unmarked', 'No HDR label']], '')}
+      ${filterSelect('stream-size', 'Maximum size', [['', 'Any'], ...[2, 5, 10, 20, 50].map((size) => [size, `${size} GB`])], '')}
+      <label class="filter-field"><span>Include keywords</span><input id="stream-include" type="search" placeholder="e.g. WEB-DL, HEVC"></label>
+      <label class="filter-field"><span>Exclude keywords</span><input id="stream-exclude" type="search" placeholder="e.g. REMUX, DTS"></label>
+    </div>
+    <p class="sheet-copy muted small" id="stream-count" aria-live="polite"></p>
+    <div id="stream-results"></div>`);
+  const results = $('#stream-results');
+  const terms = (id) => $(id).value.toLowerCase().split(',').map((term) => term.trim()).filter(Boolean);
+  function filter() {
+    const resolution = $('#stream-resolution').value;
+    const audio = $('#stream-audio').value;
+    const hdr = $('#stream-hdr').value;
+    const maxBytes = Number($('#stream-size').value) * 1024 ** 3;
+    const include = terms('#stream-include');
+    const exclude = terms('#stream-exclude');
+    const matches = streams.filter((stream) => {
+      const label = [stream.label, stream.title, stream.name, stream.source].filter(Boolean).join(' ').toLowerCase();
+      return (!resolution || stream.res === resolution)
+        && (!audio || (audio === 'unknown' ? !stream.audio?.length : stream.audio?.includes(audio)))
+        && (!hdr || (hdr === 'dv' ? stream.dolbyVision : hdr === 'hdr' ? stream.hdr : !stream.hdr))
+        && (!maxBytes || (stream.size > 0 && stream.size <= maxBytes))
+        && include.every((term) => label.includes(term)) && exclude.every((term) => !label.includes(term));
+    });
+    $('#stream-count').textContent = matches.length === 1 ? '1 stream' : `${matches.length} streams`;
+    results.innerHTML = matches.length ? matches.map((stream) => `<button class="opt" data-stream-id="${esc(stream.cid)}">${ICON.play}
+      <span><b>${esc(stream.res || 'Unknown resolution')}</b>${stream.size ? ` · ${fmt(stream.size)}` : ''}
+      ${stream.dolbyVision ? ' · Dolby Vision' : stream.hdr ? ' · HDR' : ''}${stream.hevc ? ' · HEVC' : ''}
+      ${stream.recommended ? '<span class="rec">RECOMMENDED</span>' : ''}
+      <span class="sub">${esc(stream.source)} · ${stream.audio?.length ? `Audio: ${esc(stream.audio.join(', '))}` : 'Audio unlabeled'}</span>
+      <span class="sub">${esc((stream.title || stream.name || '').split('\n')[0])}</span></span></button>`).join('')
+      : '<p class="sheet-copy">No streams match these filters.</p><button class="opt" id="reset-stream-filters">Clear filters</button>';
+  }
+  $('.stream-filters', actionSheet).addEventListener('input', filter);
+  results.addEventListener('click', (event) => {
+    const selected = event.target.closest('[data-stream-id]');
+    if (selected) {
+      closeSheet();
+      choose(selected.dataset.streamId);
+    } else if (event.target.closest('#reset-stream-filters')) {
+      $('.stream-filters', actionSheet).querySelectorAll('input, select').forEach((field) => { field.value = ''; });
+      filter();
+      $('#stream-resolution').focus();
+    }
+  });
+  filter();
+}
+
+async function playOnline(type, id, providerCatalog, pick = false) {
   const page = location.hash;
   sheet('<h3>Play now</h3><p class="sheet-copy muted">Finding online streams…</p>');
   const loading = $('#sheet').lastElementChild;
+  const current = () => location.hash === page && !$('#sheet').hidden && $('#sheet').lastElementChild === loading;
   try {
     const endpoint = providerCatalog ? `/api/discover/online?${new URLSearchParams({ type, catalog: providerCatalog, id })}`
       : `/api/streams/${type}/${id}?online=1`;
-    const { streams, errors } = await api(endpoint);
-    if (location.hash !== page || $('#sheet').hidden || $('#sheet').lastElementChild !== loading) return;
-    if (!streams.length) {
-      sheet(`<h3>No playable streams</h3><p class="sheet-copy muted">${esc(errors.join(' · ') || 'Your sources returned no compatible links.')}</p>`);
+    const { streams, errors, audioPolicy } = await api(endpoint);
+    if (!current()) return;
+    const permitted = streams.filter((stream) => !['movie', 'series'].includes(type) || stream.audioAllowed !== false);
+    if (!permitted.length) {
+      const reason = streams.length ? `No streams list ${audioPolicy || 'your preferred'} audio. You can change your audio preference in Settings.`
+        : errors.join(' · ') || 'Your sources returned no compatible links.';
+      sheet(`<h3>No playable streams</h3><p class="sheet-copy muted">${esc(reason)}</p>`);
       return;
     }
-    sheet(`<h3>Choose a stream</h3>${streams.slice().sort((a, b) => (b.audioRank || 0) - (a.audioRank || 0) || b.score - a.score).slice(0, 30).map((stream) =>
-      `<button class="opt" data-play-cid="${esc(stream.cid)}">${ICON.play}<span>${esc(stream.res || stream.name || 'Play stream')}<span class="sub">${esc(stream.source)}${stream.audio?.length ? ` · ${esc(stream.audio.join(', '))}` : ''}</span></span></button>`).join('')}`);
-    $('#sheet').querySelectorAll('[data-play-cid]').forEach((button) => {
-      button.onclick = () => { closeSheet(); window.Android.playOnline(id, button.dataset.playCid); };
-    });
-  } catch (error) {
-    if (location.hash === page && !$('#sheet').hidden && $('#sheet').lastElementChild === loading) {
-      sheet(`<h3>Couldn't load streams</h3><p class="sheet-copy muted">${esc(error.message)}</p>`);
+    const choose = (cid) => window.Android.playOnline(id, cid);
+    if (pick) showStreamPicker({ heading: 'Choose a stream', streams: permitted, audioPolicy, choose });
+    else {
+      closeSheet();
+      choose((permitted.find((stream) => stream.recommended) || permitted[0]).cid);
     }
+  } catch (error) {
+    if (current()) sheet(`<h3>Couldn’t load streams</h3><p class="sheet-copy muted">${esc(error.message)}</p>`);
   }
 }
 
@@ -522,7 +581,7 @@ route(/^\/discover$/, async () => {
       box.querySelectorAll('[data-provider-item]').forEach((button) => {
         button.onclick = () => {
           const item = results[Number(button.dataset.providerItem)];
-          if (APP && item) playOnline(item.type, item.id, item.providerCatalog);
+          if (APP && item) playOnline(item.type, item.id, item.providerCatalog, true);
           else toast('Open StremiOffline on Android to play provider streams.');
         };
       });
@@ -544,7 +603,7 @@ route(/^\/discover$/, async () => {
 });
 
 function filterSelect(id, label, options, value) {
-  return `<label for="${id}">${label}<select id="${id}">${options.map(([key, name]) =>
+  return `<label for="${id}">${label}<select id="${id}" aria-label="${esc(label)}">${options.map(([key, name]) =>
     `<option value="${esc(key)}"${key === value ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select></label>`;
 }
 
@@ -734,7 +793,7 @@ function drawTitle(T) {
       ${T.type === 'movie' ? `<button class="btn grey" data-library-action="${T.watch?.status === 'watched' ? 'unwatched' : 'watched'}">Mark ${T.watch?.status === 'watched' ? 'unwatched' : 'watched'}</button>` : ''}
       ${T.canDismiss ? '<button class="btn grey" data-library-action="dismiss">Dismiss from Continue Watching</button>' : ''}</div>`;
   }
-  if (APP && T.online && T.type === 'movie') html += `<button class="btn blue" data-play-online="${T.id}">${ICON.play} Play now</button>`;
+  if (APP && T.online && T.type === 'movie') html += `<button class="btn blue" data-play-online="${T.id}">${ICON.play} Play now</button><button class="btn grey" data-choose-online="${T.id}">Choose stream</button>`;
 
 
   if (T.type === 'movie') {
@@ -773,7 +832,7 @@ function drawTitle(T) {
           <${playable ? `a href="#/play/${e.id}"` : 'div'} class="thumb">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ''}${playable ? `<div class="play"><span>${ICON.play}</span></div>` : ''}${p && p.dur ? `<div class="prog"><i style="width:${Math.min(100, (p.pos / p.dur) * 100)}%"></i></div>` : ''}</${playable ? 'a' : 'div'}>
           <div class="t"><b>${e.episode}. ${esc(e.title)}</b><span class="muted small">${T.upNext === e.id ? '<span class="tag next">UP NEXT</span> ' : ''}${e.watched ? `<span class="tag seen">${ICON.ok} Watched</span> ` : e.pct ? `<span class="tag">${e.pct}% watched</span> ` : ''}${e.upcoming ? `Coming ${esc((e.released || '').slice(0, 10))}` : playable ? fmt(e.download.size) : ''}</span><div class="o">${esc(e.overview)}</div></div>
           ${!e.upcoming ? `<span class="episode-actions">
-            ${APP && T.online ? `<button class="btn grey" data-play-online="${e.id}">Play now</button>` : ''}
+            ${APP && T.online ? `<button class="btn grey" data-play-online="${e.id}">Play now</button><button class="btn grey" data-choose-online="${e.id}">Choose stream</button>` : ''}
             ${LIB?.settings.signedIn ? `<button class="linkbtn" data-watch-episode="${e.id}" data-watched="${e.watched === true}">Mark ${e.watched ? 'unwatched' : 'watched'}</button>` : ''}
             </span>` : ''}
           ${e.upcoming ? '<span class="dl"></span>' : `<button class="epdl" data-ep="${e.id}" data-state="${e.download.state}" data-job="${e.download.jobId || ''}">${dlIcon(e.download)}</button>`}
@@ -788,6 +847,7 @@ function drawTitle(T) {
   $('#app').querySelectorAll('[data-library-action]').forEach((button) => { button.onclick = () => changeLibrary(T.id, T.type, button.dataset.libraryAction); });
   $('#app').querySelectorAll('[data-watch-episode]').forEach((button) => { button.onclick = () => changeLibrary(button.dataset.watchEpisode, 'series', button.dataset.watched === 'true' ? 'unwatched' : 'watched'); });
   $('#app').querySelectorAll('[data-play-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.playOnline); });
+  $('#app').querySelectorAll('[data-choose-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.chooseOnline, null, true); });
   const sel = $('#season');
   if (sel) sel.onchange = () => { titleSeason[T.id] = +sel.value; drawTitle(T); };
   document.querySelectorAll('[data-get]').forEach((b) => { b.onclick = () => startDownload(b.dataset.type, b.dataset.get, T); });
@@ -852,23 +912,35 @@ async function queueDownload(type, id, T) {
 }
 
 async function pickStream(type, id, T) {
-  sheet(`<h3>Choose quality</h3><p class="muted" style="padding:0 20px">Loading streams…</p>`);
+  const page = location.hash;
+  sheet('<h3>Choose quality</h3><p class="sheet-copy muted">Loading streams…</p>');
+  const loading = actionSheet.lastElementChild;
+  const current = () => location.hash === page && !actionSheet.hidden && actionSheet.lastElementChild === loading;
   try {
-    const [{ streams, errors }, { disk }] = await Promise.all([
+    const [{ streams, errors, audioPolicy }, { disk }] = await Promise.all([
       api(`/api/streams/${type}/${id}`), api('/api/library').catch(() => ({}))
     ]);
-    if (!streams.length) return sheet(`<h3>No downloadable streams</h3><p class="muted" style="padding:0 20px">${esc(errors.join(' · ') || 'Your sources returned no direct links for this title.')}</p>`);
-    const options = streams.filter((stream) => stream.audioAllowed !== false);
-    if (!options.length) {
-      sheet('<h3>No matching audio</h3><p class="sheet-copy muted">Try a different source or change Audio language in Settings.</p>');
+    if (!current()) return;
+    const permitted = streams.filter((stream) => stream.audioAllowed !== false);
+    if (!permitted.length) {
+      const reason = streams.length ? `No streams list ${audioPolicy || 'your preferred'} audio. You can change your audio preference in Settings.`
+        : errors.join(' · ') || 'Your sources returned no direct links for this title.';
+      sheet(`<h3>No downloadable streams</h3><p class="sheet-copy muted">${esc(reason)}</p>`);
       return;
     }
-    options.sort((a, b) => (b.audioRank || 0) - (a.audioRank || 0) || (b.score || 0) - (a.score || 0));
-    sheet(`<h3>Choose quality</h3><div class="sheet-copy">${storageAvailable(disk)}</div>${options.slice(0, 25).map((s) => `<button class="opt" data-cid="${s.cid}">${ICON.hd}<span><b>${esc(s.res || 'Unknown')}</b>${s.size ? ` · ${fmt(s.size)}` : ''}${s.hevc ? ' · HEVC' : ''}${s.hdr ? ' · HDR' : ''}${s.recommended ? '<span class="rec">RECOMMENDED</span>' : ''}<span class="sub">${s.audio?.length ? `Audio: ${esc(s.audio.join(", "))}` : "Audio checked after transfer"} · ${esc(s.source)} · ${esc((s.title || s.name).split('\n')[0].slice(0, 90))}</span></span></button>`).join('')}`);
-    document.querySelectorAll('#sheet [data-cid]').forEach((o) => {
-      o.onclick = async () => { closeSheet(); try { await api('/api/get', { type, id, cid: o.dataset.cid }); toast('Download started'); refreshTitle(T); } catch (e) { toast(e.message); } };
+    showStreamPicker({
+      heading: 'Choose quality', streams: permitted, audioPolicy, disk,
+      async choose(cid) {
+        try {
+          await api('/api/get', { type, id, cid });
+          toast('Download started');
+          refreshTitle(T);
+        } catch (error) { toast(error.message); }
+      }
     });
-  } catch (e) { sheet(`<h3>Couldn't load streams</h3><p class="muted" style="padding:0 20px">${esc(e.message)}</p>`); }
+  } catch (error) {
+    if (current()) sheet(`<h3>Couldn’t load streams</h3><p class="sheet-copy muted">${esc(error.message)}</p>`);
+  }
 }
 
 // ---------------------------------------------------------------- Player
