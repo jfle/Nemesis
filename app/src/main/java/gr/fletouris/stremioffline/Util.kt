@@ -18,7 +18,7 @@ object U {
     // Android internal storage (FUSE) and exFAT SD cards reject these; names are limited to 255 bytes.
     fun sanitize(name: String?, maxBytes: Int = 120): String {
         var s = Normalizer.normalize(name ?: "", Normalizer.Form.NFC)
-            .replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f\\x7f]"), " ")
+                        .replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f\\x7f]"), " ")
             .replace(Regex("\\s+"), " ").trim()
         s = truncateBytes(s, maxBytes).trimEnd('.', ' ').trim()
         return s.ifEmpty { "Untitled" }
@@ -90,7 +90,11 @@ object U {
 
     fun normLang(l: String?): String {
         val k = (l ?: "").trim().lowercase()
-        return TO_CODE[k] ?: if (Regex("^[a-z]{3}$").matches(k)) k else "und"
+        TO_CODE[k]?.let { return it }
+        if (Regex("^[a-z]{3}$").matches(k)) return k
+        // Some addons label a track with more than a bare code, e.g. "Greek (AI)" or
+        // "Greek (original, unverified)" — fall back to a known language name inside it.
+        return TO_CODE.entries.firstOrNull { (alias, _) -> alias.length >= 4 && k.contains(alias) }?.value ?: "und"
     }
     fun lang2(code: String) = ALIASES[code]?.first() ?: code
 
