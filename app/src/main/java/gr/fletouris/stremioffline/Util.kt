@@ -18,7 +18,7 @@ object U {
     // Android internal storage (FUSE) and exFAT SD cards reject these; names are limited to 255 bytes.
     fun sanitize(name: String?, maxBytes: Int = 120): String {
         var s = Normalizer.normalize(name ?: "", Normalizer.Form.NFC)
-            .replace(Regex("[\\\\/:*?\"<>|\x00-\x1f\x7f]"), " ")
+                        .replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f\\x7f]"), " ")
             .replace(Regex("\\s+"), " ").trim()
         s = truncateBytes(s, maxBytes).trimEnd('.', ' ').trim()
         return s.ifEmpty { "Untitled" }
