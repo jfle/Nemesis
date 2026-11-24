@@ -1163,7 +1163,7 @@ route(/^\/ai$/, async () => {
   let c = await api('/api/ai/config');
   let list = c.providers.map((p) => ({ ...p }));
   const MAXP = 10; const SIGN = ['chatgpt', 'xaisignin'];
-  const groups = [['Sign in with a plan (no key)', ['chatgpt', 'xaisignin']], ['API key', ['openai', 'gemini', 'xai', 'openrouter', 'deepseek', 'mistral', 'groq', 'together']], ['Own server', ['custom']], ['Experimental', ['anthropic']]];
+  const groups = [['Sign in with a plan (no key)', ['chatgpt', 'xaisignin']], ['API key', ['openai', 'gemini', 'xai', 'openrouter', 'deepseek', 'mistral', 'groq', 'together', 'cerebras', 'fireworks']], ['Own server', ['custom']], ['Experimental', ['anthropic']]];
   const kindOf = (id) => c.kinds.find((k) => k.id === id);
   const modes = [['fallback', 'Automatic', 'After a download, if the Pi has no Greek subtitle (or is off), translate here.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
   let mode = c.mode;
@@ -1179,8 +1179,8 @@ route(/^\/ai$/, async () => {
       <input id="lmodel" class="ta" type="text" autocapitalize="none" value="${esc(c.localModel)}">
       <div class="row-actions"><button class="btn grey" id="ltest">Test local model</button></div>
       <div class="section-title">Providers, in order (max ${MAXP})</div>
-      <div class="set">${Array.from({ length: MAXP }, (_, i) => { const p = list[i]; return p ? `<div class="r" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${SIGN.includes(p.kind) ? (p.credId ? `signed in${p.account ? ' as ' + esc(p.account) : ''}` : '⚠ not signed in') : p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel || 'automatic model')}</small></span>
-          <button class="btn grey" data-a="up" data-i="${i}">▲</button><button class="btn grey" data-a="down" data-i="${i}">▼</button><button class="btn grey" data-a="test" data-i="${i}">Test</button><button class="btn grey" data-a="del" data-i="${i}">✕</button></div>` : `<div class="r"><span class="grow muted">${i + 1}. — empty —</span></div>`; }).join('')}</div>
+      <div class="set">${Array.from({ length: MAXP }, (_, i) => { const p = list[i]; return p ? `<div class="r slot" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${SIGN.includes(p.kind) ? (p.credId ? `signed in${p.account ? ' as ' + esc(p.account) : ''}` : '⚠ not signed in') : p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel || 'automatic model')}</small></span>
+          <button class="btn grey" data-a="up" data-i="${i}">▲</button><button class="btn grey" data-a="down" data-i="${i}">▼</button><button class="btn grey" data-a="test" data-i="${i}">Test</button><button class="btn grey" data-a="del" data-i="${i}">✕</button></div>` : `<div class="r slot empty"><span class="grow muted">${i + 1}. — empty —</span></div>`; }).join('')}</div>
       <div class="section-title">Add a provider</div>
       <select id="nkind" class="ta">${groups.map(([g, ids]) => `<optgroup label="${g}">${ids.filter(kindOf).map((id) => `<option value="${id}">${esc(kindOf(id).label)}</option>`).join('')}</optgroup>`).join('')}</select>
       <div id="gptrow" style="display:none;margin-top:10px"><button class="btn blue" id="gptbtn">Sign in with ChatGPT</button>
@@ -1203,7 +1203,7 @@ route(/^\/ai$/, async () => {
     providers: list.map((p) => ({ id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, enabled: p.enabled, ...(p.credId ? { credId: p.credId } : {}), ...(p.newKey ? { key: p.newKey } : {}) })) });
   const keep = () => { const v = { u: $('#lurl').value, m: $('#lmodel').value }; return v; };
   const bind = () => {
-    const hint = () => { const k = kindOf($('#nkind').value); $('#nhint').innerHTML = k.keyUrl ? `Get a key at ${esc(new URL(k.keyUrl).host)}` : 'For an OpenAI-compatible server (leave the key empty if it needs none)'; $('#nmodel').placeholder = `Model (default ${k.model})`; $('#nurl').placeholder = `Server address (default ${k.baseUrl})`; };
+    const hint = () => { const k = kindOf($('#nkind').value); $('#nhint').innerHTML = SIGN.includes(k.id) ? 'Model is chosen automatically; leave it empty.' : k.id === 'anthropic' ? 'Experimental. Needs a paid API key — a Claude subscription cannot be used here. Get a key at console.anthropic.com' : k.keyUrl ? `Get a key at ${esc(new URL(k.keyUrl).host)}` : 'For an OpenAI-compatible server (leave the key empty if it needs none)'; $('#nmodel').placeholder = k.model ? `Model (default ${k.model})` : 'Model (optional — automatic)'; $('#nurl').placeholder = `Server address (default ${k.baseUrl})`; };
     let gpt = null; let poll = null;
     const gptOn = () => $('#nkind').value === 'chatgpt';
     const xaiOn = () => $('#nkind').value === 'xaisignin';

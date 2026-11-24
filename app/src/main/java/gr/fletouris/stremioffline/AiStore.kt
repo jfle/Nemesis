@@ -31,6 +31,8 @@ object AiKinds {
         "mistral" to Kind("Mistral AI", "openai", "https://api.mistral.ai/v1", "mistral-small-latest", "https://console.mistral.ai/api-keys"),
         "groq" to Kind("Groq", "openai", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "https://console.groq.com/keys"),
         "together" to Kind("Together AI", "openai", "https://api.together.xyz/v1", "meta-llama/Llama-3.3-70B-Instruct-Turbo", "https://api.together.ai/settings/api-keys"),
+        "cerebras" to Kind("Cerebras", "openai", "https://api.cerebras.ai/v1", "llama-3.3-70b", "https://cloud.cerebras.ai"),
+        "fireworks" to Kind("Fireworks AI", "openai", "https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/llama-v3p3-70b-instruct", "https://fireworks.ai/account/api-keys"),
         "custom" to Kind("Custom OpenAI-compatible", "openai", "http://192.168.1.35:1234/v1", LOCAL_MODEL, ""),
     )
     val languages = mapOf("ell" to "Greek", "bul" to "Bulgarian", "hrv" to "Croatian", "cze" to "Czech", "dut" to "Dutch", "fre" to "French",

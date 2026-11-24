@@ -383,3 +383,9 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
   .lcard.sk .lc-img, .ring.spin { animation:none; }
   *, *::before, *::after { scroll-behavior:auto !important; transition:none !important; }
 }
+
+.set .r.slot{flex-wrap:wrap;gap:8px 8px}
+.set .r.slot .grow{flex:1 1 100%}
+.set .r.slot .btn{width:auto;flex:1 1 0;min-width:56px;min-height:40px;padding:6px 10px}
+.set .r.slot.empty{min-height:40px;padding:8px 16px}
+.set .r.slot .grow{text-align:left}
