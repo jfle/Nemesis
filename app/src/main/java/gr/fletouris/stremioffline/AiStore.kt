@@ -15,12 +15,16 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** The AI services the tablet can call itself, so subtitles can be translated without the Pi. */
 object AiKinds {
+    const val MAX_PROVIDERS = 10
+    val SIGNIN = setOf("chatgpt", "xaisignin")
     data class Kind(val label: String, val type: String, val baseUrl: String, val model: String, val keyUrl: String)
     const val LOCAL_MODEL = "llama-krikri-8b-instruct"
     val all = linkedMapOf(
+        "chatgpt" to Kind("ChatGPT plan (sign in)", "chatgpt", "https://api.openai.com/v1", "", ""),
         "openai" to Kind("OpenAI (API key)", "openai", "https://api.openai.com/v1", "gpt-4.1-mini", "https://platform.openai.com/api-keys"),
-        "anthropic" to Kind("Anthropic (Claude)", "anthropic", "https://api.anthropic.com/v1", "claude-haiku-4-5", "https://console.anthropic.com/settings/keys"),
+        "anthropic" to Kind("Claude (API key, experimental)", "anthropic", "https://api.anthropic.com/v1", "claude-haiku-4-5", "https://console.anthropic.com/settings/keys"),
         "gemini" to Kind("Google Gemini", "gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-flash-latest", "https://aistudio.google.com/apikey"),
+        "xaisignin" to Kind("Grok plan (sign in)", "xaisignin", "https://api.x.ai/v1", "grok-4.20-0309-non-reasoning", ""),
         "xai" to Kind("xAI (Grok)", "openai", "https://api.x.ai/v1", "grok-4.20-0309-non-reasoning", "https://console.x.ai"),
         "openrouter" to Kind("OpenRouter", "openai", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash", "https://openrouter.ai/keys"),
         "deepseek" to Kind("DeepSeek", "openai", "https://api.deepseek.com/v1", "deepseek-chat", "https://platform.deepseek.com/api_keys"),
@@ -66,7 +70,7 @@ object Vault {
  * cloud providers. The order of [entries] is the order they are tried.
  */
 class AiStore(private val file: File, private val seal: (String) -> String = Vault::seal, private val unseal: (String) -> String = Vault::open) {
-    data class Entry(val id: String, val kind: String, val model: String, val baseUrl: String, val sealedKey: String, val enabled: Boolean)
+    data class Entry(val id: String, val kind: String, val model: String, val baseUrl: String, val sealedKey: String, val enabled: Boolean, val credId: String = "")
 
     /** fallback = translate on the tablet when the Pi has nothing; manual = only when you tap the button; off = never */
     @Volatile var mode = "fallback"
@@ -77,7 +81,10 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
     init { load() }
 
     fun keyOf(e: Entry): String = unseal(e.sealedKey)
-    fun hasAnyProvider(): Boolean = localUrl.isNotBlank() || entries.any { it.enabled && (it.kind == "custom" || keyOf(it).isNotEmpty()) }
+    /** Shows who is signed in for sign-in providers (set by Core). */
+    @Volatile var describe: (String) -> String? = { null }
+    fun usable(e: Entry): Boolean = e.enabled && (e.kind == "custom" || (e.kind in AiKinds.SIGNIN && e.credId.isNotEmpty()) || keyOf(e).isNotEmpty())
+    fun hasAnyProvider(): Boolean = localUrl.isNotBlank() || entries.any { usable(it) }
 
     @Synchronized private fun load() {
         val j = U.readJson(file) ?: return
@@ -86,12 +93,12 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         val a = j.optJSONArray("providers") ?: JSONArray()
         entries = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull {
             val kind = it.optString("kind"); if (kind !in AiKinds.all) null
-            else Entry(it.optString("id").ifBlank { UUID.randomUUID().toString() }, kind, it.optString("model"), it.optString("baseUrl"), it.optString("key"), it.optBoolean("enabled", true))
+            else Entry(it.optString("id").ifBlank { UUID.randomUUID().toString() }, kind, it.optString("model"), it.optString("baseUrl"), it.optString("key"), it.optBoolean("enabled", true), it.optString("credId"))
         }
     }
 
     @Synchronized fun save() = U.writeAtomic(file, JSONObject().put("mode", mode).put("localUrl", localUrl).put("localModel", localModel)
-        .put("providers", JSONArray(entries.map { JSONObject().put("id", it.id).put("kind", it.kind).put("model", it.model).put("baseUrl", it.baseUrl).put("key", it.sealedKey).put("enabled", it.enabled) })).toString(2))
+        .put("providers", JSONArray(entries.map { JSONObject().put("id", it.id).put("kind", it.kind).put("model", it.model).put("baseUrl", it.baseUrl).put("key", it.sealedKey).put("enabled", it.enabled).put("credId", it.credId) })).toString(2))
 
     /** What the UI may see: never a key, only its last four characters. */
     fun publicJson(): JSONObject = JSONObject().put("mode", mode).put("localUrl", localUrl).put("localModel", localModel)
@@ -99,7 +106,7 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
             val k = keyOf(e)
             val kind = AiKinds.all[e.kind]!!
             JSONObject().put("id", e.id).put("kind", e.kind).put("label", kind.label).put("model", e.model).put("baseUrl", e.baseUrl).put("enabled", e.enabled)
-                .put("hasKey", k.isNotEmpty()).put("keyTail", if (k.length >= 4) k.takeLast(4) else "")
+                .put("hasKey", k.isNotEmpty() || e.credId.isNotEmpty()).put("keyTail", if (k.length >= 4) k.takeLast(4) else "").put("credId", e.credId).put("account", describe(e.credId) ?: JSONObject.NULL)
                 .put("defaultModel", kind.model).put("defaultBaseUrl", kind.baseUrl)
         }))
         .put("kinds", JSONArray(AiKinds.all.map { (id, k) -> JSONObject().put("id", id).put("label", k.label).put("model", k.model).put("baseUrl", k.baseUrl).put("keyUrl", k.keyUrl) }))
@@ -114,11 +121,12 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         if (p.has("localModel")) localModel = p.optString("localModel").trim().ifBlank { AiKinds.LOCAL_MODEL }
         p.optJSONArray("providers")?.let { a ->
             val old = entries.associateBy { it.id }
-            entries = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.take(8).mapNotNull { o ->
+            entries = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.take(AiKinds.MAX_PROVIDERS).mapNotNull { o ->
                 val kind = o.optString("kind"); if (kind !in AiKinds.all) return@mapNotNull null
                 val id = o.optString("id").takeIf { old.containsKey(it) } ?: UUID.randomUUID().toString()
                 val sealedKey = if (o.has("key")) seal(o.optString("key").trim()) else old[id]?.sealedKey ?: ""
-                Entry(id, kind, o.optString("model").trim(), o.optString("baseUrl").trim().trimEnd('/'), sealedKey, o.optBoolean("enabled", true))
+                val cred = o.optString("credId").takeIf { kind in AiKinds.SIGNIN && Regex("^[\\w-]{16,64}$").matches(it) } ?: ""
+                Entry(id, kind, o.optString("model").trim(), o.optString("baseUrl").trim().trimEnd('/'), sealedKey, o.optBoolean("enabled", true), cred)
             }
         }
         save()

@@ -1162,6 +1162,8 @@ route(/^\/about$/, async () => {
 route(/^\/ai$/, async () => {
   let c = await api('/api/ai/config');
   let list = c.providers.map((p) => ({ ...p }));
+  const MAXP = 10; const SIGN = ['chatgpt', 'xaisignin'];
+  const groups = [['Sign in with a plan (no key)', ['chatgpt', 'xaisignin']], ['API key', ['openai', 'gemini', 'xai', 'openrouter', 'deepseek', 'mistral', 'groq', 'together']], ['Own server', ['custom']], ['Experimental', ['anthropic']]];
   const kindOf = (id) => c.kinds.find((k) => k.id === id);
   const modes = [['fallback', 'Automatic', 'After a download, if the Pi has no Greek subtitle (or is off), translate here.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
   let mode = c.mode;
@@ -1176,12 +1178,16 @@ route(/^\/ai$/, async () => {
       <label class="small muted" style="display:block;margin-top:10px">Model name</label>
       <input id="lmodel" class="ta" type="text" autocapitalize="none" value="${esc(c.localModel)}">
       <div class="row-actions"><button class="btn grey" id="ltest">Test local model</button></div>
-      <div class="section-title">Providers, in order</div>
-      <div class="set">${list.length ? list.map((p, i) => `<div class="r" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel)}</small></span>
-          <button class="btn grey" data-a="up" data-i="${i}">▲</button><button class="btn grey" data-a="down" data-i="${i}">▼</button><button class="btn grey" data-a="test" data-i="${i}">Test</button><button class="btn grey" data-a="del" data-i="${i}">✕</button></div>`).join('')
-        : '<div class="r"><span class="grow muted">No cloud providers yet.</span></div>'}</div>
+      <div class="section-title">Providers, in order (max ${MAXP})</div>
+      <div class="set">${Array.from({ length: MAXP }, (_, i) => { const p = list[i]; return p ? `<div class="r" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${SIGN.includes(p.kind) ? (p.credId ? `signed in${p.account ? ' as ' + esc(p.account) : ''}` : '⚠ not signed in') : p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel || 'automatic model')}</small></span>
+          <button class="btn grey" data-a="up" data-i="${i}">▲</button><button class="btn grey" data-a="down" data-i="${i}">▼</button><button class="btn grey" data-a="test" data-i="${i}">Test</button><button class="btn grey" data-a="del" data-i="${i}">✕</button></div>` : `<div class="r"><span class="grow muted">${i + 1}. — empty —</span></div>`; }).join('')}</div>
       <div class="section-title">Add a provider</div>
-      <select id="nkind" class="ta">${c.kinds.map((k) => `<option value="${k.id}">${esc(k.label)}</option>`).join('')}</select>
+      <select id="nkind" class="ta">${groups.map(([g, ids]) => `<optgroup label="${g}">${ids.filter(kindOf).map((id) => `<option value="${id}">${esc(kindOf(id).label)}</option>`).join('')}</optgroup>`).join('')}</select>
+      <div id="gptrow" style="display:none;margin-top:10px"><button class="btn blue" id="gptbtn">Sign in with ChatGPT</button>
+        <div class="muted small" id="gptstat" style="margin-top:6px">Uses your ChatGPT Plus/Pro plan — no API key. A browser tab opens; approve there and come back here.</div>
+        <div id="gptpaste" style="display:none;margin-top:8px"><input id="gptaddr" class="ta" type="text" autocapitalize="none" placeholder="Paste the address the browser ended on (http://127.0.0.1:1455/auth/callback?code=…)"><div class="row-actions"><button class="btn grey" id="gptfin">Finish sign-in</button></div></div></div>
+      <div id="xairow" style="display:none;margin-top:10px"><button class="btn blue" id="xaibtn">Sign in with Grok</button>
+        <div class="muted small" id="xaistat" style="margin-top:6px">Uses your SuperGrok / X Premium plan. A page on x.ai opens; type the code shown here, approve, and come back.</div></div>
       <input id="nkey" class="ta" type="password" autocapitalize="none" autocomplete="off" placeholder="API key" style="margin-top:8px">
       <input id="nmodel" class="ta" type="text" autocapitalize="none" placeholder="Model (optional)" style="margin-top:8px">
       <input id="nurl" class="ta" type="text" autocapitalize="none" placeholder="Server address (optional)" style="margin-top:8px">
@@ -1194,18 +1200,53 @@ route(/^\/ai$/, async () => {
   };
   const out = (html) => { $('#out').innerHTML = html; };
   const payload = () => ({ mode, localUrl: $('#lurl').value, localModel: $('#lmodel').value,
-    providers: list.map((p) => ({ id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, enabled: p.enabled, ...(p.newKey ? { key: p.newKey } : {}) })) });
+    providers: list.map((p) => ({ id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, enabled: p.enabled, ...(p.credId ? { credId: p.credId } : {}), ...(p.newKey ? { key: p.newKey } : {}) })) });
   const keep = () => { const v = { u: $('#lurl').value, m: $('#lmodel').value }; return v; };
   const bind = () => {
     const hint = () => { const k = kindOf($('#nkind').value); $('#nhint').innerHTML = k.keyUrl ? `Get a key at ${esc(new URL(k.keyUrl).host)}` : 'For an OpenAI-compatible server (leave the key empty if it needs none)'; $('#nmodel').placeholder = `Model (default ${k.model})`; $('#nurl').placeholder = `Server address (default ${k.baseUrl})`; };
-    $('#nkind').onchange = hint; hint();
+    let gpt = null; let poll = null;
+    const gptOn = () => $('#nkind').value === 'chatgpt';
+    const xaiOn = () => $('#nkind').value === 'xaisignin';
+    let xai = null; let xpoll = null;
+    const showKind = () => { const si = gptOn() || xaiOn(); $('#gptrow').style.display = gptOn() ? '' : 'none'; $('#xairow').style.display = xaiOn() ? '' : 'none'; $('#nkey').style.display = si ? 'none' : ''; $('#nurl').style.display = si ? 'none' : ''; };
+    $('#nkind').onchange = () => { hint(); showKind(); }; hint(); showKind();
+    const signedIn = (r) => { gpt = { credId: r.credId, email: r.email }; $('#gptstat').innerHTML = `✓ Signed in${r.email ? ' as ' + esc(r.email) : ''}. Now press Add to list.`; $('#gptpaste').style.display = 'none'; };
+    $('#gptbtn').onclick = async () => {
+      try {
+        const r = await api('/api/ai/chatgpt/start', {});
+        $('#gptstat').textContent = 'Approve in the browser tab that opened, then return to this app…';
+        if (!r.listening) $('#gptpaste').style.display = '';
+        location.href = r.url;
+        clearInterval(poll); const t0 = Date.now();
+        poll = setInterval(async () => {
+          if (!$('#gptstat')) return clearInterval(poll);
+          if (Date.now() - t0 > 10 * 60000) { clearInterval(poll); $('#gptstat').textContent = 'Sign-in timed out. Try again.'; return; }
+          try { const st = await api('/api/ai/chatgpt/status', { state: r.state }); if (st.done) { clearInterval(poll); signedIn(st); } else if (st.error) { clearInterval(poll); $('#gptstat').innerHTML = `<span style="color:#ff6b6b">${esc(st.error)}</span>`; } } catch {}
+        }, 2000);
+      } catch (e) { $('#gptstat').innerHTML = `<span style="color:#ff6b6b">${esc(e.message)}</span>`; }
+    };
+    $('#xaibtn').onclick = async () => {
+      try {
+        const r = await api('/api/ai/xai/start', {});
+        if (r.error) { $('#xaistat').innerHTML = `<span style="color:#ff6b6b">${esc(r.error)}</span>`; return; }
+        $('#xaistat').innerHTML = `Your code: <b style="font-size:1.4em;letter-spacing:2px">${esc(r.userCode)}</b><br>Approve on x.ai, then return to this app…`;
+        clearInterval(xpoll); const t0 = Date.now();
+        setTimeout(() => { location.href = r.url; }, 1500);
+        xpoll = setInterval(async () => {
+          if (!$('#xaistat')) return clearInterval(xpoll);
+          if (Date.now() - t0 > 15 * 60000) { clearInterval(xpoll); $('#xaistat').textContent = 'Sign-in timed out. Try again.'; return; }
+          try { const st = await api('/api/ai/xai/status', { state: r.state }); if (st.done) { clearInterval(xpoll); xai = { credId: st.credId, email: st.email }; $('#xaistat').innerHTML = `✓ Signed in${st.email ? ' as ' + esc(st.email) : ''}. Now press Add to list.`; } else if (st.error) { clearInterval(xpoll); $('#xaistat').innerHTML = `<span style="color:#ff6b6b">${esc(st.error)}</span>`; } } catch {}
+        }, 3000);
+      } catch (e) { $('#xaistat').innerHTML = `<span style="color:#ff6b6b">${esc(e.message)}</span>`; }
+    };
+    $('#gptfin').onclick = async () => { try { const r = await api('/api/ai/chatgpt/finish', { pasted: $('#gptaddr').value }); if (r.error) $('#gptstat').innerHTML = `<span style="color:#ff6b6b">${esc(r.error)}</span>`; else signedIn(r); } catch (e) { $('#gptstat').textContent = e.message; } };
     document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { const v = keep(); mode = b.dataset.mode; draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; }; });
     document.querySelectorAll('[data-a]').forEach((b) => {
       b.onclick = async () => {
         const i = +b.dataset.i; const v = keep();
         if (b.dataset.a === 'test') {
           const p = list[i]; out('Testing…');
-          try { const r = await api('/api/ai/test', { id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, ...(p.newKey ? { key: p.newKey } : {}) }); out(r.ok ? `✓ ${esc(p.label)} works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
+          try { const r = await api('/api/ai/test', { id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, ...(p.credId ? { credId: p.credId } : {}), ...(p.newKey ? { key: p.newKey } : {}) }); out(r.ok ? `✓ ${esc(p.label)} works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
           return;
         }
         if (b.dataset.a === 'up' && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
@@ -1220,15 +1261,31 @@ route(/^\/ai$/, async () => {
     };
     $('#ntest').onclick = async () => {
       out('Testing…');
-      try { const r = await api('/api/ai/test', { kind: $('#nkind').value, key: $('#nkey').value, model: $('#nmodel').value.trim(), baseUrl: $('#nurl').value.trim() }); out(r.ok ? `✓ Works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
+      try { const r = await api('/api/ai/test', { kind: $('#nkind').value, key: $('#nkey').value, ...(gpt && gptOn() ? { credId: gpt.credId } : {}), ...(xai && xaiOn() ? { credId: xai.credId } : {}), model: $('#nmodel').value.trim(), baseUrl: $('#nurl').value.trim() }); out(r.ok ? `✓ Works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
     };
     $('#nadd').onclick = () => {
       const kind = $('#nkind').value; const key = $('#nkey').value.trim();
+      if (kind === 'chatgpt') {
+        if (!gpt) { out('<span style="color:#ff6b6b">Sign in with ChatGPT first.</span>'); return; }
+        if (list.length >= MAXP) { out(`All ${MAXP} slots are used.`); return; }
+        const v = keep();
+        list.push({ id: '', kind, label: kindOf(kind).label, model: $('#nmodel').value.trim(), baseUrl: '', enabled: true, hasKey: true, keyTail: '', defaultModel: '', credId: gpt.credId, account: gpt.email });
+        draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; out(`Added in slot ${list.length} — press Save to keep the list.`);
+        return;
+      }
+      if (kind === 'xaisignin') {
+        if (!xai) { out('<span style="color:#ff6b6b">Sign in with Grok first.</span>'); return; }
+        if (list.length >= MAXP) { out(`All ${MAXP} slots are used.`); return; }
+        const v = keep();
+        list.push({ id: '', kind, label: kindOf(kind).label, model: $('#nmodel').value.trim(), baseUrl: '', enabled: true, hasKey: true, keyTail: '', defaultModel: kindOf(kind).model, credId: xai.credId, account: xai.email });
+        draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; out(`Added in slot ${list.length} — press Save to keep the list.`);
+        return;
+      }
       if (!key && kind !== 'custom') { out('<span style="color:#ff6b6b">Enter an API key first.</span>'); return; }
-      if (list.length >= 8) { out('Up to 8 providers.'); return; }
+      if (list.length >= MAXP) { out(`All ${MAXP} slots are used.`); return; }
       const v = keep();
       list.push({ id: '', kind, label: kindOf(kind).label, model: $('#nmodel').value.trim(), baseUrl: $('#nurl').value.trim(), enabled: true, hasKey: !!key, keyTail: key.slice(-4), defaultModel: kindOf(kind).model, newKey: key });
-      draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; out('Added — press Save to keep the list.');
+      draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; out(`Added in slot ${list.length} — press Save to keep the list.`);
     };
     $('#save').onclick = async () => {
       try { c = await api('/api/ai/config', payload()); list = c.providers.map((p) => ({ ...p })); mode = c.mode; draw(); out('Saved'); toast('Saved'); } catch (e) { toast(e.message); }

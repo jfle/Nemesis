@@ -22,6 +22,8 @@ object Core {
     lateinit var syncer: SubSyncer; private set
     lateinit var history: History; private set
     lateinit var ai: AiSubs; private set
+    lateinit var gpt: ChatGptAuth
+    lateinit var xai: XaiAuth; private set
     private var server: ApiServer? = null
     @Volatile private var ready = false
 
@@ -37,7 +39,10 @@ object Core {
         dl = Downloader(data, cfg, client, library, subs) { startService() }
         syncer = SubSyncer(cfg, subs, library).also { dl.syncer = it }
         val aiStore = AiStore(File(app.filesDir, "ai-providers.json"))
-        ai = AiSubs(cfg, client, subs, aiStore, AiTranslator(aiStore, client.http), library) { dl.notice(it) }.also { dl.ai = it }
+        gpt = ChatGptAuth(File(app.filesDir, "ai-creds"), client.http)
+        xai = XaiAuth(File(app.filesDir, "ai-creds"), client.http)
+        aiStore.describe = { id -> (gpt.summary(id) ?: xai.summary(id))?.optString("email")?.takeIf { it.isNotEmpty() } }
+        ai = AiSubs(cfg, client, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai), library) { dl.notice(it) }.also { dl.ai = it }
         browse = Browse(cfg, client, library, cands, dl)
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
         account = StremioAccount(cfg, client)
