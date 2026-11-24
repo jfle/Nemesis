@@ -178,6 +178,12 @@ object AudioSpeech {
         return if (va <= 1e-9 || vb <= 1e-9) 0.0 else (sab - sa * sb / n) / Math.sqrt(va * vb)
     }
 
+    /** One listened-to stretch against a subtitle: (ms the subtitle runs ahead of the speech, quality 0–1), or null when unclear. */
+    fun matchWindow(cues: List<Cue>, win: Win): Pair<Long, Double>? {
+        val f = fits(cues, listOf(win)).firstOrNull() ?: return null
+        return if (f.r >= 0.28 && f.r - f.rMed >= 0.15) f.offset to f.r else null
+    }
+
     private class Fit(val centre: Long, val offset: Long, val r: Double, val r0: Double, val rMed: Double)
 
     /** For each window: how far (ms) subtitle activity has to be read ahead to line up with the speech, and how well. */
