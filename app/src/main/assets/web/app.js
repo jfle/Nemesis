@@ -334,6 +334,7 @@ function localMenu(id) {
     <button class="opt" data-a="play">${ICON.play}<span>Play</span></button>
     ${APP ? `<button class="opt" data-a="open-with">${ICON.play}<span>Open with…</span></button>` : `<button class="opt" data-a="vlc">${ICON.vlc}<span>Open in VLC<span class="sub">For formats the built-in player can't play</span></span></button>`}
     <button class="opt" data-a="subs">${ICON.cc}<span>Check subtitles<span class="sub">${esc(subLine(f.item.subs))}</span></span></button>
+    <button class="opt" data-a="audiosync">${ICON.cc}<span>Sync subtitles with the audio<span class="sub">Listens to the speech and fixes the timing</span></span></button>
     <button class="opt" data-a="ai">${ICON.cc}<span>Generate AI subtitles<span class="sub">Translate the English subtitle on this tablet</span></span></button>
     ${subList(f.item.subs)}
     <button class="opt" data-a="del" style="color:#ff6b6b">${ICON.trash}<span>Delete download<span class="sub">${fmt(f.item.size)}</span></span></button>`);
@@ -345,6 +346,9 @@ function localMenu(id) {
       if (b.dataset.a === 'vlc') location.href = vlcIntent(f.item);
       if (b.dataset.a === 'subs') {
         try { await api('/api/library/subsync', { stremioId: id }); toast('Checking subtitles — this takes a minute'); } catch (e) { toast(e.message); }
+      }
+      if (b.dataset.a === 'audiosync') {
+        try { await api('/api/library/subsync', { stremioId: id, audio: true }); toast('Listening to the audio — this takes a few minutes'); } catch (e) { toast(e.message); }
       }
       if (b.dataset.a === 'ai') {
         try { await api('/api/library/ai-subs', { stremioId: id }); toast('Translating on this tablet — you will get a notice when it is done'); } catch (e) { toast(e.message); }

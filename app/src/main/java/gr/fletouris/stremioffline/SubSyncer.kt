@@ -74,17 +74,17 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
     }
 
     /** Runs the whole pass; returns the record written (or null if a pass for this file is already running → re-run queued). */
-    fun process(type: String, stremioId: String, video: File, filename: String?, fetch: Boolean = true): JSONObject? {
+    fun process(type: String, stremioId: String, video: File, filename: String?, fetch: Boolean = true, audio: Boolean = false): JSONObject? {
         val key = video.absolutePath
         if (!running.add(key)) { again += key; return null }
         try {
             var rec: JSONObject
-            do { again.remove(key); rec = pass(type, stremioId, video, filename, fetch) } while (again.remove(key))
+            do { again.remove(key); rec = pass(type, stremioId, video, filename, fetch, audio) } while (again.remove(key))
             return rec
         } finally { running.remove(key); library.invalidate() }
     }
 
-    private fun pass(type: String, stremioId: String, video: File, filename: String?, fetch: Boolean): JSONObject {
+    private fun pass(type: String, stremioId: String, video: File, filename: String?, fetch: Boolean, forceAudio: Boolean): JSONObject {
         val t0 = System.currentTimeMillis()
         val dir = video.parentFile!!; val base = video.nameWithoutExtension
         val recFile = File(dir, "$base.subsync.json")
@@ -105,7 +105,12 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
 
         // Reference
         val embRef = media.mkv?.let { Mkv.referenceTrack(it) }
-        val ref: Pair<List<Cue>, String>? = embRef?.let { it.cues to "the subtitle track inside the video" } ?: englishReference(refs, media.durationMs)
+        val textRef: Pair<List<Cue>, String>? = embRef?.let { it.cues to "the subtitle track inside the video" } ?: englishReference(refs, media.durationMs)
+        // no subtitle reference (or the user asked): time the subtitles against when people actually speak in the audio
+        val audioWins: List<AudioSpeech.Win>? = if (forceAudio || textRef == null)
+            runCatching { AudioSpeech.windows(video, media.durationMs) }.getOrNull()?.takeIf { w -> w.sumOf { it.spans.size } >= 40 } else null
+        val ref: Pair<List<Cue>, String>? = if (audioWins != null) null else textRef
+        val refName: String? = if (audioWins != null) "the audio track" else ref?.second
 
         val wanted = cfg.subtitleLangs.toList()
         val files = JSONObject()
@@ -130,7 +135,8 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
                 if (!seen.add(s)) { f.delete(); continue }           // duplicate of an embedded/other track
                 val prev = oldBySha[s]
                 val partial = SubText.translationProgress(raw)?.takeIf { it < 100 } ?: prev?.optInt("partial")?.takeIf { it in 1..99 }
-                var v = if (ref != null) SyncEngine.withReference(cues, ref.first, ref.second, media.durationMs) else SyncEngine.durationOnly(cues, media.durationMs)
+                var v = if (audioWins != null) AudioSpeech.verdict(cues, audioWins, media.durationMs)
+                    else if (ref != null) SyncEngine.withReference(cues, ref.first, ref.second, media.durationMs) else SyncEngine.durationOnly(cues, media.durationMs)
                 // a file we already corrected re-checks as "ok": keep showing what was fixed
                 if (prev != null && prev.optString("status") in setOf("synced", "fps", "embedded") && v.status in setOf("ok", "lengthok"))
                     v = SyncVerdict(prev.optString("status"), prev.optDouble("a", 1.0), prev.optLong("b"), max(v.conf, prev.optDouble("conf", 0.0)),
@@ -181,7 +187,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
         }
         val rec = JSONObject().put("checkedAt", System.currentTimeMillis()).put("tookMs", System.currentTimeMillis() - t0)
             .put("videoHash", hash ?: JSONObject.NULL).put("durationMs", media.durationMs).put("fps", media.fps ?: JSONObject.NULL)
-            .put("reference", ref?.second ?: JSONObject.NULL).put("files", files).put("changed", org.json.JSONArray(changed)).put("dropped", dropped)
+            .put("reference", refName ?: JSONObject.NULL).put("files", files).put("changed", org.json.JSONArray(changed)).put("dropped", dropped)
             .put("fetchError", fetchErr ?: JSONObject.NULL).put("translating", translating)
         U.writeAtomic(recFile, rec.toString(2))
         return rec

@@ -402,12 +402,12 @@ class Downloader(
     }
 
     /** "Check subtitles": fetch again (with the file hash) and re-check timing. */
-    fun refreshSubs(stremioId: String) {
+    fun refreshSubs(stremioId: String, audio: Boolean = false) {
         val local = library.find(stremioId) ?: throw IllegalArgumentException("Not in the library")
         val id = U.parseId(stremioId)
         val before = local.subs.size
         scope.launch {
-            val rec = syncer?.process(if (id.isEpisode) "series" else "movie", stremioId, local.video, null)
+            val rec = syncer?.process(if (id.isEpisode) "series" else "movie", stremioId, local.video, null, audio = audio)
             if (rec == null) {
                 if (syncer != null) return@launch notice("Subtitle check already running")
                 val r = subs.fetchFor(if (id.isEpisode) "series" else "movie", stremioId, local.video.parentFile!!, local.video.nameWithoutExtension, null)

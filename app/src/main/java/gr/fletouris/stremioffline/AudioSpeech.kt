@@ -1,0 +1,242 @@
+package gr.fletouris.stremioffline
+
+import android.media.MediaCodec
+import android.media.MediaCodecList
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.nio.ByteOrder
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Finds when people are talking in a video by decoding a few samples of its audio, so subtitles can be timed against the sound
+ * itself when no subtitle track or English reference exists. The result is a list of "speech" spans (as Cue with no text) that
+ * the normal aligner can match subtitles against. Results are cached next to the video as "<base>.speech.json".
+ */
+object AudioSpeech {
+    private const val HOP_MS = 20
+    private const val WINDOW_MS = 180_000L
+    private val SPOTS = doubleArrayOf(0.06, 0.20, 0.34, 0.50, 0.66, 0.82)
+
+    /** Speech spans found in one decoded stretch of the audio (absolute times in ms). */
+    class Win(val start: Long, val end: Long, val spans: List<Cue>)
+
+    fun cached(video: File): List<Win>? = runCatching {
+        val f = File(video.parentFile, video.nameWithoutExtension + ".speech.json")
+        val j = U.readJson(f) ?: return null
+        if (j.optLong("size") != video.length() || j.optInt("v") != 2) return null
+        val a = j.getJSONArray("windows")
+        (0 until a.length()).map { i -> val w = a.getJSONObject(i); val sp = w.getJSONArray("spans")
+            Win(w.getLong("s"), w.getLong("e"), (0 until sp.length()).map { val p = sp.getJSONArray(it); Cue(p.getLong(0), p.getLong(1), "") }) }
+    }.getOrNull()
+
+    private fun store(video: File, wins: List<Win>) = runCatching {
+        val a = JSONArray()
+        wins.forEach { w -> val sp = JSONArray(); w.spans.forEach { sp.put(JSONArray().put(it.start).put(it.end)) }; a.put(JSONObject().put("s", w.start).put("e", w.end).put("spans", sp)) }
+        U.writeAtomic(File(video.parentFile, video.nameWithoutExtension + ".speech.json"), JSONObject().put("v", 2).put("size", video.length()).put("windows", a).toString())
+    }
+
+    /** Speech spans per audio window, or null when the video's audio can't be decoded on this device. */
+    fun windows(video: File, durationMs: Long): List<Win>? {
+        cached(video)?.let { return it }
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(video.absolutePath)
+            val order = (0 until ex.trackCount).filter { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                .sortedBy { i -> val l = ex.getTrackFormat(i).let { f -> if (f.containsKey(MediaFormat.KEY_LANGUAGE)) f.getString(MediaFormat.KEY_LANGUAGE) else null }.orEmpty().lowercase()
+                    if (l.startsWith("en") || l == "eng") 0 else if (l.isEmpty() || l == "und") 1 else 2 }
+            for (t in order) {
+                val fmt = ex.getTrackFormat(t)
+                val dec = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(fmt) ?: continue
+                val dur = if (durationMs > 0) durationMs else if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) / 1000 else 0L
+                if (dur <= 0) continue
+                val res = runCatching { decodeTrack(ex, t, fmt, dec, dur) }.getOrNull()
+                if (res != null && res.sumOf { it.spans.size } > 0) { store(video, res); return res }
+            }
+            return null
+        } catch (e: Exception) { return null } finally { ex.release() }
+    }
+
+    private fun decodeTrack(ex: MediaExtractor, track: Int, fmt: MediaFormat, codecName: String, durMs: Long): List<Win> {
+        ex.selectTrack(track)
+        val windows: List<Pair<Long, Long>> =
+            if (durMs <= 4 * WINDOW_MS) listOf(0L to durMs)
+            else SPOTS.map { val s = (durMs * it).toLong(); s to min(durMs, s + WINDOW_MS) }
+        val codec = MediaCodec.createByCodecName(codecName)
+        val out = ArrayList<Win>()
+        try {
+            codec.configure(fmt, null, null, 0); codec.start()
+            for ((s, e) in windows) out += Win(s, e, decodeWindow(ex, codec, s, e))
+        } finally { runCatching { codec.stop() }; codec.release() }
+        return out
+    }
+
+    private fun decodeWindow(ex: MediaExtractor, codec: MediaCodec, startMs: Long, endMs: Long): List<Cue> {
+        ex.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        codec.flush()
+        val frames = ((endMs - startMs) / HOP_MS + 2).toInt()
+        val sumSq = DoubleArray(frames); val cnt = IntArray(frames)
+        val info = MediaCodec.BufferInfo()
+        var channels = 2; var rate = 48000; var enc = 2
+        var inDone = false; var done = false; var idle = 0
+        // band-pass 300–3400 Hz (one-pole high-pass + low-pass) so bass, explosions and hiss count less than voices
+        var hpY = 0f; var xPrev = 0f; var lpY = 0f
+        while (!done && idle < 400) {
+            if (!inDone) {
+                val ii = codec.dequeueInputBuffer(5000)
+                if (ii >= 0) {
+                    val buf = codec.getInputBuffer(ii)!!
+                    val n = ex.readSampleData(buf, 0)
+                    if (n < 0 || ex.sampleTime > endMs * 1000 + 500_000) { codec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
+                    else { codec.queueInputBuffer(ii, 0, n, ex.sampleTime, 0); ex.advance() }
+                }
+            }
+            val oi = codec.dequeueOutputBuffer(info, 5000)
+            when {
+                oi >= 0 -> {
+                    idle = 0
+                    val ob = codec.getOutputBuffer(oi)
+                    if (ob != null && info.size > 0) {
+                        ob.position(info.offset); ob.limit(info.offset + info.size)
+                        val bo = ob.order(ByteOrder.nativeOrder())
+                        val bytesPer = if (enc == 4) 4 else 2
+                        val n = info.size / (bytesPer * channels)
+                        val t0 = info.presentationTimeUs / 1000.0
+                        val hpA = 1.0f - (2 * Math.PI * 300 / rate).toFloat()
+                        val lpB = (2 * Math.PI * 3400 / rate).toFloat().coerceAtMost(1f)
+                        for (k in 0 until n) {
+                            val base = info.offset + k * channels * bytesPer
+                            fun s(ch: Int): Float = if (enc == 4) bo.getFloat(base + ch * 4) else bo.getShort(base + ch * 2) / 32768f
+                            val x = if (channels >= 6) s(2) else if (channels >= 2) (s(0) + s(1)) / 2 else s(0)
+                            hpY = hpA * (hpY + x - xPrev); xPrev = x
+                            lpY += lpB * (hpY - lpY)
+                            val t = t0 + k * 1000.0 / rate
+                            val fi = ((t - startMs) / HOP_MS).toInt()
+                            if (fi in 0 until frames) { sumSq[fi] += (lpY * lpY).toDouble(); cnt[fi]++ }
+                        }
+                    }
+                    codec.releaseOutputBuffer(oi, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0 || info.presentationTimeUs >= endMs * 1000) done = true
+                }
+                oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val f = codec.outputFormat
+                    channels = max(1, f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)); rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    enc = if (f.containsKey(MediaFormat.KEY_PCM_ENCODING)) f.getInteger(MediaFormat.KEY_PCM_ENCODING) else 2
+                }
+                else -> idle++
+            }
+        }
+        return detect(sumSq, cnt, startMs)
+    }
+
+    /** Frames louder than a level between the quiet floor and the loud peaks count as speech; short gaps are bridged, blips dropped. */
+    internal fun detect(sumSq: DoubleArray, cnt: IntArray, startMs: Long): List<Cue> {
+        val db = DoubleArray(sumSq.size) { if (cnt[it] > 0) 10 * log10(sumSq[it] / cnt[it] + 1e-10) else -100.0 }
+        val live = db.filter { it > -99 }.sorted()
+        if (live.size < 200) return emptyList()
+        val floor = live[(live.size * 0.15).toInt()]; val peak = live[(live.size * 0.95).toInt()]
+        if (peak - floor < 10) return emptyList()
+        val thr = floor + (peak - floor) * 0.5
+        val spans = ArrayList<LongArray>()
+        var i = 0
+        while (i < db.size) {
+            if (db[i] > thr) {
+                var j = i; var gap = 0; var last = i
+                while (j < db.size && gap <= 14) { if (db[j] > thr) { last = j; gap = 0 } else gap++; j++ }
+                if ((last - i + 1) * HOP_MS >= 200) spans += longArrayOf(startMs + i.toLong() * HOP_MS, startMs + (last + 1).toLong() * HOP_MS)
+                i = last + 1
+            } else i++
+        }
+        return spans.map { Cue(it[0], it[1], "") }
+    }
+
+    // ------------------------------------------------------------------ matching subtitles to speech
+
+    private const val STEP = 100L // ms resolution of the coarse search
+    private const val SEARCH = 200_000L // ± ms
+
+    private fun mask(spans: List<Cue>, from: Long, to: Long, step: Long): FloatArray {
+        val n = ((to - from) / step).toInt() + 1
+        val a = FloatArray(n)
+        for (c in spans) {
+            val s = ((c.start - from) / step).toInt().coerceAtLeast(0); val e = ((c.end - from) / step).toInt().coerceAtMost(n - 1)
+            for (i in s..e) if (i in 0 until n) a[i] = 1f
+        }
+        return a
+    }
+
+    /** Pearson correlation between the window's speech and the subtitle activity shifted by [k] steps. */
+    private fun corr(a: FloatArray, sub: FloatArray, base: Int, k: Int): Double {
+        val n = a.size; var sa = 0.0; var sb = 0.0; var sab = 0.0; var saa = 0.0; var sbb = 0.0
+        for (i in 0 until n) { val j = base + i + k; val y = if (j in sub.indices) sub[j].toDouble() else 0.0; val x = a[i].toDouble()
+            sa += x; sb += y; sab += x * y; saa += x * x; sbb += y * y }
+        val va = saa - sa * sa / n; val vb = sbb - sb * sb / n
+        return if (va <= 1e-9 || vb <= 1e-9) 0.0 else (sab - sa * sb / n) / Math.sqrt(va * vb)
+    }
+
+    private class Fit(val centre: Long, val offset: Long, val r: Double, val r0: Double, val rMed: Double)
+
+    /** For each window: how far (ms) subtitle activity has to be read ahead to line up with the speech, and how well. */
+    private fun fits(cues: List<Cue>, wins: List<Win>): List<Fit> {
+        if (cues.isEmpty()) return emptyList()
+        val lo = (wins.minOf { it.start } - SEARCH - 5000).coerceAtLeast(-SEARCH)
+        val hi = max(cues.maxOf { it.end }, wins.maxOf { it.end }) + SEARCH
+        val sub = mask(cues, lo, hi, STEP)
+        val out = ArrayList<Fit>()
+        for (w in wins) {
+            if (w.spans.size < 8) continue
+            val a = mask(w.spans, w.start, w.end, STEP)
+            val base = ((w.start - lo) / STEP).toInt()
+            val kMax = (SEARCH / STEP).toInt()
+            val rs = DoubleArray(2 * kMax + 1) { corr(a, sub, base, it - kMax) }
+            var bi = 0; for (i in rs.indices) if (rs[i] > rs[bi]) bi = i
+            // refine at 20 ms around the winner
+            val sub20 = mask(cues, lo, hi, 20); val a20 = mask(w.spans, w.start, w.end, 20); val base20 = ((w.start - lo) / 20).toInt()
+            var bestK = (bi - kMax) * 5; var bestR = -1.0
+            for (k in (bi - kMax) * 5 - 6..(bi - kMax) * 5 + 6) { val r = corr(a20, sub20, base20, k); if (r > bestR) { bestR = r; bestK = k } }
+            val sorted = rs.sorted()
+            out += Fit((w.start + w.end) / 2, bestK * 20L, bestR, rs[kMax], sorted[sorted.size / 2])
+        }
+        return out
+    }
+
+    /**
+     * Decides whether the subtitle matches the audio, is shifted by a constant, or drifts like a frame-rate mismatch.
+     * Needs several windows to agree, otherwise it says nothing (the caller keeps its length check).
+     */
+    fun verdict(cues: List<Cue>, wins: List<Win>, durationMs: Long): SyncVerdict {
+        if (cues.size < 5) return SyncVerdict("rejected", note = "Almost empty subtitle")
+        val fs = fits(cues, wins).filter { it.r >= 0.25 && it.r - it.rMed >= 0.12 }
+        val ref = "the audio track"
+        val need = if (wins.size >= 3) 2 else 1
+        // constant shift: windows that agree within 400 ms
+        var best: List<Fit> = emptyList()
+        for (f in fs) { val g = fs.filter { Math.abs(it.offset - f.offset) <= 400 }; if (g.size > best.size) best = g }
+        if (best.size >= need && best.size * 2 > fs.size - 0 || best.size >= 3) {
+            val off = best.map { it.offset }.sorted()[best.size / 2]
+            val conf = (best.size.toDouble() / max(wins.size, 1)).coerceAtMost(1.0) * best.map { it.r }.average().coerceAtMost(1.0) * 1.4
+            if (Math.abs(off) < 250) return SyncVerdict("ok", conf = conf.coerceIn(0.4, 1.0), reference = ref, note = "Matches the speech in the $ref")
+            return SyncVerdict("synced", 1.0, -off, conf.coerceIn(0.4, 1.0), ref, "Shifted " + "%+.1f s".format(-off / 1000.0).replace("-", "−") + " (timed against the audio)")
+        }
+        // drift: offsets move linearly with time, like a 25 ↔ 23.976 fps mismatch
+        if (fs.size >= 3) {
+            val a = fs.minByOrNull { it.centre }!!; val b = fs.maxByOrNull { it.centre }!!
+            if (b.centre - a.centre > 600_000) {
+                val m = (b.offset - a.offset).toDouble() / (b.centre - a.centre)
+                val scale = 1.0 / (1.0 + m)
+                val snapped = Aligner.SCALES.minByOrNull { Math.abs(it - scale) }
+                if (snapped != null && Math.abs(snapped - 1.0) > 0.002 && Math.abs(snapped - scale) < 0.003) {
+                    val c0 = a.offset - m * a.centre
+                    val ok = fs.all { Math.abs(it.offset - (m * it.centre + c0)) <= 500 }
+                    if (ok) { val bb = (-c0 * snapped).toLong()
+                        return SyncVerdict("fps", snapped, bb, 0.6, ref, "Frame rate fixed ${SyncEngine.fpsLabel(snapped) ?: "×%.4f".format(snapped)} (timed against the audio)") }
+                }
+            }
+        }
+        return SyncVerdict("unverified", note = "Couldn't match the audio").let { SyncEngine.durationOnly(cues, durationMs).let { d -> if (d.status == "lengthok") d.copy(note = "Audio check inconclusive; " + d.note) else d } }
+    }
+}
