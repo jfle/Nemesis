@@ -97,6 +97,7 @@ class Downloader(
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val notices = ArrayDeque<JSONObject>()
     var syncer: SubSyncer? = null
+    var ai: AiSubs? = null
     private val active = setOf("queued", "downloading", "paused")
 
     init {
@@ -302,6 +303,17 @@ class Downloader(
                     files.isNotEmpty() -> {
                         s.put("status", "done").put("message", "${files.size} subtitle file(s)")
                         if (job.status == "done" && attempt > 0) library.find(job.stremioId)?.let { syncJob(job, it.video) }
+                    }
+                    // Pi first, tablet as backup: nothing from the addons (Pi off?), or its translation is taking too long.
+                    ai?.autoFallback() == true && (r.found == 0 || (r.placeholders > 0 && attempt >= 5)) -> {
+                        s.put("status", "waiting").put("message", "Translating on this tablet…"); save()
+                        val o = ai!!.generate(job.j.getString("type"), job.stremioId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename")) { pct ->
+                            s.put("message", "Translating on this tablet… $pct%")
+                        }
+                        if (o.file != null) {
+                            files += o.file; s.put("files", JSONArray(files.toList())).put("status", "done").put("message", o.message)
+                            library.invalidate()
+                        } else s.put("status", "none").put("message", o.message)
                     }
                     r.placeholders > 0 && attempt < cfg.subtitleRetries -> {
                         s.put("status", "waiting").put("message", "Waiting for translation… (${attempt + 1}/${cfg.subtitleRetries})")

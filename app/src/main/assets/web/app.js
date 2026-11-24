@@ -334,6 +334,7 @@ function localMenu(id) {
     <button class="opt" data-a="play">${ICON.play}<span>Play</span></button>
     ${APP ? `<button class="opt" data-a="open-with">${ICON.play}<span>Open with…</span></button>` : `<button class="opt" data-a="vlc">${ICON.vlc}<span>Open in VLC<span class="sub">For formats the built-in player can't play</span></span></button>`}
     <button class="opt" data-a="subs">${ICON.cc}<span>Check subtitles<span class="sub">${esc(subLine(f.item.subs))}</span></span></button>
+    <button class="opt" data-a="ai">${ICON.cc}<span>Generate AI subtitles<span class="sub">Translate the English subtitle on this tablet</span></span></button>
     ${subList(f.item.subs)}
     <button class="opt" data-a="del" style="color:#ff6b6b">${ICON.trash}<span>Delete download<span class="sub">${fmt(f.item.size)}</span></span></button>`);
   document.querySelectorAll('#sheet [data-a]').forEach((b) => {
@@ -344,6 +345,9 @@ function localMenu(id) {
       if (b.dataset.a === 'vlc') location.href = vlcIntent(f.item);
       if (b.dataset.a === 'subs') {
         try { await api('/api/library/subsync', { stremioId: id }); toast('Checking subtitles — this takes a minute'); } catch (e) { toast(e.message); }
+      }
+      if (b.dataset.a === 'ai') {
+        try { await api('/api/library/ai-subs', { stremioId: id }); toast('Translating on this tablet — you will get a notice when it is done'); } catch (e) { toast(e.message); }
       }
       if (b.dataset.a === 'del') {
         try { await api('/api/library/delete', { stremioId: id }); toast('Download deleted'); render(); } catch (e) { toast(e.message); }
@@ -1078,6 +1082,7 @@ function drawSettings() {
     </section><section class="settings-section"><h2 class="section-title">Sources & subtitles</h2>
     <div class="set">
       <a class="r" href="#/sources"><span class="grow"><b>Stremio account & sources</b><small>${s.signedIn ? `Signed in as ${esc(s.stremioEmail)} · addons sync automatically` : s.hasSources ? 'Using manual links · sign in with Stremio to import your addons' : '⚠ Sign in with Stremio to import your addons'}</small></span>${ICON.chev}</a>
+      <a class="r" href="#/ai"><span class="grow"><b>AI subtitles</b><small>Translate on this tablet with your local model, API keys or accounts — no Pi needed</small></span>${ICON.chev}</a>
     </div>
     </section><section class="settings-section"><h2 class="section-title">Storage</h2>
     <div class="set"><div class="r"><span class="grow"><b>Download location</b><small>${esc(LIB.downloadDir)}${LIB.disk ? ` · ${fmt(LIB.disk.free)} free` : ''}</small></span></div></div>
@@ -1151,6 +1156,85 @@ route(/^\/about$/, async () => {
   } catch {
     if (fields.isConnected) fields.insertAdjacentHTML('beforeend', '<div class="r"><dt>Build details</dt><dd>Unavailable</dd></div>');
   }
+});
+
+// ---------------------------------------------------------------- AI subtitles (tablet-side translation)
+route(/^\/ai$/, async () => {
+  let c = await api('/api/ai/config');
+  let list = c.providers.map((p) => ({ ...p }));
+  const kindOf = (id) => c.kinds.find((k) => k.id === id);
+  const modes = [['fallback', 'Automatic', 'After a download, if the Pi has no Greek subtitle (or is off), translate here.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
+  let mode = c.mode;
+  const draw = () => {
+    $('#app').innerHTML = `${pageHeader('AI subtitles', { back: '#/settings' })}<div class="page">
+      <p class="muted small">Translation runs on this tablet, so subtitles can be made with the Pi off. Order: <b>local model</b> first, then your providers from top to bottom. A provider that fails is skipped for 5 minutes and the next one takes over. Keys stay on this tablet, encrypted.</p>
+      <div class="section-title">When to translate</div>
+      <div class="set">${modes.map(([k, t, d]) => `<button class="r" data-mode="${k}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${mode === k ? 'on' : ''}"></span></button>`).join('')}</div>
+      <div class="section-title">Local model (always first)</div>
+      <label class="small muted">Server address — e.g. http://192.168.1.35:1234/v1 (leave empty for none)</label>
+      <input id="lurl" class="ta" type="text" autocapitalize="none" value="${esc(c.localUrl)}" placeholder="http://192.168.1.35:1234/v1">
+      <label class="small muted" style="display:block;margin-top:10px">Model name</label>
+      <input id="lmodel" class="ta" type="text" autocapitalize="none" value="${esc(c.localModel)}">
+      <div class="row-actions"><button class="btn grey" id="ltest">Test local model</button></div>
+      <div class="section-title">Providers, in order</div>
+      <div class="set">${list.length ? list.map((p, i) => `<div class="r" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel)}</small></span>
+          <button class="btn grey" data-a="up" data-i="${i}">▲</button><button class="btn grey" data-a="down" data-i="${i}">▼</button><button class="btn grey" data-a="test" data-i="${i}">Test</button><button class="btn grey" data-a="del" data-i="${i}">✕</button></div>`).join('')
+        : '<div class="r"><span class="grow muted">No cloud providers yet.</span></div>'}</div>
+      <div class="section-title">Add a provider</div>
+      <select id="nkind" class="ta">${c.kinds.map((k) => `<option value="${k.id}">${esc(k.label)}</option>`).join('')}</select>
+      <input id="nkey" class="ta" type="password" autocapitalize="none" autocomplete="off" placeholder="API key" style="margin-top:8px">
+      <input id="nmodel" class="ta" type="text" autocapitalize="none" placeholder="Model (optional)" style="margin-top:8px">
+      <input id="nurl" class="ta" type="text" autocapitalize="none" placeholder="Server address (optional)" style="margin-top:8px">
+      <div class="muted small" id="nhint" style="margin-top:6px"></div>
+      <div class="row-actions"><button class="btn grey" id="ntest">Test</button><button class="btn blue" id="nadd">Add to list</button></div>
+      <div id="out" class="muted small" role="status" style="margin-top:12px"></div>
+      <div class="row-actions" style="margin-top:18px"><button class="btn white" id="save">Save</button></div>
+    </div>`;
+    bind();
+  };
+  const out = (html) => { $('#out').innerHTML = html; };
+  const payload = () => ({ mode, localUrl: $('#lurl').value, localModel: $('#lmodel').value,
+    providers: list.map((p) => ({ id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, enabled: p.enabled, ...(p.newKey ? { key: p.newKey } : {}) })) });
+  const keep = () => { const v = { u: $('#lurl').value, m: $('#lmodel').value }; return v; };
+  const bind = () => {
+    const hint = () => { const k = kindOf($('#nkind').value); $('#nhint').innerHTML = k.keyUrl ? `Get a key at ${esc(new URL(k.keyUrl).host)}` : 'For an OpenAI-compatible server (leave the key empty if it needs none)'; $('#nmodel').placeholder = `Model (default ${k.model})`; $('#nurl').placeholder = `Server address (default ${k.baseUrl})`; };
+    $('#nkind').onchange = hint; hint();
+    document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { const v = keep(); mode = b.dataset.mode; draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; }; });
+    document.querySelectorAll('[data-a]').forEach((b) => {
+      b.onclick = async () => {
+        const i = +b.dataset.i; const v = keep();
+        if (b.dataset.a === 'test') {
+          const p = list[i]; out('Testing…');
+          try { const r = await api('/api/ai/test', { id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, ...(p.newKey ? { key: p.newKey } : {}) }); out(r.ok ? `✓ ${esc(p.label)} works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
+          return;
+        }
+        if (b.dataset.a === 'up' && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
+        if (b.dataset.a === 'down' && i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]];
+        if (b.dataset.a === 'del') list.splice(i, 1);
+        draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m;
+      };
+    });
+    $('#ltest').onclick = async () => {
+      out('Testing…');
+      try { const r = await api('/api/ai/test', { local: true, baseUrl: $('#lurl').value.trim(), model: $('#lmodel').value.trim() }); out(r.ok ? `✓ Local model works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
+    };
+    $('#ntest').onclick = async () => {
+      out('Testing…');
+      try { const r = await api('/api/ai/test', { kind: $('#nkind').value, key: $('#nkey').value, model: $('#nmodel').value.trim(), baseUrl: $('#nurl').value.trim() }); out(r.ok ? `✓ Works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
+    };
+    $('#nadd').onclick = () => {
+      const kind = $('#nkind').value; const key = $('#nkey').value.trim();
+      if (!key && kind !== 'custom') { out('<span style="color:#ff6b6b">Enter an API key first.</span>'); return; }
+      if (list.length >= 8) { out('Up to 8 providers.'); return; }
+      const v = keep();
+      list.push({ id: '', kind, label: kindOf(kind).label, model: $('#nmodel').value.trim(), baseUrl: $('#nurl').value.trim(), enabled: true, hasKey: !!key, keyTail: key.slice(-4), defaultModel: kindOf(kind).model, newKey: key });
+      draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; out('Added — press Save to keep the list.');
+    };
+    $('#save').onclick = async () => {
+      try { c = await api('/api/ai/config', payload()); list = c.providers.map((p) => ({ ...p })); mode = c.mode; draw(); out('Saved'); toast('Saved'); } catch (e) { toast(e.message); }
+    };
+  };
+  draw();
 });
 
 // ---------------------------------------------------------------- Sources (Stremio account + extras)

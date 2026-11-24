@@ -1,0 +1,87 @@
+package gr.fletouris.stremioffline
+
+import fi.iki.elonen.NanoHTTPD
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** A tiny OpenAI-compatible server: GET /v1/models and POST /v1/chat/completions. */
+private class MockLlm(val prefix: String) : NanoHTTPD("127.0.0.1", 0) {
+    @Volatile var chatStatus = 200
+    @Volatile var modelsStatus = 200
+    @Volatile var chatCalls = 0
+    override fun serve(session: IHTTPSession): Response {
+        if (session.uri.endsWith("/models")) {
+            return newFixedLengthResponse(Response.Status.lookup(modelsStatus), "application/json", """{"data":[{"id":"llama-krikri-8b-instruct"}]}""")
+        }
+        chatCalls++
+        if (chatStatus != 200) return newFixedLengthResponse(Response.Status.lookup(chatStatus), "application/json", """{"error":{"message":"nope"}}""")
+        val files = HashMap<String, String>(); session.parseBody(files)
+        val msgs = JSONObject(files["postData"]).getJSONArray("messages")
+        val lines = JSONObject(msgs.getJSONObject(msgs.length() - 1).getString("content")).getJSONObject("lines")
+        val out = JSONObject(); lines.keys().forEach { out.put(it, "$prefix ${lines.getString(it)}") }
+        val reply = JSONObject().put("choices", org.json.JSONArray().put(JSONObject().put("message", JSONObject().put("content", out.toString()))))
+        return newFixedLengthResponse(Response.Status.OK, "application/json", reply.toString())
+    }
+    val base get() = "http://127.0.0.1:$listeningPort/v1"
+}
+
+class AiTranslatorTest {
+    private val cues = (1..8).map { Cue(it * 3000L, it * 3000L + 2000, "Line $it") }
+    private fun store(local: String, vararg cloud: Pair<String, String>): AiStore {
+        val f = File.createTempFile("aistore", ".json").apply { delete(); deleteOnExit() }
+        val s = AiStore(f, { it }, { it })
+        s.update(JSONObject().put("localUrl", local).put("providers", org.json.JSONArray().apply {
+            cloud.forEach { (url, key) -> put(JSONObject().put("kind", "custom").put("baseUrl", url).put("key", key)) }
+        }))
+        return s
+    }
+
+    @Test fun parsesFencedBrokenAndArrayAnswers() {
+        assertEquals("α", AiTranslator.parseModelJson("```json\n{\"1\":\"α\"}\n```")["1"])
+        assertEquals("β", AiTranslator.parseModelJson("{\"lines\":{\"1\":\"β\"}}")["1"])
+        val broken = AiTranslator.parseModelJson("{\"1\":\"α\",6\":\"ζ\", \"7\":\"η\"}")
+        assertEquals("η", broken["7"])
+        assertEquals("x", AiTranslator.parseModelJson("[\"x\",\"y\"]")["1"])
+        assertEquals("ok", AiTranslator.stripThinking("<think>hmm</think> ok"))
+    }
+
+    @Test fun batchesRespectSizeAndLength() {
+        val many = (1..45).map { Cue(it * 1000L, it * 1000L + 500, "x") }
+        assertEquals(listOf(20, 20, 5), AiTranslator.makeBatches(many).map { it.size })
+        val long = (1..4).map { Cue(it * 1000L, it * 1000L + 500, "y".repeat(3500)) }
+        assertEquals(listOf(1, 1, 1, 1), AiTranslator.makeBatches(long).map { it.size })
+    }
+
+    @Test fun localFirstThenProvidersInOrderAndFailedOnesAreSkipped() {
+        val local = MockLlm("LOC").also { it.start() }; val a = MockLlm("A").also { it.start() }; val b = MockLlm("B").also { it.start() }
+        try {
+            val st = store(local.base, a.base to "ka", b.base to "kb")
+            val tr = AiTranslator(st)
+            assertEquals(listOf("Local model", "Custom OpenAI-compatible", "Custom OpenAI-compatible"), tr.chain().map { it.label })
+
+            var r = tr.translate(cues, "Greek")
+            assertEquals("LOC Line 1", r.cues[0].text); assertEquals(0, a.chatCalls)
+
+            local.modelsStatus = 500                      // home server unreachable -> first cloud provider answers
+            Thread.sleep(21_000)                            // the availability check is cached for 20 s
+            r = tr.translate(cues, "Greek")
+            assertEquals("A Line 3", r.cues[2].text); assertEquals(0, b.chatCalls)
+
+            a.chatStatus = 401                              // bad key -> next one, and A is skipped afterwards
+            r = tr.translate(cues, "Greek")
+            assertEquals("B Line 2", r.cues[1].text)
+            val aCalls = a.chatCalls
+            tr.translate(cues, "Greek")
+            assertEquals(aCalls, a.chatCalls)
+            assertEquals(0, r.failed)
+        } finally { local.stop(); a.stop(); b.stop() }
+    }
+
+    @Test fun noProviderIsAClearError() {
+        val tr = AiTranslator(store(""))
+        try { tr.translate(cues, "Greek"); throw AssertionError("expected an error") } catch (e: AiTranslator.AiError) { assertTrue(e.message!!.contains("No AI provider")) }
+    }
+}

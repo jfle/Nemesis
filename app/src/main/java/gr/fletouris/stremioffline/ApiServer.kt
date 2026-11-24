@@ -93,6 +93,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     .put("buildType", BuildConfig.BUILD_TYPE))
                 p == "/api/library" -> return json(libraryState())
                 p == "/api/config" -> return json(Core.cfg.publicJson())
+                p == "/api/ai/config" -> return json(Core.ai.store.publicJson())
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))
                 p == "/api/discover/online" -> {
                     fun param(key: String) = s.parameters[key]?.firstOrNull().orEmpty()
@@ -184,6 +185,22 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 if (Core.dl.activeFor(id) != null) throw ApiError(409, "It is still downloading — cancel it first.")
                 Core.library.delete(id); return json(JSONObject().put("ok", true))
             }
+            "/api/ai/config" -> { Core.ai.store.update(b); return json(Core.ai.store.publicJson()) }
+            "/api/ai/test" -> {
+                val store = Core.ai.store
+                val prov = if (b.optBoolean("local")) AiTranslator.Prov("local", "custom", "openai", b.optString("model").ifBlank { store.localModel }, b.optString("baseUrl").ifBlank { store.localUrl }.trimEnd('/'), "", true)
+                else {
+                    val kind = AiKinds.all[b.optString("kind")] ?: throw ApiError(400, "Unknown provider")
+                    val stored = store.entries.firstOrNull { it.id == b.optString("id") }?.let { store.keyOf(it) }.orEmpty()
+                    val key = if (b.has("key") && b.optString("key").isNotBlank()) b.optString("key").trim() else stored
+                    if (key.isEmpty() && b.optString("kind") != "custom") throw ApiError(400, "Enter an API key first")
+                    AiTranslator.Prov(b.optString("id"), b.optString("kind"), kind.type, b.optString("model").ifBlank { kind.model }, b.optString("baseUrl").ifBlank { kind.baseUrl }.trimEnd('/'), key, false)
+                }
+                if (prov.baseUrl.isEmpty()) throw ApiError(400, "Enter the address first")
+                return try { val (text, ms) = Core.ai.translator.test(prov); json(JSONObject().put("ok", true).put("sample", text).put("ms", ms)) }
+                catch (e: Exception) { json(JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName)) }
+            }
+            "/api/library/ai-subs" -> { Core.ai.generateFor(b.optString("stremioId")); return json(JSONObject().put("ok", true)) }
             "/api/library/subsync" -> { Core.dl.refreshSubs(b.optString("stremioId")); return json(JSONObject().put("ok", true)) }
             "/api/library/subs" -> { Core.dl.refreshSubs(b.optString("stremioId")); return json(JSONObject().put("ok", true)) }
         }

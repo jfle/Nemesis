@@ -21,6 +21,7 @@ object Core {
     lateinit var account: StremioAccount; private set
     lateinit var syncer: SubSyncer; private set
     lateinit var history: History; private set
+    lateinit var ai: AiSubs; private set
     private var server: ApiServer? = null
     @Volatile private var ready = false
 
@@ -35,6 +36,8 @@ object Core {
         cands = Candidates(data)
         dl = Downloader(data, cfg, client, library, subs) { startService() }
         syncer = SubSyncer(cfg, subs, library).also { dl.syncer = it }
+        val aiStore = AiStore(File(app.filesDir, "ai-providers.json"))
+        ai = AiSubs(cfg, client, subs, aiStore, AiTranslator(aiStore, client.http), library) { dl.notice(it) }.also { dl.ai = it }
         browse = Browse(cfg, client, library, cands, dl)
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
         account = StremioAccount(cfg, client)
