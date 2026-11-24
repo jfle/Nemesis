@@ -85,3 +85,22 @@ class AiTranslatorTest {
         try { tr.translate(cues, "Greek"); throw AssertionError("expected an error") } catch (e: AiTranslator.AiError) { assertTrue(e.message!!.contains("No AI provider")) }
     }
 }
+
+class LocalSessionTest {
+    @Test fun closedPortSkipsTheLocalModelForTheSession() {
+        val s = java.net.ServerSocket(0); val port = s.localPort; s.close()          // nothing listens here: PC switched off
+        val cloud = MockLlm("CLOUD").also { it.start() }
+        try {
+            val f = File.createTempFile("aistore", ".json").apply { delete(); deleteOnExit() }
+            val st = AiStore(f, { it }, { it })
+            st.update(JSONObject().put("localUrl", "http://127.0.0.1:$port/v1").put("providers", org.json.JSONArray().put(JSONObject().put("kind", "custom").put("baseUrl", cloud.base).put("key", "k"))))
+            val tr = AiTranslator(st)
+            val t0 = System.currentTimeMillis()
+            assertEquals(listOf("Custom OpenAI-compatible"), tr.chain().map { it.label })
+            val r = tr.translate((1..8).map { Cue(it * 3000L, it * 3000L + 2000, "Line $it") }, "Greek")
+            assertEquals("CLOUD Line 1", r.cues[0].text)
+            assertTrue("took ${System.currentTimeMillis() - t0} ms", System.currentTimeMillis() - t0 < 5000)
+            assertTrue(tr.localStatus()!!.startsWith("offline"))
+        } finally { cloud.stop() }
+    }
+}

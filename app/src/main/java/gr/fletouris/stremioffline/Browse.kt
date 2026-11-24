@@ -355,24 +355,16 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         return JSONArray(res.filterNotNull())
     }
 
-    private val ladder = listOf("2160p", "1440p", "1080p", "720p", "480p")
-
-    private fun score(res: String?, tok: Set<String>, hevc: Boolean, remux: Boolean, size: Long?, i: Int): Double {
-        val target = ladder.indexOf(cfg.quality)
-        val r = res?.let { ladder.indexOf(it) } ?: -1
-        var s = when { r == -1 -> 40.0; r == target -> 100.0; r > target -> 70.0 - (r - target) * 12; else -> 62.0 - (target - r) * 15 }
-        if (cfg.preferCompatible && hevc) s -= 25
-        if ("vc1" in tok) s -= 40 // VC-1 video rarely plays on Android
-        if (cfg.preferCompatible && ("dts" in tok || "truehd" in tok)) s -= 15 // many tablets lack DTS/TrueHD decoders
-        if (remux) s -= 30
-        if (size != null && size > 12L * 1024 * 1024 * 1024) s -= 20
-        return s - i * 0.5
-    }
+    private val ladder = StreamRank.LADDER
 
     fun streams(type: String, sid: String, online: Boolean = false, manifests: List<String> = cfg.sourceAddons.toList()): JSONObject {
         if (manifests.isEmpty()) throw ApiError(400, "No download source yet — sign in with Stremio in Settings › Stremio account & sources.")
         val out = mutableListOf<JSONObject>(); val errors = JSONArray()
         var i = 0
+        // 3.0: the OpenSubtitles list for this title, fetched alongside the streams, so each stream can be scored
+        // by whether a subtitle in your language was made for that release.
+        val catalog = arrayOfNulls<List<JSONObject>>(1)
+        val catThread = Thread { catalog[0] = runCatching { Core.subs.catalog(type, sid) }.getOrNull() }.also { it.start() }
         val results = manifests.map { m ->
             val th = arrayOfNulls<Any>(1)
             val t = Thread {
@@ -396,7 +388,15 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             }
             t.start(); t to th
         }.map { (t, th) -> t.join(); th[0] }
-        results.filterNotNull()
+        catThread.join(15_000)
+        val wanted = cfg.subtitleLangs.toSet()
+        fun subList(pred: (String) -> Boolean) = (catalog[0] ?: emptyList()).filter { pred(U.normLang(it.optString("lang"))) }.map {
+            Triple(listOf(it.optString("movieReleaseName"), it.optString("subtitleFileName")).filter { n -> n.isNotBlank() }.joinToString(" "),
+                it.optInt("fpsMilli", 0).takeIf { f -> f > 0 }?.let { f -> f / 1000.0 }, it.optString("m") == "h")
+        }
+        val wantedSubs = subList { it in wanted }
+        val englishSubs = subList { it == "eng" }
+        val caps = DeviceProbe.caps(Core.app)
         for (r in results) {
             if (r == null) continue
             if (r is Exception) { errors.put(r.message); continue }
@@ -418,6 +418,12 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     audio.isEmpty() -> 0
                     else -> -1
                 }
+                val filename = hints?.str("filename")
+                val stremRel = Release.parse(listOfNotNull(filename, label).joinToString(" "))
+                val ranked = StreamRank.score(StreamRank.Input(label, filename, tok, res, size, i,
+                    wantedSubMatch = if (wantedSubs.isEmpty()) null else StreamRank.bestMatch(stremRel, wantedSubs),
+                    englishSubMatch = if (englishSubs.isEmpty()) null else StreamRank.bestMatch(stremRel, englishSubs),
+                    isMovie = type == "movie"), caps, cfg.quality, cfg.preferCompatible)
                 val cid = cands.create(s, type, sid, m, name)
                 out += JSONObject().put("cid", cid).put("source", name).put("name", s.optString("name").replace(Regex("\\s*\\n\\s*"), " "))
                     .put("title", s.optString("title", s.optString("description"))).put("label", label)
@@ -426,7 +432,10 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     .put("audio", JSONArray(audio.map { AudioLanguages.display(it) }))
                     .put("audioRank", audioRank)
                     .put("audioAllowed", audio.isEmpty() || audio.any { it in allowed })
-                    .put("score", score(res, tok, hevc, "remux" in tok, size, i++))
+                    .put("sourceType", StreamRank.sourceScore(ranked.release).second ?: JSONObject.NULL)
+                    .put("why", JSONArray(ranked.why))
+                    .put("subFit", ranked.why.firstOrNull { it.contains("subtitle") } ?: JSONObject.NULL)
+                    .put("score", ranked.score).also { i++ }
             }
         }
         val preferred = if (online) OnlinePlayback.preferredSource(type, sid) else null

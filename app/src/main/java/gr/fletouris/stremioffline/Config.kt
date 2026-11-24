@@ -21,8 +21,9 @@ class Config(private val ctx: Context) {
     var maxSubsPerLang = 2
     var maxConcurrent = 1
     var metaUrl = "https://v3-cinemeta.strem.io"
-    var quality = "1080p"
+    var quality = "auto"  // 3.0: best for this device (1080p on an 11-inch tablet)
     var preferCompatible = true
+    private var v3 = false
     var smartDownloads = true
     var deleteWatched = false
     @Volatile var episodeAlerts = false
@@ -66,6 +67,8 @@ class Config(private val ctx: Context) {
         maxConcurrent = j.optInt("maxConcurrent", maxConcurrent)
         metaUrl = j.optString("metaUrl", metaUrl)
         quality = j.optString("quality", quality)
+        // 3.0: the old default (1080p) becomes "best for this device"; a choice made on purpose (720p / 4K) stays
+        if (!j.optBoolean("v3", false)) { if (quality == "1080p") quality = "auto"; v3 = true }
         preferCompatible = j.optBoolean("preferCompatible", preferCompatible)
         smartDownloads = j.optBoolean("smartDownloads", smartDownloads)
         episodeAlerts = j.optBoolean("episodeAlerts", false)
@@ -116,7 +119,7 @@ class Config(private val ctx: Context) {
         put("audioLanguage", audioLanguage)
         put("subtitleLangs", JSONArray(subtitleLangs))
         put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
-        put("metaUrl", metaUrl); put("quality", quality)
+        put("metaUrl", metaUrl); put("quality", quality); put("v3", true)
         put("preferCompatible", preferCompatible); put("smartDownloads", smartDownloads); put("deleteWatched", deleteWatched)
         put("stremioAuthKey", stremioAuthKey ?: JSONObject.NULL); put("stremioEmail", stremioEmail ?: JSONObject.NULL); put("lastSync", lastSync)
         put("importedAddons", importedAddons); put("accountSources", JSONArray(accountSources)); put("accountSubs", JSONArray(accountSubs))

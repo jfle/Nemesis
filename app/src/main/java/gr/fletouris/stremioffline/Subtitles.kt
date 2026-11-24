@@ -32,7 +32,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     fun onlineTracks(stream: JSONObject): OnlineResult {
         val type = stream.getString("type")
         val id = stream.getString("stremioId")
-        val providers = cfg.subtitleAddons.toList()
+        val providers = orderedAddons()
         val preferred = cfg.subtitleLangs.toList()
         val imported = cfg.importedAddons
         val names = (0 until imported.length()).mapNotNull { imported.optJSONObject(it) }
@@ -145,23 +145,51 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     /** Downloads + decodes one subtitle; null if it isn't a usable subtitle. */
     fun downloadText(url: String, lang: String): String? = runCatching { decode(download(url), lang).let { (t, f) -> if (f == null) null else t } }.getOrNull()
 
+    /** Real subtitles first: OpenSubtitles v3, then other real-subtitle addons, then AI addons (3.0). */
+    fun orderedAddons(): List<String> {
+        val all = (cfg.subtitleAddons.toList() + OPENSUBTITLES).distinct()
+        fun rank(u: String) = when { isOpenSubtitles(u) -> 0; isAiAddon(u) -> 2; else -> 1 }
+        return all.withIndex().sortedWith(compareBy({ rank(it.value) }, { it.index })).map { it.value }
+    }
+    private fun isAiAddon(url: String): Boolean {
+        val name = (0 until cfg.importedAddons.length()).mapNotNull { cfg.importedAddons.optJSONObject(it) }.firstOrNull { it.optString("url") == url }?.optString("name").orEmpty()
+        return Regex("\\bai\\b|fletouris|translat|μετάφρ", RegexOption.IGNORE_CASE).containsMatchIn("$name $url")
+    }
+
+    /**
+     * The OpenSubtitles v3 list for a title (release names, fps, hash flags), cached for 30 minutes — used to rank
+     * streams by whether a subtitle fits them *before* downloading.
+     */
+    fun catalog(type: String, stremioId: String): List<JSONObject> = client.cached("os-catalog:$type:$stremioId", 1_800_000) {
+        org.json.JSONArray(runCatching { client.subtitles(OPENSUBTITLES, type, stremioId, null, null, 0, timeoutMs = 12_000) }.getOrDefault(emptyList()))
+    }.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
+
     fun fetchFor(type: String, stremioId: String, dir: File, baseName: String, filename: String?,
                  videoHash: String? = null, videoSize: Long = 0, extraSlots: Int = 0, acceptPartial: Boolean = false): Result {
         val res = Result()
         val wanted = cfg.subtitleLangs.toList()
-        data class Cand(val url: String, val lang: String)
+        data class Cand(val url: String, val lang: String, val addon: Int, val score: Int, val meta: JSONObject)
         val cands = mutableListOf<Cand>()
-        for (m in cfg.subtitleAddons.toList()) {
+        val video = Release.parse(filename)
+        for ((ai, m) in orderedAddons().withIndex()) {
             try {
                 for (s in client.subtitles(m, type, stremioId, filename, videoHash, videoSize)) {
                     val lang = U.normLang(s.optString("lang"))
                     val url = s.optString("url")
-                    if (url.isNotEmpty() && lang in wanted) cands += Cand(url, lang)
+                    val name = listOf(s.optString("movieReleaseName"), s.optString("subtitleFileName")).filter { it.isNotBlank() }.joinToString(" ")
+                    val fps = s.optInt("fpsMilli", 0).takeIf { it > 0 }?.let { it / 1000.0 }
+                    val hash = s.optString("m") == "h"
+                    val score = ReleaseMatch.score(video, Release.parse(name), fps, hash)
+                    val meta = JSONObject().put("release", name.ifEmpty { JSONObject.NULL }).put("fps", fps ?: JSONObject.NULL).put("hash", hash).put("score", score).put("addon", U.redact(m))
+                    if (url.isNotEmpty() && lang in wanted) cands += Cand(url, lang, ai, score, meta)
                     if (url.isNotEmpty() && lang == "eng" && url !in res.refs) res.refs += url
                 }
             } catch (e: Exception) { res.errors += "${U.redact(m)}: ${e.message}" }
         }
+        // OpenSubtitles first; within an addon the subtitle made for this release first; cinema-recording timings last
+        cands.sortWith(compareBy<Cand>({ if (it.score <= -30) 1 else 0 }, { it.addon }, { -it.score }))
         res.found = cands.size
+        val metaOut = SubMeta.read(dir, baseName)
 
         val hashes = HashSet<String>()
         val count = HashMap<String, Int>()
@@ -188,11 +216,25 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                     var i = 2
                     while (File(dir, name).exists()) name = "$baseName.$code.${i++}.$fmt"
                     File(dir, name).writeText(text, Charsets.UTF_8)
+                    metaOut.put(name, c.meta)
                     have++
                     res.saved += name
                 } catch (e: Exception) { res.errors += "${U.redact(c.url)}: ${e.message}" }
             }
         }
+        if (res.saved.isNotEmpty()) SubMeta.write(dir, baseName, metaOut)
         return res
     }
+
+    companion object {
+        const val OPENSUBTITLES = "https://opensubtitles-v3.strem.io/manifest.json"
+        fun isOpenSubtitles(url: String) = url.contains("opensubtitles-v3.strem.io", ignoreCase = true)
+    }
+}
+
+/** "<base>.subsmeta.json": where each saved subtitle came from (release name, fps, hash match, fit score). */
+object SubMeta {
+    private fun file(dir: File, base: String) = File(dir, "$base.subsmeta.json")
+    fun read(dir: File, base: String): JSONObject = U.readJson(file(dir, base)) ?: JSONObject()
+    @Synchronized fun write(dir: File, base: String, j: JSONObject) { runCatching { U.writeAtomic(file(dir, base), j.toString()) } }
 }

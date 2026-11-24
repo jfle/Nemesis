@@ -97,8 +97,9 @@ class StremioAccount(private val cfg: Config, private val client: AddonClient) {
             if ((m.optJSONArray("catalogs")?.length() ?: 0) > 0) kinds += "catalog"
             if (kinds.isNotEmpty()) imported.put(JSONObject().put("name", name).put("url", url).put("kinds", JSONArray(kinds)))
         }
-        // Greek-specific subtitle addons (e.g. AI-Greek-Subs) are asked first.
-        val orderedSubs = subs.sortedByDescending { it.second }.map { it.first }
+        // 3.0: real subtitles first — OpenSubtitles v3, then other subtitle addons (Greek-specific ones first), AI last
+        // (Subtitles.orderedAddons applies the same order at fetch time).
+        val orderedSubs = subs.sortedWith(compareBy({ if (Subtitles.isOpenSubtitles(it.first)) 0 else 1 }, { if (it.second) 0 else 1 })).map { it.first }
         cfg.setImported(sources, orderedSubs, imported)
         return JSONObject().put("ok", true).put("email", cfg.stremioEmail).put("sources", sources.size).put("subtitles", orderedSubs.size).put("addons", imported)
     }

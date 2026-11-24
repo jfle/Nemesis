@@ -66,7 +66,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
         return c[best] to (if (agree[best] > 0) "English subtitles for this file" else "English subtitle for this file")
     }
 
-    private val RANK = mapOf("embedded" to 0, "ok" to 1, "synced" to 2, "fps" to 3, "lengthok" to 4, "unverified" to 6, "rejected" to 9)
+    private val RANK = mapOf("embedded" to 0, "ok" to 1, "synced" to 2, "fps" to 3, "split" to 3, "lengthok" to 4, "unverified" to 6, "rejected" to 9)
     private fun rank(v: SyncVerdict) = (RANK[v.status] ?: 7) + (if (v.status == "fps" && v.reference == null) 2 else 0)
 
     private class Entry(val file: File?, val cues: List<Cue>, var verdict: SyncVerdict, val source: String, val n: Int, val partial: Int? = null) {
@@ -103,14 +103,31 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
             if (r.errors.isNotEmpty() && r.found == 0) fetchErr = r.errors[0]
         }.onFailure { fetchErr = it.message }
 
-        // Reference
+        // Reference (3.0): the subtitle track inside the video when there is one — otherwise the audio is the ground
+        // truth. The English reference subtitle is first checked against the speech in the audio and corrected
+        // (it may belong to another release), then used as a dense, clean reference; when it doesn't fit the audio
+        // at all, subtitles are aligned to the speech directly.
         val embRef = media.mkv?.let { Mkv.referenceTrack(it) }
-        val textRef: Pair<List<Cue>, String>? = embRef?.let { it.cues to "the subtitle track inside the video" } ?: englishReference(refs, media.durationMs)
-        // no subtitle reference (or the user asked): time the subtitles against when people actually speak in the audio
-        val audioWins: List<AudioSpeech.Win>? = if (forceAudio || textRef == null)
-            runCatching { AudioSpeech.windows(video, media.durationMs) }.getOrNull()?.takeIf { w -> w.sumOf { it.spans.size } >= 40 } else null
-        val ref: Pair<List<Cue>, String>? = if (audioWins != null) null else textRef
+        var refNote: String? = null
+        var audioWins: List<AudioSpeech.Win>? = null
+        var ref: Pair<List<Cue>, String>? = embRef?.let { it.cues to "the subtitle track inside the video" }
+        if (ref == null) {
+            val english = englishReference(refs, media.durationMs)
+            val wins = runCatching { AudioSpeech.windows(video, media.durationMs) }.getOrNull()?.takeIf { w -> w.sumOf { it.spans.size } >= 40 }
+            val speech = wins?.takeIf { AudioSpeech.isFull(it, media.durationMs) }?.let { AudioSpeech.spans(it) }?.takeIf { it.size >= 150 }
+            if (english != null && speech != null) {
+                val v = SplitSync.verdict(english.first, speech, "the audio track", media.durationMs)
+                when {
+                    v.status == "ok" -> ref = english.first to "${english.second} (checked against the audio)"
+                    v.changes && v.conf >= 0.4 -> { ref = v.apply(english.first) to "${english.second}, corrected to the audio"; refNote = "English reference: ${v.note}" }
+                    else -> audioWins = wins // the English subtitle doesn't fit this video: use the speech itself
+                }
+            } else if (english != null && !forceAudio) ref = english
+            else if (wins != null) audioWins = wins
+        }
+        val speechRef: List<Cue>? = audioWins?.takeIf { AudioSpeech.isFull(it, media.durationMs) }?.let { AudioSpeech.spans(it) }
         val refName: String? = if (audioWins != null) "the audio track" else ref?.second
+        val meta = SubMeta.read(dir, base)
 
         val wanted = cfg.subtitleLangs.toList()
         val files = JSONObject()
@@ -135,10 +152,20 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
                 if (!seen.add(s)) { f.delete(); continue }           // duplicate of an embedded/other track
                 val prev = oldBySha[s]
                 val partial = SubText.translationProgress(raw)?.takeIf { it < 100 } ?: prev?.optInt("partial")?.takeIf { it in 1..99 }
-                var v = if (audioWins != null) AudioSpeech.verdict(cues, audioWins, media.durationMs)
-                    else if (ref != null) SyncEngine.withReference(cues, ref.first, ref.second, media.durationMs) else SyncEngine.durationOnly(cues, media.durationMs)
+                // the subtitle's own frame rate (from OpenSubtitles) against the video's: a hint for the aligner
+                val hint = meta.optJSONObject(f.name)?.optDouble("fps", 0.0)?.takeIf { it > 10 }?.let { sf -> media.fps?.takeIf { it > 10 }?.let { vf -> sf / vf } }
+                    ?.takeIf { abs(it - 1) > 0.0005 }
+                var v = when {
+                    speechRef != null -> SplitSync.verdict(cues, speechRef, "the audio track", media.durationMs, hint)
+                    audioWins != null -> AudioSpeech.verdict(cues, audioWins, media.durationMs)
+                    ref != null -> SplitSync.verdict(cues, ref.first, ref.second, media.durationMs, hint).let { sv ->
+                        // keep the anchor-based check when the split aligner has nothing better to say
+                        if (sv.status in setOf("ok", "synced", "fps", "split")) sv else SyncEngine.withReference(cues, ref.first, ref.second, media.durationMs)
+                    }
+                    else -> SyncEngine.durationOnly(cues, media.durationMs)
+                }
                 // a file we already corrected re-checks as "ok": keep showing what was fixed
-                if (prev != null && prev.optString("status") in setOf("synced", "fps", "embedded") && v.status in setOf("ok", "lengthok"))
+                if (prev != null && prev.optString("status") in setOf("synced", "fps", "split", "embedded") && v.status in setOf("ok", "lengthok"))
                     v = SyncVerdict(prev.optString("status"), prev.optDouble("a", 1.0), prev.optLong("b"), max(v.conf, prev.optDouble("conf", 0.0)),
                         prev.str("reference"), prev.optString("note"))
                         .copy(status = "kept:" + prev.optString("status"))
@@ -181,13 +208,14 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
                 if (v.changes && !e.verdict.status.startsWith("kept:")) changed += v.note
                 files.put(name, JSONObject().put("status", v.status).put("note", v.note).put("a", v.a).put("b", v.b)
                     .put("conf", "%.2f".format(v.conf).toDouble()).put("reference", v.reference ?: JSONObject.NULL)
-                    .put("source", e.source).put("sha", sha(out)).put("lang", lang).put("partial", e.partial ?: JSONObject.NULL))
+                    .put("source", e.source).put("sha", sha(out)).put("lang", lang).put("partial", e.partial ?: JSONObject.NULL)
+                    .put("parts", v.segments?.size ?: 1))
                 if (i == 0 && e.partial != null) translating = max(translating, e.partial)
             }
         }
         val rec = JSONObject().put("checkedAt", System.currentTimeMillis()).put("tookMs", System.currentTimeMillis() - t0)
             .put("videoHash", hash ?: JSONObject.NULL).put("durationMs", media.durationMs).put("fps", media.fps ?: JSONObject.NULL)
-            .put("reference", refName ?: JSONObject.NULL).put("files", files).put("changed", org.json.JSONArray(changed)).put("dropped", dropped)
+            .put("reference", refName ?: JSONObject.NULL).put("referenceNote", refNote ?: JSONObject.NULL).put("files", files).put("changed", org.json.JSONArray(changed)).put("dropped", dropped)
             .put("fetchError", fetchErr ?: JSONObject.NULL).put("translating", translating)
         U.writeAtomic(recFile, rec.toString(2))
         return rec
@@ -203,6 +231,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
                 "ok" -> "Verified in sync"
                 "synced" -> "Auto-synced " + "%+.1f s".format(o.optLong("b") / 1000.0).replace("-", "−")
                 "fps" -> o.optString("note").substringBefore(" (").substringBefore(",").ifEmpty { "Frame rate fixed" }
+                "split" -> "Re-timed in ${o.optInt("parts", 2)} parts"
                 "lengthok" -> "Length matches"
                 "unverified" -> "Not verified"
                 "rejected" -> "Probably wrong version"

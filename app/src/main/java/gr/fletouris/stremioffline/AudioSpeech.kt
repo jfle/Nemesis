@@ -28,7 +28,7 @@ object AudioSpeech {
     fun cached(video: File): List<Win>? = runCatching {
         val f = File(video.parentFile, video.nameWithoutExtension + ".speech.json")
         val j = U.readJson(f) ?: return null
-        if (j.optLong("size") != video.length() || j.optInt("v") != 2) return null
+        if (j.optLong("size") != video.length() || j.optInt("v") != 3) return null
         val a = j.getJSONArray("windows")
         (0 until a.length()).map { i -> val w = a.getJSONObject(i); val sp = w.getJSONArray("spans")
             Win(w.getLong("s"), w.getLong("e"), (0 until sp.length()).map { val p = sp.getJSONArray(it); Cue(p.getLong(0), p.getLong(1), "") }) }
@@ -37,7 +37,7 @@ object AudioSpeech {
     private fun store(video: File, wins: List<Win>) = runCatching {
         val a = JSONArray()
         wins.forEach { w -> val sp = JSONArray(); w.spans.forEach { sp.put(JSONArray().put(it.start).put(it.end)) }; a.put(JSONObject().put("s", w.start).put("e", w.end).put("spans", sp)) }
-        U.writeAtomic(File(video.parentFile, video.nameWithoutExtension + ".speech.json"), JSONObject().put("v", 2).put("size", video.length()).put("windows", a).toString())
+        U.writeAtomic(File(video.parentFile, video.nameWithoutExtension + ".speech.json"), JSONObject().put("v", 3).put("size", video.length()).put("windows", a).toString())
     }
 
     /** Speech spans per audio window, or null when the video's audio can't be decoded on this device. */
@@ -61,10 +61,12 @@ object AudioSpeech {
         } catch (e: Exception) { return null } finally { ex.release() }
     }
 
-    private fun decodeTrack(ex: MediaExtractor, track: Int, fmt: MediaFormat, codecName: String, durMs: Long): List<Win> {
+    private fun decodeTrack(ex: MediaExtractor, track: Int, fmt: MediaFormat, codecName: String, durMs: Long, full: Boolean = true): List<Win> {
         ex.selectTrack(track)
+        // 3.0: the whole track (a downloaded file is local, decoding runs far faster than real time) — every scene
+        // becomes evidence, which the split-aware aligner needs to find cuts. Sampled stretches only as a fallback.
         val windows: List<Pair<Long, Long>> =
-            if (durMs <= 4 * WINDOW_MS) listOf(0L to durMs)
+            if (full || durMs <= 4 * WINDOW_MS) listOf(0L to durMs)
             else SPOTS.map { val s = (durMs * it).toLong(); s to min(durMs, s + WINDOW_MS) }
         val codec = MediaCodec.createByCodecName(codecName)
         val out = ArrayList<Win>()
@@ -79,7 +81,7 @@ object AudioSpeech {
         ex.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         codec.flush()
         val frames = ((endMs - startMs) / HOP_MS + 2).toInt()
-        val sumSq = DoubleArray(frames); val cnt = IntArray(frames)
+        val sumSq = DoubleArray(frames); val fullSq = DoubleArray(frames); val cnt = IntArray(frames)
         val info = MediaCodec.BufferInfo()
         var channels = 2; var rate = 48000; var enc = 2
         var inDone = false; var done = false; var idle = 0
@@ -116,7 +118,7 @@ object AudioSpeech {
                             lpY += lpB * (hpY - lpY)
                             val t = t0 + k * 1000.0 / rate
                             val fi = ((t - startMs) / HOP_MS).toInt()
-                            if (fi in 0 until frames) { sumSq[fi] += (lpY * lpY).toDouble(); cnt[fi]++ }
+                            if (fi in 0 until frames) { sumSq[fi] += (lpY * lpY).toDouble(); fullSq[fi] += (x * x).toDouble(); cnt[fi]++ }
                         }
                     }
                     codec.releaseOutputBuffer(oi, false)
@@ -130,29 +132,57 @@ object AudioSpeech {
                 else -> idle++
             }
         }
-        return detect(sumSq, cnt, startMs)
+        return detect(sumSq, cnt, startMs, fullSq)
     }
 
-    /** Frames louder than a level between the quiet floor and the loud peaks count as speech; short gaps are bridged, blips dropped. */
-    internal fun detect(sumSq: DoubleArray, cnt: IntArray, startMs: Long): List<Cue> {
-        val db = DoubleArray(sumSq.size) { if (cnt[it] > 0) 10 * log10(sumSq[it] / cnt[it] + 1e-10) else -100.0 }
+    /**
+     * Voice activity: a frame is speech when the voice band (300–3400 Hz) is clearly above the *local* noise floor
+     * (20th percentile of the surrounding ±15 s, so quiet dialogue counts in quiet scenes and music doesn't in
+     * loud ones) and — when the full-band level is known — carries a real share of the energy (bass-heavy music
+     * and explosions don't). Gaps under 300 ms are bridged, blips under 200 ms dropped.
+     */
+    internal fun detect(sumSq: DoubleArray, cnt: IntArray, startMs: Long, fullSq: DoubleArray? = null): List<Cue> {
+        val n = sumSq.size
+        val db = DoubleArray(n) { if (cnt[it] > 0) 10 * log10(sumSq[it] / cnt[it] + 1e-10) else -100.0 }
         val live = db.filter { it > -99 }.sorted()
         if (live.size < 200) return emptyList()
-        val floor = live[(live.size * 0.15).toInt()]; val peak = live[(live.size * 0.95).toInt()]
-        if (peak - floor < 10) return emptyList()
-        val thr = floor + (peak - floor) * 0.5
+        val gFloor = live[(live.size * 0.15).toInt()]; val gPeak = live[(live.size * 0.95).toInt()]
+        if (gPeak - gFloor < 10) return emptyList()
+        // local floor / peak per 5 s block, taken over ±15 s / ±30 s
+        val block = 250
+        val nb = (n + block - 1) / block
+        fun pct(from: Int, to: Int, q: Double): Double {
+            val v = ArrayList<Double>(); for (i in max(0, from) until min(n, to)) if (db[i] > -99) v += db[i]
+            if (v.size < 20) return Double.NaN
+            v.sort(); return v[(v.size * q).toInt().coerceAtMost(v.size - 1)]
+        }
+        val floorB = DoubleArray(nb) { b -> pct((b - 3) * block, (b + 4) * block, 0.20).let { if (it.isNaN()) gFloor else it } }
+        val peakB = DoubleArray(nb) { b -> pct((b - 6) * block, (b + 7) * block, 0.95).let { if (it.isNaN()) gPeak else it } }
+        val speech = BooleanArray(n) { i ->
+            val b = i / block
+            val fl = floorB[b]; val pk = max(peakB[b], fl + 8)
+            val thr = fl + max(6.0, 0.45 * (pk - fl))
+            val ratioOk = fullSq == null || fullSq[i] <= 0 || sumSq[i] / fullSq[i] >= 0.22
+            db[i] > thr && db[i] > gFloor + 4 && ratioOk
+        }
         val spans = ArrayList<LongArray>()
         var i = 0
-        while (i < db.size) {
-            if (db[i] > thr) {
+        while (i < n) {
+            if (speech[i]) {
                 var j = i; var gap = 0; var last = i
-                while (j < db.size && gap <= 14) { if (db[j] > thr) { last = j; gap = 0 } else gap++; j++ }
+                while (j < n && gap <= 14) { if (speech[j]) { last = j; gap = 0 } else gap++; j++ }
                 if ((last - i + 1) * HOP_MS >= 200) spans += longArrayOf(startMs + i.toLong() * HOP_MS, startMs + (last + 1).toLong() * HOP_MS)
                 i = last + 1
             } else i++
         }
         return spans.map { Cue(it[0], it[1], "") }
     }
+
+    /** All speech spans of the file as one list (for the split-aware aligner). */
+    fun spans(wins: List<Win>): List<Cue> = wins.flatMap { it.spans }.sortedBy { it.start }
+
+    /** True when the windows cover the whole film (not just sampled stretches). */
+    fun isFull(wins: List<Win>, durationMs: Long): Boolean = wins.size == 1 && wins[0].start <= 1000 && wins[0].end >= durationMs * 0.95
 
     // ------------------------------------------------------------------ matching subtitles to speech
 

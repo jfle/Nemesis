@@ -389,3 +389,5 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .set .r.slot .btn{width:auto;flex:1 1 0;min-width:56px;min-height:40px;padding:6px 10px}
 .set .r.slot.empty{min-height:40px;padding:8px 16px}
 .set .r.slot .grow{text-align:left}
+
+.subfit { color: #46d369; }

@@ -9,7 +9,7 @@ import java.text.Normalizer
 object U {
     val VIDEO_EXT = setOf("mkv", "mp4", "m4v", "webm", "avi", "mov", "ts")
     val SUB_EXT = setOf("srt", "vtt")
-    val RES = listOf("2160p", "1080p", "720p", "480p")
+    val RES = listOf("auto", "2160p", "1080p", "720p", "480p")
 
     fun ext(name: String): String = name.substringAfterLast('.', "").lowercase()
     fun isVideo(name: String) = ext(name) in VIDEO_EXT && !name.endsWith(".part")

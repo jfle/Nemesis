@@ -444,13 +444,25 @@ object Aligner {
 /* ------------------------------------------------------------------ verdict */
 
 data class SyncVerdict(
-    /** ok | synced | fps | lengthok | unverified | rejected */
+    /** ok | synced | fps | split | lengthok | unverified | rejected */
     val status: String,
     val a: Double = 1.0, val b: Long = 0, val conf: Double = 0.0,
     val reference: String? = null, val note: String = "",
+    /** split: (original start time of the part's first line, delay in ms), in time order */
+    val segments: List<Pair<Long, Long>>? = null,
 ) {
-    val changes get() = status == "synced" || status == "fps"
-    fun apply(cues: List<Cue>) = if (changes) SubText.transform(cues, a, b) else cues
+    val changes get() = status == "synced" || status == "fps" || status == "split"
+    fun apply(cues: List<Cue>): List<Cue> {
+        if (!changes) return cues
+        val segs = segments
+        if (segs.isNullOrEmpty()) return SubText.transform(cues, a, b)
+        return cues.mapNotNull { c ->
+            var d = segs[0].second
+            for ((at, delay) in segs) { if (c.start >= at - 1) d = delay else break }
+            val s = (c.start * a).roundToLong() + d; val e = (c.end * a).roundToLong() + d
+            if (e <= 0) null else Cue(max(0, s), e, c.text)
+        }.sortedBy { it.start }
+    }
 }
 
 object SyncEngine {

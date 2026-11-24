@@ -470,8 +470,9 @@ function showStreamPicker({ heading, streams, audioPolicy, disk, choose }) {
     $('#stream-count').textContent = matches.length === 1 ? '1 stream' : `${matches.length} streams`;
     results.innerHTML = matches.length ? matches.map((stream) => `<button class="opt" data-stream-id="${esc(stream.cid)}">${ICON.play}
       <span><b>${esc(stream.res || 'Unknown resolution')}</b>${stream.size ? ` · ${fmt(stream.size)}` : ''}
-      ${stream.dolbyVision ? ' · Dolby Vision' : stream.hdr ? ' · HDR' : ''}${stream.hevc ? ' · HEVC' : ''}
+      ${stream.sourceType ? ` · ${esc(stream.sourceType)}` : ''}${stream.dolbyVision ? ' · Dolby Vision' : stream.hdr ? ' · HDR' : ''}${stream.hevc ? ' · HEVC' : ''}
       ${stream.recommended ? '<span class="rec">RECOMMENDED</span>' : ''}
+      ${stream.subFit ? `<span class="sub subfit">✓ ${esc(stream.subFit)}</span>` : ''}
       <span class="sub">${esc(stream.source)} · ${stream.audio?.length ? `Audio: ${esc(stream.audio.join(', '))}` : 'Audio unlabeled'}</span>
       <span class="sub">${esc((stream.title || stream.name || '').split('\n')[0])}</span></span></button>`).join('')
       : '<p class="sheet-copy">No streams match these filters.</p><button class="opt" id="reset-stream-filters">Clear filters</button>';
@@ -1057,7 +1058,7 @@ function bindAudioLanguage(settings) {
 
 function drawSettings() {
   const s = LIB.settings;
-  const q = [['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
+  const q = [['auto', 'Best for this device', s.deviceCaps ? `Recommended · ${s.deviceCaps}` : 'Recommended · picks the resolution that fills your screen, digital sources whose subtitles fit'], ['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
   $('#app').innerHTML = `${pageHeader('Settings', { brand: true, detail: APP ? `Version ${window.Android.version()}` : '' })}<div class="page settings-grid">
     <section class="settings-section settings-playback"><h2 class="section-title">Playback</h2>
     <div class="set">
@@ -1075,7 +1076,7 @@ function drawSettings() {
     <div class="set">
       <button class="r" data-t="smartDownloads"><span class="grow"><b>Smart Downloads</b><small>Finish an episode and the next one downloads automatically.</small></span><span class="switch ${s.smartDownloads ? 'on' : ''}"></span></button>
       <button class="r" data-t="deleteWatched"><span class="grow"><b>Delete watched episodes</b><small>Free up space once you finish an episode.</small></span><span class="switch ${s.deleteWatched ? 'on' : ''}"></span></button>
-      <button class="r" data-t="preferCompatible"><span class="grow"><b>Prefer compatible files</b><small>Choose H.264 over HEVC so videos play in the built-in player.</small></span><span class="switch ${s.preferCompatible ? 'on' : ''}"></span></button>
+      <button class="r" data-t="preferCompatible"><span class="grow"><b>Prefer compatible files</b><small>Only pick what this device decodes in hardware: avoids AV1, Dolby Vision-only, HDR on an SDR screen and DTS when there is no decoder for them.</small></span><span class="switch ${s.preferCompatible ? 'on' : ''}"></span></button>
     </div>
     </section><section class="settings-section"><h2 class="section-title">Video quality</h2>
     <div class="set">${q.map(([v, t, d]) => `<button class="r" data-q="${v}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div>

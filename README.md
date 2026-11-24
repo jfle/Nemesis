@@ -16,8 +16,16 @@ No Termux and no command line: install the APK and open the app.
 - **Watch history (2.3):** your Stremio watch history comes in through your sign-in. The Search tab starts with **Continue watching**: movies you're part-way through, and the next unwatched episode of each series. Title pages mark watched episodes and **Up next**. **Download unwatched** skips episodes you've already seen.  Whatever you finish or stop part-way in StremiOffline is written back to your Stremio account, so Stremio on the TV knows too.
 - **Smart Downloads:** finish an episode and the next one downloads. Optionally, the watched episode is deleted.
 
+## What's new in 3.0 — the perfect-experience release
+- **Best picture for *this* device.** New default quality **Best for this device**: the app reads the screen and the hardware decoders at start. On an 11-inch Galaxy Tab S10 Lite (2112×1320 LCD, no HDR, HEVC/H.264/VP9 in hardware, no AV1, no DTS) it picks **1080p SDR HEVC/H.264**. 4K is wasted storage on that screen, HDR looks washed out, Dolby Vision profile 5 shows green/purple, and AV1 and DTS have no hardware decoder there.
+- **Streams are chosen for subtitles too.** Each stream is scored by its source (**WEB-DL > BluRay > WEBRip > REMUX > TV/DVR > DVD > cinema recordings**) *and* by whether OpenSubtitles has a subtitle in your language made for that release (same group / source / service / edition, fps). The stream list shows the source and a green ✓ when a subtitle fits. Why both: for titles from ~2015 on, most Greek and English subtitles are timed to WEB-DL at 23.976 fps, but for older films many Greek subtitles were made for DVD rips (25 fps), so a blanket "prefer WEB-DL" can pick a stream no Greek subtitle fits.
+- **Real subtitles first, AI second.** OpenSubtitles v3 is always asked first, then other subtitle addons, then AI addons. Within OpenSubtitles, the subtitle made for your release comes first and cinema-recording timings come last. Each saved subtitle's release and fps go to `<video>.subsmeta.json`.
+- **Sync that works.** A new split-aware aligner (`SplitSync.kt`, alass-style, the same engine as the Pi addon) finds a constant delay, any frame-rate stretch (standard 25↔23.976 etc. *and* slow non-standard drift) and **different cuts**: TV/DVR ad breaks and extended scenes get one delay per part. A wrong subtitle is never "fixed": every part has to prove itself against chance.
+- **The audio is the ground truth.** After a download the app listens to the **whole** audio track (not 6 short samples) with a better voice detector that adapts to quiet and loud scenes and ignores bass-heavy music. The English reference subtitle is first checked against the speech and corrected, then used to time the Greek ones. If it doesn't fit the video at all, the Greek subtitles are timed against the speech directly.
+- **Local model: one check per session.** Before using the free local model (LM Studio), the app does one quick TCP check of its port and remembers the answer (offline is re-checked after 3 minutes). Away from home, translation goes straight to your cloud providers in order instead of waiting on the PC for every batch. Settings shows the status.
+
 ## Install
-1. Copy `StremiOffline-2.4.0.apk` to the tablet and open it, or run `adb install StremiOffline-2.4.0.apk`.
+1. Copy `StremiOffline-3.0.0.apk` to the tablet and open it, or run `adb install StremiOffline-3.0.0.apk`.
 2. Open **StremiOffline** and allow **All files access** when asked. That puts downloads in *Internal storage › StremiOffline*.
 3. Go to **Settings › Stremio account & sources** and tap **Sign in with Stremio**. Your installed addons are imported automatically:
    - stream addons (e.g. **AIOStreams**) become download sources
@@ -44,7 +52,8 @@ JDK 17+ and Android SDK (platform 36). Create `local.properties` with `sdk.dir=/
 - `Core.kt` holds the app-wide services. `ApiServer.kt` is a local HTTP API on `127.0.0.1:7700` (NanoHTTPD) that serves the UI in `assets/web/`.
 - `Downloader.kt` handles the queue, resumable OkHttp downloads, the candidates store and watch progress. `DownloadService.kt` keeps downloads alive in the background.
 - `Library.kt` indexes the folders on disk. `Subtitles.kt` handles subtitle addons and encodings. `Browse.kt` handles Cinemeta, streams and the automatic quality pick.
-- `SubSync.kt` is the pure-Kotlin sync engine (SRT/VTT/ASS, OpenSubtitles hash, Matroska text-track reader, offset + frame-rate alignment). `SubSyncer.kt` runs it after downloads and writes `<video>.subsync.json`.
+- `SubSync.kt` is the pure-Kotlin sync engine (SRT/VTT/ASS, OpenSubtitles hash, Matroska text-track reader, offset + frame-rate alignment). `SplitSync.kt` is the split-aware aligner (FFT cross-correlation + dynamic programming). `AudioSpeech.kt` finds speech in the audio. `SubSyncer.kt` runs them after downloads and writes `<video>.subsync.json`.
+- `ReleaseInfo.kt` parses release names and ranks streams for the device and for subtitle fit. `DeviceProbe.kt` reads the screen and hardware decoders.
 - `MainActivity.kt` shows the UI in a WebView. `PlayerActivity.kt` is the Media3 ExoPlayer player.
 
 Stremio itself can't install this as an addon: Stremio 2.x only accepts HTTPS addons with a publicly trusted certificate, and that can't exist for 127.0.0.1.

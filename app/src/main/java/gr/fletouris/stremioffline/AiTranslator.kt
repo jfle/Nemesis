@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Translates English subtitles on the tablet. Every batch goes to the local model first (when one is set and
- * answering), then to the cloud providers in the order the user chose. A provider that fails is skipped for a
+ * its port answered the once-per-session check), then to the cloud providers in the order the user chose. A provider that fails is skipped for a
  * few minutes so the rest of the file doesn't wait on it again.
  */
 class AiTranslator(private val store: AiStore, private val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).build(), private val chatgpt: ChatGptAuth? = null, private val xai: XaiAuth? = null) {
@@ -28,9 +28,44 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
     private val coolMs = 5 * 60_000L
     @Volatile private var localCheck: Triple<String, Long, String?>? = null // url, time, error (null = fine)
 
+    // ------------------------------------------------------------------ local model: one check per session
+    // The free local model (LM Studio on the home PC) is always first — when it is there. A plain TCP connect to its
+    // port (≤ 1.2 s) answers that once per app session: online stays online until a call fails outright, offline
+    // is looked at again after 3 minutes (the PC may have been switched on). Away from home this costs one quick
+    // check instead of a timeout on every batch.
+    private class Session(val url: String, val up: Boolean, val why: String?, val at: Long)
+    @Volatile private var session: Session? = null
+
+    internal fun portOpen(url: String, timeoutMs: Int = 1200): Boolean = runCatching {
+        val u = java.net.URI(url)
+        val port = if (u.port > 0) u.port else if (u.scheme.equals("https", true)) 443 else 80
+        java.net.Socket().use { it.connect(java.net.InetSocketAddress(u.host, port), timeoutMs) }
+        true
+    }.getOrDefault(false)
+
+    /** Is the local model usable this session? (checked once, see above) */
+    fun localUp(force: Boolean = false): Boolean {
+        val url = store.localUrl.trimEnd('/')
+        if (url.isBlank()) return false
+        val s = session
+        if (!force && s != null && s.url == url && (s.up || System.currentTimeMillis() - s.at < 3 * 60_000)) return s.up
+        val up = portOpen(url)
+        session = Session(url, up, if (up) null else "port closed — PC off, asleep or LM Studio's server not started", System.currentTimeMillis())
+        return up
+    }
+
+    private fun markLocalDown(why: String) { session = Session(store.localUrl.trimEnd('/'), false, why, System.currentTimeMillis()) }
+
+    /** For Settings: "online" / "offline — why" for this session, or null when no local model is set. */
+    fun localStatus(): String? {
+        if (store.localUrl.isBlank()) return null
+        val s = session ?: return "not checked yet"
+        return if (s.up) "online this session — used first (free)" else "offline — ${s.why}; using the cloud providers in order"
+    }
+
     fun chain(): List<Prov> {
         val out = mutableListOf<Prov>()
-        if (store.localUrl.isNotBlank()) out += Prov("local", "custom", "openai", store.localModel.ifBlank { AiKinds.LOCAL_MODEL }, store.localUrl.trimEnd('/'), "", true)
+        if (store.localUrl.isNotBlank() && localUp()) out += Prov("local", "custom", "openai", store.localModel.ifBlank { AiKinds.LOCAL_MODEL }, store.localUrl.trimEnd('/'), "", true)
         for (e in store.entries) {
             if (!e.enabled) continue
             val k = AiKinds.all[e.kind] ?: continue
@@ -367,6 +402,8 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
                 last = AiError("${p.label}: incomplete answer ($got/${keys.size} lines)")
             } catch (e: Exception) {
                 last = e
+                // the local server stopped answering (not just a bad answer): offline for the rest of the session check
+                if (p.local && e is java.io.IOException) markLocalDown("stopped answering (${e.javaClass.simpleName})")
                 if (!(p.local && e is AiError && e.message?.startsWith("Local model") == true)) cool[p.id] = System.currentTimeMillis() + coolMs
                 synchronized(errors) { if (errors.size < 20) errors += "${p.label}: ${e.message}" }
             }
@@ -425,7 +462,7 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
     /** One short request to check a provider works; returns the reply and how long it took. */
     fun test(p: Prov): Pair<String, Long> {
         val t0 = System.currentTimeMillis()
-        if (p.local) localReady(p)?.let { throw AiError("Local model: $it") }
+        if (p.local) { if (!localUp(force = true)) throw AiError("Local model: ${session?.why ?: "not reachable"}"); localReady(p)?.let { throw AiError("Local model: $it") } }
         val res = parseModelJson(chat(p, systemPrompt("Greek"), JSONObject().put("context", JSONArray()).put("lines", JSONObject().put("1", "Good evening, how are you?")).toString(), listOf("1")))
         return (res["1"] ?: throw AiError("The model answered without the translation")) to (System.currentTimeMillis() - t0)
     }
