@@ -199,7 +199,7 @@ object AudioSpeech {
             var bestK = (bi - kMax) * 5; var bestR = -1.0
             for (k in (bi - kMax) * 5 - 6..(bi - kMax) * 5 + 6) { val r = corr(a20, sub20, base20, k); if (r > bestR) { bestR = r; bestK = k } }
             val sorted = rs.sorted()
-            out += Fit((w.start + w.end) / 2, bestK * 20L, bestR, rs[kMax], sorted[sorted.size / 2])
+            out += Fit((w.start + w.end) / 2, bestK * 20L, rs[bi], rs[kMax], sorted[sorted.size / 2])
         }
         return out
     }
@@ -215,7 +215,7 @@ object AudioSpeech {
         val need = if (wins.size >= 3) 2 else 1
         // constant shift: windows that agree within 400 ms
         var best: List<Fit> = emptyList()
-        for (f in fs) { val g = fs.filter { Math.abs(it.offset - f.offset) <= 400 }; if (g.size > best.size) best = g }
+        for (f in fs) { val g = fs.filter { Math.abs(it.offset - f.offset) <= 800 }; if (g.size > best.size) best = g }
         if (best.size >= need && best.size * 2 > fs.size - 0 || best.size >= 3) {
             val off = best.map { it.offset }.sorted()[best.size / 2]
             val conf = (best.size.toDouble() / max(wins.size, 1)).coerceAtMost(1.0) * best.map { it.r }.average().coerceAtMost(1.0) * 1.4
