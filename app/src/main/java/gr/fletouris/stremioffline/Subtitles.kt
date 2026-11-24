@@ -26,7 +26,8 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                       /** best progress seen of an unfinished AI translation that was skipped */
                       var translating: Int = 0)
 
-    data class OnlineTrack(val url: String, val lang: String, val source: String)
+    /** [rank]: 0 = your Pi addon (real subtitle already retimed to this release, or AI), 1 = OpenSubtitles as-is, 2 = other, 3 = from the stream */
+    data class OnlineTrack(val url: String, val lang: String, val source: String, val rank: Int = 2)
     data class OnlineResult(val tracks: List<OnlineTrack>, val failed: Int)
 
     fun onlineTracks(stream: JSONObject): OnlineResult {
@@ -37,27 +38,32 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         val imported = cfg.importedAddons
         val names = (0 until imported.length()).mapNotNull { imported.optJSONObject(it) }
             .associate { it.optString("url") to it.optString("name") }
-        fun track(item: JSONObject, source: String): OnlineTrack? {
+        fun track(item: JSONObject, source: String, rank: Int): OnlineTrack? {
             val url = item.str("url") ?: return null
             if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return null
-            return OnlineTrack(url, AudioLanguages.code(item.str("lang") ?: item.str("language")), source)
+            // "Greek (AI)" / "Greek (original, unverified)" from the Pi addon → still Greek
+            val lang = (item.str("lang") ?: item.str("language")).orEmpty().substringBefore(" (")
+            return OnlineTrack(url, AudioLanguages.code(lang), source, rank)
         }
         val linked = stream.optJSONArray("subtitles")
         val attached = (0 until (linked?.length() ?: 0)).mapNotNull {
-            linked?.optJSONObject(it)?.let { sub -> track(sub, stream.optString("sourceName", "Stream")) }
+            linked?.optJSONObject(it)?.let { sub -> track(sub, stream.optString("sourceName", "Stream"), 3) }
         }
         val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
         try {
             val requests = providers.map { url ->
                 java.util.concurrent.Callable {
                     val name = names[url]?.takeIf { it.isNotBlank() } ?: U.redact(url)
+                    val rank = when { isAiAddon(url) -> 0; isOpenSubtitles(url) -> 1; else -> 2 }
                     client.subtitles(url, type, id, stream.str("filename"), stream.str("videoHash"),
-                        stream.optLong("videoSize"), timeoutMs = 12_000).mapNotNull { track(it, name) }
+                        stream.optLong("videoSize"), timeoutMs = 12_000).mapNotNull { track(it, name, rank) }
                 }
             }
             val results = pool.invokeAll(requests, 22, TimeUnit.SECONDS).map { runCatching { it.get() }.getOrNull() }
             val tracks = (attached + results.filterNotNull().flatten()).distinctBy { it.url to it.lang }
-                .sortedBy { preferred.indexOf(it.lang).let { index -> if (index < 0) Int.MAX_VALUE else index } }
+                // a streamed video can't be synced against its audio on the tablet, so the Pi's retimed copy of the
+                // real subtitle comes first; plain OpenSubtitles only when the Pi didn't answer (3.0.1)
+                .sortedWith(compareBy({ preferred.indexOf(it.lang).let { index -> if (index < 0) Int.MAX_VALUE else index } }, { it.rank }))
                 .take(100)
             return OnlineResult(tracks, results.count { it == null })
         } finally {
@@ -151,7 +157,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         fun rank(u: String) = when { isOpenSubtitles(u) -> 0; isAiAddon(u) -> 2; else -> 1 }
         return all.withIndex().sortedWith(compareBy({ rank(it.value) }, { it.index })).map { it.value }
     }
-    private fun isAiAddon(url: String): Boolean {
+    fun isAiAddon(url: String): Boolean {
         val name = (0 until cfg.importedAddons.length()).mapNotNull { cfg.importedAddons.optJSONObject(it) }.firstOrNull { it.optString("url") == url }?.optString("name").orEmpty()
         return Regex("\\bai\\b|fletouris|translat|μετάφρ", RegexOption.IGNORE_CASE).containsMatchIn("$name $url")
     }
@@ -168,7 +174,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                  videoHash: String? = null, videoSize: Long = 0, extraSlots: Int = 0, acceptPartial: Boolean = false): Result {
         val res = Result()
         val wanted = cfg.subtitleLangs.toList()
-        data class Cand(val url: String, val lang: String, val addon: Int, val score: Int, val meta: JSONObject)
+        data class Cand(val url: String, val lang: String, val addon: Int, val score: Int, val meta: JSONObject, val pi: Boolean = false)
         val cands = mutableListOf<Cand>()
         val video = Release.parse(filename)
         for ((ai, m) in orderedAddons().withIndex()) {
@@ -181,7 +187,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                     val hash = s.optString("m") == "h"
                     val score = ReleaseMatch.score(video, Release.parse(name), fps, hash)
                     val meta = JSONObject().put("release", name.ifEmpty { JSONObject.NULL }).put("fps", fps ?: JSONObject.NULL).put("hash", hash).put("score", score).put("addon", U.redact(m))
-                    if (url.isNotEmpty() && lang in wanted) cands += Cand(url, lang, ai, score, meta)
+                    if (url.isNotEmpty() && lang in wanted) cands += Cand(url, lang, ai, score, meta, isAiAddon(m))
                     if (url.isNotEmpty() && lang == "eng" && url !in res.refs) res.refs += url
                 }
             } catch (e: Exception) { res.errors += "${U.redact(m)}: ${e.message}" }
@@ -201,8 +207,10 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         }
         for (lang in wanted) {
             var have = count[lang] ?: 0
+            var piSaved = false
             for (c in cands.filter { it.lang == lang }) {
-                if (have >= cfg.maxSubsPerLang + extraSlots) break
+                // OpenSubtitles fills the slots first, but the Pi's (retimed / AI) version always gets one more
+                if (have >= cfg.maxSubsPerLang + extraSlots && (!c.pi || piSaved)) continue
                 try {
                     val (text, fmt) = decode(download(c.url), lang)
                     if (fmt == null) continue
@@ -217,6 +225,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                     while (File(dir, name).exists()) name = "$baseName.$code.${i++}.$fmt"
                     File(dir, name).writeText(text, Charsets.UTF_8)
                     metaOut.put(name, c.meta)
+                    if (c.pi) piSaved = true
                     have++
                     res.saved += name
                 } catch (e: Exception) { res.errors += "${U.redact(c.url)}: ${e.message}" }

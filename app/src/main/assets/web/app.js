@@ -1078,7 +1078,7 @@ function drawSettings() {
       <button class="r" data-t="deleteWatched"><span class="grow"><b>Delete watched episodes</b><small>Free up space once you finish an episode.</small></span><span class="switch ${s.deleteWatched ? 'on' : ''}"></span></button>
       <button class="r" data-t="preferCompatible"><span class="grow"><b>Prefer compatible files</b><small>Only pick what this device decodes in hardware: avoids AV1, Dolby Vision-only, HDR on an SDR screen and DTS when there is no decoder for them.</small></span><span class="switch ${s.preferCompatible ? 'on' : ''}"></span></button>
     </div>
-    </section><section class="settings-section"><h2 class="section-title">Video quality</h2>
+    </section><section class="settings-section"><h2 class="section-title">Download quality</h2><p class="muted" style="margin:0 0 8px">Streaming always uses the best quality this device can show.</p>
     <div class="set">${q.map(([v, t, d]) => `<button class="r" data-q="${v}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div>
     </section><section class="settings-section"><h2 class="section-title">Notifications</h2>
     <div class="set"><button class="r setting-action" data-t="episodeAlerts"><span class="grow"><b>New episode alerts</b><small>Notify me when an episode from a saved series is released.</small></span><span class="switch ${s.episodeAlerts ? 'on' : ''}"></span></button>

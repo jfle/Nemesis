@@ -87,6 +87,14 @@ class Library(private val cfg: Config, private val client: AddonClient) {
         else movies[id.imdbId]?.let { Local(it.video!!, it.size, it.subs) }
     }
 
+    /** The stream's file name recorded when it was downloaded (release name: group, source, edition…). */
+    fun sourceFilename(stremioId: String): String? {
+        val id = U.parseId(stremioId)
+        val inf = title(id.imdbId)?.info ?: return null
+        val o = if (id.isEpisode) inf.optJSONObject("episodes")?.optJSONObject("${id.season}:${id.episode}") else inf
+        return o?.str("sourceFilename")
+    }
+
     fun title(imdbId: String): Title? = index().let { it.first[imdbId] ?: it.second[imdbId] }
 
     private fun findTitleDir(type: String, imdbId: String): File? =

@@ -24,8 +24,19 @@ No Termux and no command line: install the APK and open the app.
 - **The audio is the ground truth.** After a download the app listens to the **whole** audio track (not 6 short samples) with a better voice detector that adapts to quiet and loud scenes and ignores bass-heavy music. The English reference subtitle is first checked against the speech and corrected, then used to time the Greek ones. If it doesn't fit the video at all, the Greek subtitles are timed against the speech directly.
 - **Local model: one check per session.** Before using the free local model (LM Studio), the app does one quick TCP check of its port and remembers the answer (offline is re-checked after 3 minutes). Away from home, translation goes straight to your cloud providers in order instead of waiting on the PC for every batch. Settings shows the status.
 
+### 3.0.2
+- **Fast start on the quickest source:** before an automatic download starts, the top three sources are tested in parallel for about 4 seconds (time to first byte included) and the fastest is used, unless the best-ranked one is close.
+- **Quicker switching:** a slow stream is judged after 20 s (was 45 s) on 10-second windows, and only when both the last window and the average since the start are too slow. Streams chosen by hand and finished files are never touched.
+
+### 3.0.1
+- **Streaming inside StremiOffline** puts your Pi addon's track first: the real OpenSubtitles subtitle already retimed to your release (a stream can't be synced against its audio on the device). Plain OpenSubtitles is used only when the Pi doesn't answer.
+- **Downloads** always keep the Pi's version too, next to OpenSubtitles, and re-checks use the release name recorded at download time.
+- **Every existing download is re-synced once** by the 3.0 engine (whole audio track, split-aware), one file at a time in the background. It's resumable, and a notice says when it's done.
+- **Storage-aware downloads:** "Best for this device" downloads 4K on a 4K TV box only when the file fits comfortably (≈ a third of the free space for a film, 10% for an episode), otherwise 1080p.
+- **Streaming is never limited by storage or by the quality setting** (now *Download quality*): it always picks the best the device can show (4K HDR/Dolby Vision on the 4K TV box, 1080p on the 11-inch tablet).
+
 ## Install
-1. Copy `StremiOffline-3.0.0.apk` to the tablet and open it, or run `adb install StremiOffline-3.0.0.apk`.
+1. Copy `StremiOffline-3.0.2.apk` to the tablet and open it, or run `adb install StremiOffline-3.0.2.apk`.
 2. Open **StremiOffline** and allow **All files access** when asked. That puts downloads in *Internal storage › StremiOffline*.
 3. Go to **Settings › Stremio account & sources** and tap **Sign in with Stremio**. Your installed addons are imported automatically:
    - stream addons (e.g. **AIOStreams**) become download sources

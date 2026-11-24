@@ -116,6 +116,8 @@ object StreamRank {
         /** best ReleaseMatch score of an English subtitle (source for an AI translation) */
         val englishSubMatch: Int? = null,
         val isMovie: Boolean = true,
+        /** downloads only: how much of the free space one file may take (null = streaming, no limit) */
+        val budget: Long? = null,
     )
     data class Scored(val score: Double, val why: List<String>, val release: Release)
 
@@ -134,7 +136,7 @@ object StreamRank {
     fun score(i: Input, caps: DeviceCaps, quality: String, compatible: Boolean): Scored {
         val why = ArrayList<String>()
         val rel = Release.parse(listOfNotNull(i.filename, i.label).joinToString(" "))
-        val target = LADDER.indexOf(if (quality == "auto") caps.bestRes else quality).let { if (it < 0) 2 else it }
+        val target = LADDER.indexOf(if (quality == "auto") autoRes(caps, i.isMovie, i.budget) else quality).let { if (it < 0) 2 else it }
         val r = i.res?.let { LADDER.indexOf(it) } ?: -1
         var s = when { r == -1 -> 40.0; r == target -> 100.0; r > target -> 70.0 - (r - target) * 12; else -> 62.0 - (target - r) * 15 }
         val (src, srcName) = sourceScore(rel); s += src; if (srcName != null) why += srcName
@@ -145,7 +147,9 @@ object StreamRank {
             if ("hevc" in tok && !caps.hevcHw) { s -= 25; why += "HEVC (no hardware decoder)" }
             if (dvOnly && !caps.dolbyVision) { s -= 60; why += "Dolby Vision only (wrong colours here)" }
             else if (("hdr" in tok || "dv" in tok) && !caps.hdrDisplay) { s -= 12; why += "HDR on an SDR screen" }
-            if (("dts" in tok && !caps.dts) || ("truehd" in tok && !caps.truehd)) { s -= 15; why += "DTS/TrueHD audio (no decoder)" }
+            // "Atmos" alone is usually Dolby Digital+ Atmos (decoded almost everywhere); only a real TrueHD label counts
+            val trueHd = Regex("true-?hd", RegexOption.IGNORE_CASE).containsMatchIn(i.label)
+            if (("dts" in tok && !caps.dts) || (trueHd && !caps.truehd)) { s -= 15; why += "DTS/TrueHD audio (no decoder)" }
         }
         if ("vc1" in tok) s -= 40
         if ("remux" in tok) s -= 30
@@ -154,6 +158,7 @@ object StreamRank {
         val cap = (if (i.isMovie) 1.0 else 0.35) * when (target) { 0 -> 25.0; 1 -> 14.0; 2 -> 9.0; 3 -> 4.0; else -> 2.0 }
         if (gb > cap) s -= min(25.0, (gb - cap) / cap * 20)
         if (gb in 0.01..(cap * 0.12)) s -= 10 // suspiciously small for the resolution
+        if (i.budget != null && (i.size ?: 0L) > i.budget) { s -= 60; why += "too big for the free space" }
         // subtitles that fit this exact release
         i.wantedSubMatch?.let { m ->
             when {
@@ -165,6 +170,17 @@ object StreamRank {
         }
         if (i.wantedSubMatch == null) i.englishSubMatch?.let { m -> if (m >= 40) { s += 12; why += "English subtitle for this release (AI)" } else if (m >= 15) s += 6 }
         return Scored(s - i.order * 0.3, why, rel)
+    }
+
+    /**
+     * "Best for this device", for downloads also fitting the free space: a 4K film (~15–25 GB) only when it takes at
+     * most about a third of it (a 4K episode ~10%); otherwise 1080p. Streaming (budget null) always gets the best.
+     */
+    fun autoRes(caps: DeviceCaps, isMovie: Boolean, budget: Long?): String {
+        val best = caps.bestRes
+        if (budget == null || best != "2160p") return best
+        val typical4k = if (isMovie) 18L shl 30 else 6L shl 30
+        return if (budget >= typical4k) best else "1080p"
     }
 
     /** Best match of [subs] (release name, fps, hash flag) for a stream release. */

@@ -177,3 +177,34 @@ class SpeechDetectTest {
         assertTrue("false alarms $falseAlarm", falseAlarm < 0.35)
     }
 }
+
+class StorageAwareTest {
+    private val tv = DeviceCaps(2160, 3840, true, true, true, true, true, true, false)
+    private fun input(label: String, gb: Double, budgetGb: Double?, movie: Boolean = true) =
+        StreamRank.Input(label, label, U.qualityTokens(label), StreamRank.LADDER.firstOrNull { it in U.qualityTokens(label) }, (gb * 1_073_741_824).toLong(), 0,
+            isMovie = movie, budget = budgetGb?.let { (it * 1_073_741_824).toLong() })
+
+    @Test fun tvStreamsIn4kButDownloadsWhatFits() {
+        // streaming on the 4K TV box: 4K HDR wins
+        val s4k = StreamRank.score(input("Film.2024.2160p.WEB-DL.DV.HDR.x265-GOOD", 16.0, null), tv, "auto", true).score
+        val s1080 = StreamRank.score(input("Film.2024.1080p.WEB-DL.x265-GOOD", 4.0, null), tv, "auto", true).score
+        assertTrue("stream $s4k vs $s1080", s4k > s1080)
+        // downloading with 23 GB free (budget ~8 GB): 1080p wins, the 16 GB 4K file is too big
+        val d4k = StreamRank.score(input("Film.2024.2160p.WEB-DL.DV.HDR.x265-GOOD", 16.0, 8.0), tv, "auto", true).score
+        val d1080 = StreamRank.score(input("Film.2024.1080p.WEB-DL.x265-GOOD", 4.0, 8.0), tv, "auto", true).score
+        assertTrue("download $d4k vs $d1080", d1080 > d4k)
+        assertEquals("1080p", StreamRank.autoRes(tv, true, 8L shl 30))
+        assertEquals("2160p", StreamRank.autoRes(tv, true, 40L shl 30))
+        assertEquals("1080p", StreamRank.autoRes(DeviceCaps.TABLET, true, null))
+    }
+}
+
+class AtmosTest {
+    @Test fun ddPlusAtmosIsNotTrueHd() {
+        val l = "Film.2024.1080p.WEB-DL.DDP5.1.Atmos.H.264-GOOD"
+        val sc = StreamRank.score(StreamRank.Input(l, l, U.qualityTokens(l), "1080p", 4L shl 30, 0), DeviceCaps.TABLET, "auto", true)
+        assertFalse(sc.why.any { it.contains("TrueHD") })
+        val t = "Film.2024.1080p.BluRay.TrueHD.7.1.Atmos.x264-GOOD"
+        assertTrue(StreamRank.score(StreamRank.Input(t, t, U.qualityTokens(t), "1080p", 8L shl 30, 0), DeviceCaps.TABLET, "auto", true).why.any { it.contains("TrueHD") })
+    }
+}

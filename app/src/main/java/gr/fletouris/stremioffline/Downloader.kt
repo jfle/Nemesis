@@ -184,6 +184,8 @@ class Downloader(
         val base = job.j.getString("baseName")
         val part = File(dir, "$base.part")
         try {
+            // 3.0.2: automatic picks start on the fastest of the top candidates (a few seconds' test, in parallel)
+            if (!part.exists() || part.length() == 0L) raceStart(job)
             if (!transfer(job, part)) return
             try {
                 AudioLanguages.verify(part, cfg.audioLanguage)
@@ -264,14 +266,17 @@ class Downloader(
                                 job.bytes += n
                                 if (System.currentTimeMillis() - lastSave > 5000) { save(); lastSave = System.currentTimeMillis() }
                                 val now = System.currentTimeMillis()
-                                if (watch && now - wT >= 30_000) {
+                                if (watch && now - wT >= 10_000) {
                                     val speed = (job.bytes - wB) * 1000.0 / (now - wT)
+                                    val avg = (job.bytes - start) * 1000.0 / maxOf(1L, now - t0)
                                     val size = if (job.total > 0) job.total else job.j.optLong("expected")
                                     val left = if (size > 0) maxOf(0L, size - job.bytes) else -1L
                                     val target = if (job.j.optString("type") == "movie") targetMs * 2 else targetMs
                                     val budget = maxOf(target - (now - t0), 4 * 60_000L)
-                                    val slow = if (left >= 0) left * 1000.0 / maxOf(speed, 1.0) > budget else speed < 1_000_000
-                                    if (slow && (now - t0 >= 45_000)) throw SlowStream("Too slow (${U.fmtBytes(speed.toLong())}/s)")
+                                    // judged after 20 s on 10-second windows; both the last window and the average since
+                                    // the start must be too slow, so one hiccup doesn't throw away a good stream
+                                    fun tooSlow(v: Double) = if (left >= 0) left * 1000.0 / maxOf(v, 1.0) > budget else v < 1_000_000
+                                    if (tooSlow(speed) && tooSlow(avg) && (now - t0 >= 20_000)) throw SlowStream("Too slow (${U.fmtBytes(speed.toLong())}/s)")
                                     wT = now; wB = job.bytes
                                 }
                             }
@@ -303,6 +308,57 @@ class Downloader(
                 delay(if (e is RetrySoon) 500 else minOf(60_000L, 2000L shl (attempts - 1)))
             }
         }
+    }
+
+    /**
+     * Opens the current stream and up to two untried alternatives at once, reads for about 4 seconds each and keeps the
+     * fastest (time to first byte included — debrid links that are still "warming up" lose). Only for automatic
+     * picks (a stream chosen by hand stays), only before the first byte is saved, never touching finished files.
+     */
+    private fun raceStart(job: Job) {
+        val store = cands ?: return
+        val alts = job.j.optJSONArray("alts") ?: return
+        if (alts.length() == 0 || job.j.optBoolean("raced")) return
+        job.j.put("raced", true)
+        val tried = job.j.optJSONArray("tried")?.let { t -> (0 until t.length()).map { t.optString(it) }.toSet() } ?: emptySet()
+        val others = (0 until alts.length()).mapNotNull { store.get(alts.optString(it)) }
+            .filter { it.optString("id") !in tried && it.optString("url") != job.j.optString("url") }.take(2)
+        if (others.isEmpty()) return
+        val current = JSONObject().put("id", "current").put("url", job.j.getString("url")).put("headers", job.j.optJSONObject("headers") ?: JSONObject())
+        val contenders = listOf(current) + others
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(contenders.size)
+        val speeds = try {
+            pool.invokeAll(contenders.map { c -> java.util.concurrent.Callable { probe(c) } }, 12, java.util.concurrent.TimeUnit.SECONDS)
+                .map { runCatching { it.get() }.getOrDefault(0.0) }
+        } finally { pool.shutdownNow() }
+        val best = speeds.indices.maxByOrNull { speeds[it] } ?: return
+        if (best == 0 || speeds[best] < speeds[0] * 1.3) return // keep the planned (best-ranked) stream unless clearly slower
+        val c = contenders[best]
+        job.j.put("url", c.getString("url")).put("headers", c.optJSONObject("headers") ?: JSONObject()).put("filename", c.opt("filename") ?: JSONObject.NULL)
+            .put("sourceName", c.optString("sourceName")).put("label", c.optString("label")).put("ext", "")
+            .put("expected", c.optLong("videoSize", 0).takeIf { it > 0 } ?: U.parseSize(c.optString("label")) ?: 0L)
+        job.j.optJSONArray("tried")?.put(c.optString("id"))
+        notice("${job.j.optString("name")}: started on the fastest source (${U.fmtBytes(speeds[best].toLong())}/s vs ${U.fmtBytes(speeds[0].toLong())}/s)")
+        save()
+    }
+
+    /** Bytes per second over the first ~4 s of a stream (0 when it fails or isn't a video). */
+    private fun probe(c: JSONObject): Double {
+        val rb = Request.Builder().url(c.getString("url")).header("User-Agent", client.ua).header("Accept", "*/*").header("Range", "bytes=0-")
+        c.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> rb.header(k, h.optString(k)) } }
+        val http = client.http.newBuilder().readTimeout(6, java.util.concurrent.TimeUnit.SECONDS).callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build()
+        val t0 = System.currentTimeMillis()
+        return runCatching {
+            http.newCall(rb.build()).execute().use { r ->
+                val ct = (r.header("Content-Type") ?: "").lowercase()
+                if (!r.isSuccessful || Regex("mpegurl|text/html|application/json").containsMatchIn(ct)) return@use 0.0
+                val buf = ByteArray(256 * 1024); var n = 0L
+                r.body!!.byteStream().use { input ->
+                    while (System.currentTimeMillis() - t0 < 4_000 && n < 64L * 1024 * 1024) { val k = input.read(buf); if (k < 0) break; n += k }
+                }
+                n * 1000.0 / maxOf(1L, System.currentTimeMillis() - t0)
+            }
+        }.getOrDefault(0.0)
     }
 
     class Fatal(msg: String) : Exception(msg)
@@ -407,7 +463,7 @@ class Downloader(
         val id = U.parseId(stremioId)
         val before = local.subs.size
         scope.launch {
-            val rec = syncer?.process(if (id.isEpisode) "series" else "movie", stremioId, local.video, null, audio = audio)
+            val rec = syncer?.process(if (id.isEpisode) "series" else "movie", stremioId, local.video, library.sourceFilename(stremioId), audio = audio)
             if (rec == null) {
                 if (syncer != null) return@launch notice("Subtitle check already running")
                 val r = subs.fetchFor(if (id.isEpisode) "series" else "movie", stremioId, local.video.parentFile!!, local.video.nameWithoutExtension, null)

@@ -50,6 +50,11 @@ object Core {
         history = History(cfg, account, client, data) { progress }
         browse.history = history
         ready = true
+        // 3.0.1: every download is (re)synced once by the current engine — audio-based, split-aware
+        Thread {
+            Thread.sleep(20_000)
+            syncer.resyncLibrary { n, fixed -> dl.notice("Subtitles re-synced for $n download(s) with the 3.0 engine" + if (fixed > 0) " · $fixed corrected" else " · all in sync") }
+        }.apply { priority = Thread.MIN_PRIORITY; name = "subtitle-resync" }.start()
         // Keep the imported addons in step with the Stremio account.
         if (cfg.stremioAuthKey != null && System.currentTimeMillis() - cfg.lastSync > 3_600_000) Thread { runCatching { account.sync() } }.start()
         startServer()

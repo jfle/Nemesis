@@ -397,6 +397,9 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val wantedSubs = subList { it in wanted }
         val englishSubs = subList { it == "eng" }
         val caps = DeviceProbe.caps(Core.app)
+        // downloads: one file may take ~35% of the free space (a movie) or ~10% (an episode)
+        val free = runCatching { android.os.StatFs(cfg.downloadDir.apply { mkdirs() }.absolutePath).availableBytes }.getOrNull()
+        val budget = if (online || free == null) null else (free * (if (type == "movie") 0.35 else 0.10)).toLong()
         for (r in results) {
             if (r == null) continue
             if (r is Exception) { errors.put(r.message); continue }
@@ -423,7 +426,9 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 val ranked = StreamRank.score(StreamRank.Input(label, filename, tok, res, size, i,
                     wantedSubMatch = if (wantedSubs.isEmpty()) null else StreamRank.bestMatch(stremRel, wantedSubs),
                     englishSubMatch = if (englishSubs.isEmpty()) null else StreamRank.bestMatch(stremRel, englishSubs),
-                    isMovie = type == "movie"), caps, cfg.quality, cfg.preferCompatible)
+                    isMovie = type == "movie", budget = budget), caps,
+                    // streaming: no storage involved, so always the best this device can show; the quality setting is for downloads
+                    if (online) "auto" else cfg.quality, cfg.preferCompatible)
                 val cid = cands.create(s, type, sid, m, name)
                 out += JSONObject().put("cid", cid).put("source", name).put("name", s.optString("name").replace(Regex("\\s*\\n\\s*"), " "))
                     .put("title", s.optString("title", s.optString("description"))).put("label", label)

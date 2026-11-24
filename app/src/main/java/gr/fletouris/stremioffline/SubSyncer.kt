@@ -213,7 +213,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
                 if (i == 0 && e.partial != null) translating = max(translating, e.partial)
             }
         }
-        val rec = JSONObject().put("checkedAt", System.currentTimeMillis()).put("tookMs", System.currentTimeMillis() - t0)
+        val rec = JSONObject().put("engine", ENGINE).put("checkedAt", System.currentTimeMillis()).put("tookMs", System.currentTimeMillis() - t0)
             .put("videoHash", hash ?: JSONObject.NULL).put("durationMs", media.durationMs).put("fps", media.fps ?: JSONObject.NULL)
             .put("reference", refName ?: JSONObject.NULL).put("referenceNote", refNote ?: JSONObject.NULL).put("files", files).put("changed", org.json.JSONArray(changed)).put("dropped", dropped)
             .put("fetchError", fetchErr ?: JSONObject.NULL).put("translating", translating)
@@ -221,7 +221,35 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
         return rec
     }
 
+    /** Has this download been synced by the current engine? (false → the library re-sync picks it up) */
+    fun upToDate(video: File): Boolean =
+        (U.readJson(File(video.parentFile, video.nameWithoutExtension + ".subsync.json"))?.optInt("engine", 0) ?: 0) >= ENGINE
+
+    /**
+     * Re-syncs every download that the current engine hasn't checked yet, one at a time, in the background.
+     * Resumable: each file is marked when done, so closing the app just continues next time.
+     */
+    fun resyncLibrary(onDone: (Int, Int) -> Unit) {
+        val items = runCatching { library.summary() }.getOrNull() ?: return
+        val ids = ArrayList<Pair<String, String>>()
+        for (i in 0 until items.length()) {
+            val t = items.optJSONObject(i) ?: continue
+            if (t.optString("type") == "movie") ids += "movie" to t.optString("id")
+            else t.optJSONArray("episodes")?.let { a -> for (k in 0 until a.length()) a.optJSONObject(k)?.optString("id")?.let { ids += "series" to it } }
+        }
+        var done = 0; var fixed = 0
+        for ((type, id) in ids) {
+            val local = library.find(id) ?: continue
+            if (upToDate(local.video)) continue
+            val rec = runCatching { process(type, id, local.video, library.sourceFilename(id)) }.onFailure { Log.w("SubSync", "re-sync $id: ${it.message}") }.getOrNull()
+            done++
+            if ((rec?.optJSONArray("changed")?.length() ?: 0) > 0) fixed++
+        }
+        if (done > 0) onDone(done, fixed)
+    }
+
     companion object {
+        const val ENGINE = 3
         /** Short label for the UI/player: "Synced to video", "Auto-synced −2.1 s", … */
         fun badge(o: JSONObject?): String? {
             o ?: return null
