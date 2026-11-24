@@ -98,6 +98,9 @@ class Downloader(
     private val notices = ArrayDeque<JSONObject>()
     var syncer: SubSyncer? = null
     var ai: AiSubs? = null
+    var cands: Candidates? = null
+    /** Automatic picks should finish within this time (episodes; movies get double); slower streams are swapped for the next-best one. */
+    private val targetMs = 15 * 60_000L
     private val active = setOf("queued", "downloading", "paused")
 
     init {
@@ -152,6 +155,7 @@ class Downloader(
             .put("url", c.getString("url")).put("headers", c.optJSONObject("headers") ?: JSONObject())
             .put("filename", c.opt("filename") ?: JSONObject.NULL).put("sourceName", c.optString("sourceName")).put("label", c.optString("label"))
             .put("status", "queued").put("bytes", 0).put("total", 0).put("attempts", 0).put("replace", replace)
+            .put("alts", c.optJSONArray("alts") ?: JSONArray()).put("tried", JSONArray().put(c.optString("id"))).put("expected", c.optLong("videoSize", 0).takeIf { it > 0 } ?: U.parseSize(c.optString("label")) ?: 0L)
             .put("createdAt", System.currentTimeMillis()).put("subs", JSONObject().put("status", "pending").put("files", JSONArray()).put("message", "")))
         synchronized(lock) {
             jobs.removeAll { it.stremioId == sid && it.status !in active }
@@ -247,6 +251,8 @@ class Downloader(
                     }
                     job.bytes = have; job.j.put("error", JSONObject.NULL)
                     val buf = ByteArray(256 * 1024)
+                    var watch = job.j.optJSONArray("alts")?.length()?.let { it > 0 } == true && nextAlt(job) != null
+                    val t0 = System.currentTimeMillis(); var wT = t0; var wB = job.bytes
                     r.body!!.byteStream().use { input ->
                         FileOutputStream(part, append).use { out ->
                             var lastSave = System.currentTimeMillis()
@@ -257,6 +263,17 @@ class Downloader(
                                 out.write(buf, 0, n)
                                 job.bytes += n
                                 if (System.currentTimeMillis() - lastSave > 5000) { save(); lastSave = System.currentTimeMillis() }
+                                val now = System.currentTimeMillis()
+                                if (watch && now - wT >= 30_000) {
+                                    val speed = (job.bytes - wB) * 1000.0 / (now - wT)
+                                    val size = if (job.total > 0) job.total else job.j.optLong("expected")
+                                    val left = if (size > 0) maxOf(0L, size - job.bytes) else -1L
+                                    val target = if (job.j.optString("type") == "movie") targetMs * 2 else targetMs
+                                    val budget = maxOf(target - (now - t0), 4 * 60_000L)
+                                    val slow = if (left >= 0) left * 1000.0 / maxOf(speed, 1.0) > budget else speed < 1_000_000
+                                    if (slow && (now - t0 >= 45_000)) throw SlowStream("Too slow (${U.fmtBytes(speed.toLong())}/s)")
+                                    wT = now; wB = job.bytes
+                                }
                             }
                         }
                     }
@@ -265,6 +282,11 @@ class Downloader(
                 return true
             } catch (e: Exception) {
                 if (job.status != "downloading") return false
+                if (e is SlowStream) {
+                    if (switchStream(job, part, e.message ?: "too slow")) continue
+                    job.j.put("alts", JSONArray()) // nothing faster to try: carry on with this one
+                    continue
+                }
                 var attempts = job.j.optInt("attempts")
                 if (job.bytes > start + 1024 * 1024) attempts = 0
                 attempts++
@@ -284,6 +306,31 @@ class Downloader(
     }
 
     class Fatal(msg: String) : Exception(msg)
+    class SlowStream(msg: String) : Exception(msg)
+
+    /** The next-best stream for this title that was not tried yet (candidates saved when the download was started). */
+    private fun nextAlt(job: Job): JSONObject? {
+        val store = cands ?: return null
+        val alts = job.j.optJSONArray("alts") ?: return null
+        val tried = job.j.optJSONArray("tried")?.let { t -> (0 until t.length()).map { t.optString(it) }.toSet() } ?: emptySet()
+        for (i in 0 until alts.length()) { val c = store.get(alts.optString(i)) ?: continue; if (c.optString("id") !in tried && c.optString("url") != job.j.optString("url")) return c }
+        return null
+    }
+
+    /** Drops the slow partial file and restarts on the next stream. Only touches this job's .part file, never finished downloads. */
+    private fun switchStream(job: Job, part: File, why: String): Boolean {
+        val c = nextAlt(job) ?: return false
+        runCatching { part.delete() }
+        job.j.put("url", c.getString("url")).put("headers", c.optJSONObject("headers") ?: JSONObject()).put("filename", c.opt("filename") ?: JSONObject.NULL)
+            .put("sourceName", c.optString("sourceName")).put("label", c.optString("label")).put("ext", "").put("attempts", 0)
+            .put("expected", c.optLong("videoSize", 0).takeIf { it > 0 } ?: U.parseSize(c.optString("label")) ?: 0L)
+        job.j.optJSONArray("tried")?.put(c.optString("id"))
+        job.bytes = 0; job.total = 0; job.lastBytes = -1
+        job.j.put("error", "Slow stream ($why) — switched to ${c.optString("sourceName")}")
+        notice("${job.j.optString("name")}: stream was too slow, trying ${c.optString("sourceName")} ${c.optString("label").take(40)}")
+        save()
+        return true
+    }
     class RetrySoon(msg: String) : Exception(msg)
 
     fun runSubs(job: Job, attempt: Int = 0) {

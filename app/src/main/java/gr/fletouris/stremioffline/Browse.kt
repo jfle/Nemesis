@@ -488,7 +488,10 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         }
         val best = (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.optBoolean("recommended") }
             ?: throw ApiError(404, "No downloadable stream found." + if (errs.length() > 0) " " + (0 until errs.length()).joinToString(" · ") { errs.optString(it) } else " Your sources returned nothing for this title.")
-        val already = dl.enqueue(cands.get(best.getString("cid"))!!)
+        val alts = JSONArray()
+        for (i in 0 until list.length()) { val o = list.getJSONObject(i); if (o.getString("cid") != best.getString("cid") && o.optBoolean("audioAllowed")) alts.put(o.getString("cid")) }
+        val chosen = JSONObject(cands.get(best.getString("cid"))!!.toString()).put("alts", alts)
+        val already = dl.enqueue(chosen)
         return JSONObject().put("ok", true).put("already", already ?: JSONObject.NULL)
             .put("picked", JSONObject().put("res", best.opt("res")).put("size", best.opt("size")).put("source", best.opt("source")))
     }

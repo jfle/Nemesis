@@ -38,6 +38,7 @@ object Core {
         cands = Candidates(data)
         dl = Downloader(data, cfg, client, library, subs) { startService() }
         syncer = SubSyncer(cfg, subs, library).also { dl.syncer = it }
+        dl.cands = cands
         val aiStore = AiStore(File(app.filesDir, "ai-providers.json"))
         gpt = ChatGptAuth(File(app.filesDir, "ai-creds"), client.http)
         xai = XaiAuth(File(app.filesDir, "ai-creds"), client.http)
