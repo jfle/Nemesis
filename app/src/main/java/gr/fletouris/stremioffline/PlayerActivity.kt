@@ -49,6 +49,9 @@ class PlayerActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
     private lateinit var view: PlayerView
     private lateinit var nextBtn: Button
+    private lateinit var introBtn: Button
+    private lateinit var introCtl: IntroController
+    private var introAction: (() -> Unit)? = null
     private lateinit var titleView: TextView
     private val handler = Handler(Looper.getMainLooper())
     private var id = ""
@@ -57,6 +60,8 @@ class PlayerActivity : AppCompatActivity() {
     private val onlinePlayback by lazy { OnlinePlayback(this, "media3") }
     private lateinit var toolbar: LinearLayout
     private lateinit var castControls: LinearLayout
+    private var inPip = false
+    private var pipRequested = false
     private var casting: CastPlayback? = null
     private val playerPrefs by lazy { getSharedPreferences("player_appearance", MODE_PRIVATE) }
     private val captionSizes = floatArrayOf(.85f, 1.15f, 1.4f, 1.7f, 2f)
@@ -73,11 +78,12 @@ class PlayerActivity : AppCompatActivity() {
     private var subOffset = 0L                      // ms; + = subtitles later
     private var cues: List<Cue> = emptyList()
     private val speechTap = SpeechTap()
+    private val introTap = IntroTap()
     private var listening: Runnable? = null
     private var shownKey = ""
     private var syncRec: org.json.JSONObject? = null
     private val subTicker = object : Runnable {
-        override fun run() { player?.let { speechTap.position = it.currentPosition }; renderCues(); handler.postDelayed(this, 100) }
+        override fun run() { player?.let { speechTap.position = it.currentPosition; introTap.position = it.currentPosition }; renderCues(); handler.postDelayed(this, 100) }
     }
 
     private val ticker = object : Runnable {
@@ -89,6 +95,10 @@ class PlayerActivity : AppCompatActivity() {
             }
             handler.postDelayed(this, 5000)
         }
+    }
+
+    private val introTick = object : Runnable {
+        override fun run() { introCtl.tick(player?.playbackState == Player.STATE_READY); handler.postDelayed(this, 500) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,6 +139,7 @@ class PlayerActivity : AppCompatActivity() {
         toolbar.addView(playerButton("Audio") { audioDialog() })
         toolbar.addView(playerButton("Subtitles") { subtitleDialog() })
         toolbar.addView(playerButton("Playback") { playbackDialog() })
+        if (canPip()) toolbar.addView(playerButton("PiP") { enterPip() })
         castControls = LinearLayout(this)
         toolbar.addView(castControls)
         root.addView(toolbar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
@@ -136,6 +147,12 @@ class PlayerActivity : AppCompatActivity() {
             visibility = android.view.View.GONE
         }
         root.addView(nextBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 64, 220) })
+        introBtn = playerButton("Skip intro") { introAction?.invoke() }.apply { visibility = android.view.View.GONE }
+        root.addView(introBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(64, 0, 0, 220) })
+        introCtl = IntroController({ player?.currentPosition ?: 0L }, { player?.duration?.takeIf { it > 0 } ?: 0L }, { player?.seekTo(it) },
+            { label, focus, action -> introAction = action; introBtn.text = label; introBtn.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introBtn.requestFocus() },
+            { introBtn.visibility = android.view.View.GONE },
+            { if (Core.cfg.introSkip == "off") null else introTap.snapshot() })
         setContentView(root)
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { toolbar.visibility = it })
         applyCaptionStyle()
@@ -250,6 +267,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun start(request: Intent) {
+        introCtl.persist()
         id = request.getStringExtra("id").orEmpty()
         val candidate = request.getStringExtra("candidate")
         streamKey = candidate
@@ -293,7 +311,7 @@ class PlayerActivity : AppCompatActivity() {
         val factory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
                 androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams).setAudioProcessors(arrayOf(speechTap)).build()
+                    .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams).setAudioProcessors(arrayOf(speechTap, introTap)).build()
         }.setEnableDecoderFallback(true)
         val builder = ExoPlayer.Builder(this, factory)
             .setSeekBackIncrementMs(SeekControls.stepMs).setSeekForwardIncrementMs(SeekControls.stepMs)
@@ -366,6 +384,8 @@ class PlayerActivity : AppCompatActivity() {
         if (Core.cfg.autoOnlineSubs && subChoice != "off") onlineSubtitles?.selectPreferred(::selectAddonSubtitle)
         handler.removeCallbacks(ticker); handler.postDelayed(ticker, 5000)
         handler.removeCallbacks(subTicker); handler.post(subTicker)
+        introCtl.load(id)
+        handler.removeCallbacks(introTick); handler.post(introTick)
     }
 
     private fun configureCast(online: org.json.JSONObject?) {
@@ -566,6 +586,8 @@ class PlayerActivity : AppCompatActivity() {
         onlinePlayback.close()
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(subTicker)
+        handler.removeCallbacks(introTick)
+        introCtl.persist()
         player?.release()
         player = null
         casting?.close()
@@ -574,7 +596,43 @@ class PlayerActivity : AppCompatActivity() {
         onlineSubtitles = null
     }
 
-    override fun onPause() { super.onPause(); save(); reportToStremio(); player?.pause() }
+    override fun onPause() {
+        super.onPause(); save(); reportToStremio()
+        if (!(pipRequested || inPip || isInPictureInPictureMode)) player?.pause() // a PiP window keeps playing
+    }
+
+    private fun canPip() = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun enterPip() {
+        if (!canPip() || isInPictureInPictureMode) return
+        val size = player?.videoSize
+        val ratio = if (size != null && size.width > 0 && size.height > 0) (size.width.toFloat() / size.height).coerceIn(0.5f, 2.39f) else 16f / 9f
+        pipRequested = true
+        pipRequested = try {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational((ratio * 1000).toInt(), 1000)).build())
+        } catch (_: Exception) { false }
+    }
+
+    /** Home / recents while playing: keep watching in a small window. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (player?.isPlaying == true) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        pipRequested = false
+        view.useController = !isInPictureInPictureMode
+        if (isInPictureInPictureMode) { toolbar.visibility = android.view.View.GONE; introBtn.visibility = android.view.View.GONE }
+        else view.showController()
+    }
+
+    /** The PiP window was dismissed (its X button): stop playback and close. */
+    override fun onStop() {
+        super.onStop()
+        if (inPip) { player?.pause(); finish() }
+    }
 
     /** Resume point → Stremio account (so Stremio's Continue Watching matches what you watched offline). */
     private fun reportToStremio() {

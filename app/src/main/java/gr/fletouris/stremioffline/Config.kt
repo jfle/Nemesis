@@ -16,6 +16,7 @@ class Config(private val ctx: Context) {
     @Volatile var autoOnlineSubs = true
     @Volatile var seekSeconds = 10
     @Volatile var progressiveSeek = true
+    @Volatile var introSkip = "auto"      // opening credits: "auto" (skip with Undo), "button" or "off"
     @Volatile var audioLanguage = "eng"
     var subtitleLangs = mutableListOf("ell")
     var maxSubsPerLang = 2
@@ -61,6 +62,7 @@ class Config(private val ctx: Context) {
         autoOnlineSubs = j.optBoolean("autoOnlineSubs", true)
         seekSeconds = j.optInt("seekSeconds", 10).takeIf { it in listOf(5, 10, 15, 20, 30) } ?: 10
         progressiveSeek = j.optBoolean("progressiveSeek", true)
+        introSkip = j.optString("introSkip", "auto").takeIf { it in setOf("auto", "button", "off") } ?: "auto"
         audioLanguage = AudioLanguages.preference(j.optString("audioLanguage"))
         j.optJSONArray("subtitleLangs")?.let { a -> subtitleLangs = MutableList(a.length()) { a.getString(it) } }
         maxSubsPerLang = j.optInt("maxSubsPerLang", maxSubsPerLang)
@@ -115,6 +117,7 @@ class Config(private val ctx: Context) {
         put("autoOnlineSubs", autoOnlineSubs)
         put("seekSeconds", seekSeconds)
         put("progressiveSeek", progressiveSeek)
+        put("introSkip", introSkip)
         put("episodeAlerts", episodeAlerts)
         put("audioLanguage", audioLanguage)
         put("subtitleLangs", JSONArray(subtitleLangs))
@@ -157,6 +160,7 @@ class Config(private val ctx: Context) {
         if (p.has("autoOnlineSubs")) autoOnlineSubs = p.optBoolean("autoOnlineSubs", autoOnlineSubs)
         if (p.has("seekSeconds")) p.optInt("seekSeconds").takeIf { it in listOf(5, 10, 15, 20, 30) }?.let { seekSeconds = it }
         if (p.has("progressiveSeek")) progressiveSeek = p.optBoolean("progressiveSeek", progressiveSeek)
+        if (p.has("introSkip") && p.optString("introSkip") in setOf("auto", "button", "off")) introSkip = p.optString("introSkip")
         if (p.has("audioLanguage")) audioLanguage = AudioLanguages.preference(p.optString("audioLanguage"))
         if (p.has("subtitleLangs")) subtitleLangs = list(p.get("subtitleLangs")).map { U.normLang(it) }.filter { it != "und" }.distinct().toMutableList().ifEmpty { mutableListOf("ell") }
         if (p.has("maxSubsPerLang")) maxSubsPerLang = p.optInt("maxSubsPerLang", 2).coerceIn(1, 5)

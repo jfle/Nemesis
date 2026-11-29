@@ -37,10 +37,10 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
             </intent-filter>
         </activity>
-        <activity android:name=".PlayerActivity" android:exported="false" android:launchMode="singleTop"
+        <activity android:name=".PlayerActivity" android:exported="false" android:launchMode="singleTop" android:supportsPictureInPicture="true"
             android:theme="@style/Theme.StremiOffline.Player"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
-        <activity android:name=".VlcPlayerActivity" android:exported="false"
+        <activity android:name=".VlcPlayerActivity" android:exported="false" android:supportsPictureInPicture="true"
             android:theme="@style/Theme.StremiOffline.Player"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
         <provider android:name="androidx.core.content.FileProvider"

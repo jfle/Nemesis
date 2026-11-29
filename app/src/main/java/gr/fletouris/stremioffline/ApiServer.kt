@@ -77,7 +77,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         return JSONObject().put("library", Core.library.summary()).put("jobs", Core.dl.list()).put("progress", Core.progress.all())
             .put("notices", Core.dl.notices()).put("disk", disk ?: JSONObject.NULL).put("downloadDir", dir.absolutePath)
             .put("settings", JSONObject().put("quality", c.quality).put("smartDownloads", c.smartDownloads).put("deleteWatched", c.deleteWatched)
-                .put("player", c.player).put("autoOnlineSubs", c.autoOnlineSubs).put("seekSeconds", c.seekSeconds).put("progressiveSeek", c.progressiveSeek).put("episodeAlerts", c.episodeAlerts).put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
+                .put("player", c.player).put("autoOnlineSubs", c.autoOnlineSubs).put("seekSeconds", c.seekSeconds).put("progressiveSeek", c.progressiveSeek).put("introSkip", c.introSkip).put("episodeAlerts", c.episodeAlerts).put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
                 .put("preferCompatible", c.preferCompatible).put("deviceCaps", runCatching { DeviceProbe.describe(DeviceProbe.caps(Core.app)) }.getOrNull() ?: JSONObject.NULL).put("localModel", Core.ai.translator.localStatus() ?: JSONObject.NULL).put("hasSources", c.sourceAddons.isNotEmpty()).put("signedIn", c.stremioAuthKey != null).put("stremioEmail", c.stremioEmail ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
     }
 
@@ -133,7 +133,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/library/item" -> {
                 val id = b.optString("id")
                 if (!Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) throw ApiError(400, "Invalid title.")
-                Core.history.editItem(id, b.optString("type"), b.optString("action"))
+                Core.history.editItem(id, b.optString("type"), b.optString("action"), b.optInt("season", -1))
                 return json(JSONObject().put("ok", true))
             }
             "/api/get" -> {

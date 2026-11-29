@@ -35,6 +35,9 @@ class VlcPlayerActivity : AppCompatActivity() {
     private var key: String? = null
     private val onlinePlayback by lazy { OnlinePlayback(this, "vlc") }
     private var nextButton: Button? = null
+    private var introButton: Button? = null
+    private var introAction: (() -> Unit)? = null
+    private lateinit var introCtl: IntroController
     private var onlineSubtitles: OnlineSubtitlePicker? = null
     private var casting: CastPlayback? = null
     private val attachedSubtitles = mutableSetOf<java.io.File>()
@@ -46,6 +49,8 @@ class VlcPlayerActivity : AppCompatActivity() {
     private lateinit var progress: SeekBar
     private lateinit var elapsed: TextView
     private lateinit var chrome: LinearLayout
+    private var inPip = false
+    private var pipRequested = false
     private lateinit var header: LinearLayout
     private val handler = Handler(Looper.getMainLooper())
     private var seeking = false
@@ -64,6 +69,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             if (!seeking && duration > 0) progress.progress = (lastPosition * 1000 / duration).toInt().coerceIn(0, 1000)
             progress.isEnabled = duration > 0 && current.isSeekable
             showTime(lastPosition)
+            introCtl.tick(duration > 0 && current.isPlaying)
             nextButton?.visibility = if (duration > 0 && (duration - lastPosition) in 0..40_000) android.view.View.VISIBLE else android.view.View.GONE
             if (current.isPlaying && android.os.SystemClock.elapsedRealtime() - savedAt >= 5000) save(false)
             handler.postDelayed(this, 500)
@@ -144,6 +150,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         chrome.addView(button("Audio") { tracks(true) })
         chrome.addView(button("Subtitles") { tracks(false) })
         chrome.addView(button("Playback") { playbackMenu() })
+        if (packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) chrome.addView(button("PiP") { enterPip() })
         root.addView(chrome, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         if (onlineKey != null && OnlinePlayback.isEpisode(id)) {
             nextButton = button("Next episode") {
@@ -157,6 +164,13 @@ class VlcPlayerActivity : AppCompatActivity() {
                 })
             }
         }
+        introButton = button("Skip intro") { introAction?.invoke() }.also { b ->
+            b.visibility = android.view.View.GONE
+            root.addView(b, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(64); marginStart = dp(8) })
+        }
+        introCtl = IntroController({ lastPosition }, { duration }, { target -> seek(target) },
+            { label, focus, action -> introAction = action; introButton?.text = label; introButton?.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introButton?.requestFocus() },
+            { introButton?.visibility = android.view.View.GONE })
         video.setOnClickListener {
             val visibility = if (chrome.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
             chrome.visibility = visibility
@@ -251,6 +265,7 @@ class VlcPlayerActivity : AppCompatActivity() {
                 attachSubtitle(controller, file, track, false)
             }
             handler.post(ticker)
+            introCtl.load(id)
         } catch (_: RuntimeException) {
             Toast.makeText(this, "VLC could not start. Try Media3.", Toast.LENGTH_LONG).show()
             finish()
@@ -389,9 +404,37 @@ class VlcPlayerActivity : AppCompatActivity() {
         player?.let { current ->
             if (!ended && current.time >= 0) lastPosition = current.time
             if (current.length > 0) duration = current.length
-            current.pause()
+            if (!(pipRequested || inPip || isInPictureInPictureMode)) current.pause() // a PiP window keeps playing
         }
         save(true)
+    }
+
+    private fun enterPip() {
+        if (isInPictureInPictureMode) return
+        pipRequested = true
+        pipRequested = try {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build())
+        } catch (_: Exception) { false }
+    }
+
+    /** Home / recents while playing: keep watching in a small window. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (player?.isPlaying == true) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        pipRequested = false
+        chrome.visibility = if (isInPictureInPictureMode) android.view.View.GONE else android.view.View.VISIBLE
+        if (isInPictureInPictureMode) introButton?.visibility = android.view.View.GONE
+    }
+
+    /** The PiP window was dismissed (its X button): stop playback and close. */
+    override fun onStop() {
+        super.onStop()
+        if (inPip) { player?.pause(); finish() }
     }
 
     override fun onDestroy() {

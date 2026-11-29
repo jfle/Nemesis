@@ -125,6 +125,8 @@ class Downloader(
 
     fun save() = synchronized(lock) { U.writeAtomic(file, JSONArray(jobs.map { it.j }).toString()) }
 
+    var onDownloaded: ((String) -> Unit)? = null
+
     fun notice(text: String) = synchronized(notices) {
         notices.addFirst(JSONObject().put("time", System.currentTimeMillis()).put("text", text))
         while (notices.size > 30) notices.removeLast()
@@ -207,6 +209,7 @@ class Downloader(
                 job.j.optInt("episode").takeIf { job.j.has("episode") && !job.j.isNull("episode") }, File(job.j.getString("titleDir")), final, job.j.str("filename"))
             notice("Downloaded ${job.j.optString("name")}")
             syncJob(job, final)
+            runCatching { if (job.j.getString("type") == "series") onDownloaded?.invoke(job.stremioId) }
         } catch (e: Exception) {
             if (job.status == "downloading") { job.status = "error"; job.j.put("error", e.message ?: "error") }
         } finally {

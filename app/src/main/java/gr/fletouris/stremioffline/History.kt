@@ -120,7 +120,7 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
         U.writeAtomic(file, JSONArray(items.values).toString())
     }
 
-    @Synchronized fun editItem(id: String, type: String, action: String) {
+    @Synchronized fun editItem(id: String, type: String, action: String, season: Int = -1) {
         if (cfg.stremioAuthKey == null) throw ApiError(401, "Sign in with Stremio first.")
         val parsed = U.parseId(id)
         if (type !in setOf("movie", "series") || (parsed.isEpisode && type != "series")) throw ApiError(400, "Invalid title type.")
@@ -144,6 +144,27 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
                     state.put("watched", encodeWatched(if (watched) old + id else old - id, ids) ?: JSONObject.NULL)
                     if (state.optString("video_id") == id) state.put("timeOffset", 0)
                 } else throw ApiError(400, "Choose a specific episode.")
+            }
+            "season-watched", "season-unwatched" -> {
+                if (parsed.isEpisode || type != "series" || season < 0) throw ApiError(400, "Choose a season.")
+                val markWatched = action == "season-watched"
+                val videos = client.meta("series", parsed.imdbId)?.optJSONArray("videos") ?: throw ApiError(503, "Episode details are unavailable.")
+                val ids = videoIds(videos)
+                val now = System.currentTimeMillis()
+                val inSeason = mutableSetOf<String>()
+                for (i in 0 until videos.length()) {
+                    val v = videos.getJSONObject(i)
+                    if (v.optInt("season", -1) != season) continue
+                    val released = v.str("released")
+                    val upcoming = released?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() > now }.getOrDefault(false) } ?: false
+                    if (upcoming && markWatched) continue // not aired yet
+                    val vid = v.optString("id"); if (vid.isEmpty()) continue
+                    inSeason += vid
+                }
+                if (inSeason.isEmpty()) throw ApiError(404, "No episodes found in this season.")
+                val old = state.str("watched")?.let { decodeWatched(it, ids) } ?: emptySet()
+                state.put("watched", encodeWatched(if (markWatched) old + inSeason else old - inSeason, ids) ?: JSONObject.NULL)
+                if (state.optString("video_id").startsWith("${parsed.imdbId}:$season:")) state.put("timeOffset", 0)
             }
             else -> throw ApiError(400, "Invalid library action.")
         }

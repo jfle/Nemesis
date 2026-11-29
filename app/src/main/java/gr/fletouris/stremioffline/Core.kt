@@ -21,6 +21,7 @@ object Core {
     lateinit var account: StremioAccount; private set
     lateinit var syncer: SubSyncer; private set
     lateinit var history: History; private set
+    lateinit var intros: IntroSkip; private set
     lateinit var ai: AiSubs; private set
     lateinit var gpt: ChatGptAuth
     lateinit var xai: XaiAuth; private set
@@ -49,12 +50,16 @@ object Core {
         account = StremioAccount(cfg, client)
         history = History(cfg, account, client, data) { progress }
         browse.history = history
+        intros = IntroSkip(data, client, library)
+        dl.onDownloaded = { id -> intros.analyze(id) }
         ready = true
         // 3.0.1: every download is (re)synced once by the current engine — audio-based, split-aware
         Thread {
             Thread.sleep(20_000)
             syncer.resyncLibrary { n, fixed -> dl.notice("Subtitles re-synced for $n download(s) with the 3.0 engine" + if (fixed > 0) " · $fixed corrected" else " · all in sync") }
         }.apply { priority = Thread.MIN_PRIORITY; name = "subtitle-resync" }.start()
+        // 3.2: find the opening credits of downloaded episodes in the background
+        Thread { Thread.sleep(90_000); intros.sweep() }.apply { priority = Thread.MIN_PRIORITY; name = "intro-sweep" }.start()
         // Keep the imported addons in step with the Stremio account.
         if (cfg.stremioAuthKey != null && System.currentTimeMillis() - cfg.lastSync > 3_600_000) Thread { runCatching { account.sync() } }.start()
         startServer()

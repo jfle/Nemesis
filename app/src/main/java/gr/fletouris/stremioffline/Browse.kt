@@ -231,6 +231,31 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         return JSONObject().put("state", "none")
     }
 
+    /** Cast / directors / writers from the addon meta: rich entries (with photos) when present, else plain names. */
+    private fun people(meta: JSONObject?, key: String, extra: String): JSONArray {
+        val out = JSONArray()
+        val rich = meta?.optJSONObject("app_extras")?.optJSONArray(extra)
+        if (rich != null) for (i in 0 until minOf(rich.length(), 20)) {
+            val p = rich.optJSONObject(i) ?: continue
+            val name = p.str("name") ?: continue
+            out.put(JSONObject().put("name", name).put("role", p.str("character") ?: JSONObject.NULL).put("photo", p.str("photo") ?: JSONObject.NULL))
+        }
+        if (out.length() > 0) return out
+        val plain = meta?.optJSONArray(key) ?: return out
+        for (i in 0 until minOf(plain.length(), 20)) { val n = plain.optString(i); if (n.isNotBlank()) out.put(JSONObject().put("name", n)) }
+        return out
+    }
+
+    /** YouTube id of the title's trailer (Cinemeta `trailers[].source`, or `trailerStreams[].ytId`). */
+    private fun trailerId(meta: JSONObject?): String? {
+        val ok = Regex("^[A-Za-z0-9_-]{6,20}$")
+        val a = meta?.optJSONArray("trailers")
+        if (a != null) for (i in 0 until a.length()) { val s = a.optJSONObject(i)?.str("source"); if (s != null && ok.matches(s)) return s }
+        val t = meta?.optJSONArray("trailerStreams")
+        if (t != null) for (i in 0 until t.length()) { val s = t.optJSONObject(i)?.str("ytId"); if (s != null && ok.matches(s)) return s }
+        return null
+    }
+
     fun title(type: String, id: String): JSONObject {
         val meta = runCatching { client.meta(type, id) }.getOrNull()
         val local = library.title(id)
@@ -248,6 +273,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             .put("poster", meta?.str("poster") ?: (if (local != null) "/art/$id/poster.jpg" else JSONObject.NULL))
             .put("background", meta?.str("background") ?: (if (local != null) "/art/$id/background.jpg" else JSONObject.NULL))
             .put("logo", meta?.str("logo") ?: JSONObject.NULL)
+            .put("cast", people(meta, "cast", "cast")).put("director", people(meta, "director", "directors"))
+            .put("writers", people(meta, "writer", "writers")).put("trailer", trailerId(meta) ?: JSONObject.NULL)
         if (type == "movie") return out.put("download", stateFor(id)).put("watch", history?.movieStatus(id) ?: JSONObject.NULL)
 
         val now = System.currentTimeMillis()

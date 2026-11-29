@@ -51,6 +51,8 @@ class MainActivity : AppCompatActivity() {
             addJavascriptInterface(Bridge(), "Android")
         }
         root.addView(web, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        // the screen never dims or sleeps while StremiOffline is open (downloads and browsing, as well as the player)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -102,6 +104,13 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface fun choosePlayer(id: String) = runOnUiThread {
             PlaybackLauncher.choose(this@MainActivity, id)
+        }
+        @JavascriptInterface fun openTrailer(ytId: String) = runOnUiThread {
+            if (!Regex("^[A-Za-z0-9_-]{6,20}$").matches(ytId)) return@runOnUiThread
+            for (url in listOf("vnd.youtube:$ytId", "https://www.youtube.com/watch?v=$ytId")) {
+                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return@runOnUiThread } catch (_: Exception) { }
+            }
+            android.widget.Toast.makeText(this@MainActivity, "No app on this device can open the trailer.", android.widget.Toast.LENGTH_LONG).show()
         }
         @JavascriptInterface fun isTelevision(): Boolean = packageManager.hasSystemFeature("android.software.leanback")
         @JavascriptInterface fun hasStorage(): Boolean = Core.cfg.hasAllFiles()

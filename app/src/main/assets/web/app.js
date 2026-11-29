@@ -457,14 +457,15 @@ route(/^\/calendar$/, async () => {
   }
 });
 
-async function changeLibrary(id, type, action) {
+async function changeLibrary(id, type, action, extra = {}) {
   try {
-    await api('/api/library/item', { id, type, action });
+    await api('/api/library/item', { id, type, action, ...extra });
     SLIB = null;
     forceLibraryRefresh = true;
     closeSheet();
     toast({ add: 'Added to My Library', remove: 'Removed from My Library', watched: 'Marked watched',
-      unwatched: 'Marked unwatched', dismiss: 'Removed from Continue Watching' }[action]);
+      unwatched: 'Marked unwatched', dismiss: 'Removed from Continue Watching',
+      'season-watched': 'Season marked watched', 'season-unwatched': 'Season marked unwatched' }[action]);
     render();
   } catch (error) { toast(error.message); }
 }
@@ -720,7 +721,7 @@ route(/^\/search$/, async () => {
 
 function posterCard(m) {
   const local = LIB && LIB.library.some((x) => x.id === m.id);
-  return `<a class="poster" href="#/title/${m.type}/${m.id}" aria-label="${esc(m.name)}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(m.name)}</div>${local ? `<span class="badge">${ICON.ok}</span>` : ''}</a>`;
+  return `<a class="poster" href="#/title/${m.type}/${m.id}" aria-label="${esc(m.name)}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(m.name)}</div>${m.rating ? `<span class="rate">★ ${esc(m.rating)}</span>` : ''}${local ? `<span class="badge">${ICON.ok}</span>` : ''}</a>`;
 }
 
 function contCard(m) {
@@ -880,6 +881,17 @@ route(/^\/title\/(movie|series)\/(tt\d+)$/, async (type, id) => {
   }, 2500);
 });
 
+function creditsHtml(T) {
+  const names = (label, list) => (list && list.length ? `<div class="credit"><b>${label}</b><span>${list.map((p) => esc(p.name)).join(', ')}</span></div>` : '');
+  let h = T.trailer ? `<div class="row-actions"><button class="btn grey" data-trailer="${esc(T.trailer)}">${ICON.play} Trailer</button></div>` : '';
+  h += names('Director', T.director) + names('Writers', T.writers);
+  const cast = T.cast || [];
+  if (cast.length) {
+    h += `<section class="cast"><h3>Cast</h3><div class="scroller">${cast.map((p) => `<div class="person"><div class="avatar">${esc(p.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join(''))}</div>${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<b>${esc(p.name)}</b>${p.role ? `<span>${esc(p.role)}</span>` : ''}</div>`).join('')}</div></section>`;
+  }
+  return h;
+}
+
 function drawTitle(T) {
   const scrollY = window.scrollY;
   const bg = T.background || T.poster || '';
@@ -910,8 +922,10 @@ function drawTitle(T) {
         <button class="linkbtn" data-pick="${T.id}" data-type="movie">Choose quality</button>`;
     }
     html += `<p class="desc">${esc(T.description)}</p>`;
+      html += creditsHtml(T);
   } else {
     html += `<p class="desc">${esc(T.description)}</p>`;
+      html += creditsHtml(T);
     const seasons = T.seasons || [];
     if (!seasons.length) html += `<p class="muted">No episodes found.</p>`;
     else {
@@ -920,7 +934,8 @@ function drawTitle(T) {
       const S = seasons.find((s) => s.season === cur) || seasons[0];
       const todo = S.episodes.filter((e) => !e.upcoming && e.download.state === 'none' && !e.watched).length;
       const seen = S.episodes.filter((e) => e.watched).length;
-      html += `<div class="season-bar"><select id="season" aria-label="Season">${seasons.map((s) => `<option value="${s.season}" ${s.season === S.season ? 'selected' : ''}>${s.season === 0 ? 'Specials' : `Season ${s.season}`}</option>`).join('')}</select><span class="grow"></span>
+      const airedEps = S.episodes.filter((e) => !e.upcoming); const seasonSeen = airedEps.length > 0 && airedEps.every((e) => e.watched);
+      html += `<div class="season-bar"><select id="season" aria-label="Season">${seasons.map((s) => `<option value="${s.season}" ${s.season === S.season ? 'selected' : ''}>${s.season === 0 ? 'Specials' : `Season ${s.season}`}</option>`).join('')}</select><span class="grow"></span>${LIB?.settings.signedIn && airedEps.length ? `<button class="btn grey" style="width:auto;padding:10px 14px;font-size:14px" data-season-watch="${S.season}" data-all="${seasonSeen}">${ICON.check} ${seasonSeen ? 'Mark season unwatched' : 'Mark season watched'}</button>` : ''}
         ${T.online && todo ? `<button class="btn grey" style="width:auto;padding:10px 14px;font-size:14px" data-season="${S.season}">${ICON.down} ${seen ? `Download unwatched (${todo})` : `Download season (${todo})`}</button>` : ''}</div>`;
       for (const e of S.episodes) {
         const local = findLocal(e.id);
@@ -951,6 +966,12 @@ function drawTitle(T) {
   $('#app').querySelectorAll('[data-choose-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.chooseOnline, null, true); });
   const sel = $('#season');
   if (sel) sel.onchange = () => { titleSeason[T.id] = +sel.value; drawTitle(T); };
+  document.querySelectorAll('[data-trailer]').forEach((b) => {
+    b.onclick = () => { if (APP && window.Android.openTrailer) window.Android.openTrailer(b.dataset.trailer); else window.open(`https://www.youtube.com/watch?v=${b.dataset.trailer}`, '_blank', 'noopener'); };
+  });
+  document.querySelectorAll('[data-season-watch]').forEach((b) => {
+    b.onclick = () => changeLibrary(T.id, 'series', b.dataset.all === 'true' ? 'season-unwatched' : 'season-watched', { season: +b.dataset.seasonWatch });
+  });
   document.querySelectorAll('[data-get]').forEach((b) => { b.onclick = () => startDownload(b.dataset.type, b.dataset.get, T); });
   document.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => pickStream(b.dataset.type, b.dataset.pick, T); });
   document.querySelectorAll('.tpage [data-local]').forEach((b) => { b.onclick = () => localMenu(b.dataset.local); });
@@ -1163,6 +1184,8 @@ function drawSettings() {
       ${APP ? `<label class="r setting-select"><span class="grow"><b>Seek interval</b><small>Used by rewind and fast forward.</small></span>
         <select id="seek-interval" aria-label="Seek interval">${[5, 10, 15, 20, 30].map((n) => `<option value="${n}"${n === (s.seekSeconds || 10) ? ' selected' : ''}>${n} seconds</option>`).join('')}</select></label>
         <button class="r setting-action" data-t="progressiveSeek" aria-pressed="${s.progressiveSeek !== false}"><span class="grow"><b>Progressive seeking</b><small>Holding rewind or fast forward increases the jump.</small></span><span class="switch ${s.progressiveSeek !== false ? 'on' : ''}"></span></button>
+        <label class="r setting-select"><span class="grow"><b>Skip opening credits</b><small>Detects the opening (the producers' and actors' names) of series episodes and skips it. Uses community timestamps and, for your downloads, the sound of other episodes in the season.</small></span>
+        <select id="intro-skip" aria-label="Skip opening credits">${[['auto', 'Skip automatically'], ['button', 'Show a Skip button'], ['off', 'Off']].map(([key, label]) => `<option value="${key}"${key === (s.introSkip || 'auto') ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
         <button class="r setting-action" data-t="autoOnlineSubs" aria-pressed="${s.autoOnlineSubs !== false}"><span class="grow"><b>Automatically select online subtitles</b><small>Try a subtitle from your add-ons in your preferred languages.</small></span><span class="switch ${s.autoOnlineSubs !== false ? 'on' : ''}"></span></button>` : ''}
     </div>
     </section><section class="settings-section"><h2 class="section-title">Downloads</h2>
@@ -1216,6 +1239,20 @@ function drawSettings() {
       toast(error.message);
     } finally {
       seekSelect.disabled = false;
+    }
+  };
+  const introSelect = $('#intro-skip');
+  if (introSelect) introSelect.onchange = async () => {
+    introSelect.disabled = true;
+    try {
+      const saved = await api('/api/config', { introSkip: introSelect.value });
+      s.introSkip = saved.introSkip;
+      toast('Opening credits setting saved');
+    } catch (error) {
+      introSelect.value = s.introSkip || 'auto';
+      toast(error.message);
+    } finally {
+      introSelect.disabled = false;
     }
   };
   const notifications = $('[data-notifications]');
