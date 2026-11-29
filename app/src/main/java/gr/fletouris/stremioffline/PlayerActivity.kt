@@ -114,7 +114,7 @@ class PlayerActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(6), dp(12), dp(6))
-            setBackgroundColor(0xEE0A1322.toInt())
+            setBackgroundColor(0xEE171420.toInt())
         }
         toolbar.addView(playerButton("Back") { finish() })
         titleView = TextView(this).apply {
@@ -132,10 +132,8 @@ class PlayerActivity : AppCompatActivity() {
         castControls = LinearLayout(this)
         toolbar.addView(castControls)
         root.addView(toolbar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
-        nextBtn = Button(this).apply {
-            text = "▶  Next episode"; setTextColor(Color.BLACK); setBackgroundColor(Color.WHITE); isAllCaps = false
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setPadding(48, 24, 48, 24); visibility = android.view.View.GONE
-            setOnClickListener { playNext() }
+        nextBtn = playerButton("▶  Next episode") { playNext() }.apply {
+            visibility = android.view.View.GONE
         }
         root.addView(nextBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 64, 220) })
         setContentView(root)
@@ -484,9 +482,9 @@ class PlayerActivity : AppCompatActivity() {
         }
         box.addView(title)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        fun step(label: String, d: Long) = Button(this).apply {
-            text = label; isAllCaps = false; setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setOnClickListener { subOffset = if (d == 0L) 0 else subOffset + d; showOffset(); shownKey = "-"; renderCues(); savePref() }
+        fun step(label: String, d: Long) = playerButton(label) {
+            subOffset = if (d == 0L) 0 else subOffset + d
+            showOffset(); shownKey = "-"; renderCues(); savePref()
         }
         row.addView(step("−0.5 s", -500)); row.addView(offsetLabel); row.addView(step("+0.5 s", 500)); row.addView(step("Reset", 0))
         box.addView(row)

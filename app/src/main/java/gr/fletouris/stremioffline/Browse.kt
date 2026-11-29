@@ -23,7 +23,12 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             runCatching {
                 val a = client.getJson("${cfg.metaUrl}/catalog/$type/$cat.json").optJSONArray("metas") ?: JSONArray()
                 val items = JSONArray()
-                for (i in 0 until minOf(24, a.length())) items.put(preview(a.getJSONObject(i), type))
+                for (i in 0 until minOf(24, a.length())) {
+                    val meta = a.getJSONObject(i)
+                    val item = preview(meta, type)
+                    if (i == 0) item.put("background", meta.str("background")).put("description", meta.str("description"))
+                    items.put(item)
+                }
                 JSONObject().put("title", title).put("items", items)
             }.getOrNull()
         }.filterNotNull().filter { it.getJSONArray("items").length() > 0 }.forEach { out.put(it) }
@@ -31,14 +36,22 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         out
     }
 
+    // Streaming Catalogs accepts a base64 configuration in the manifest path.
+    // Its US lineup includes Hulu, Peacock and Paramount+ for both media types.
+    private val streamingManifest: String by lazy {
+        val lineup = "nfx,amp,dnp,hbm,atp,hlu,pmp,pcp::US:0:0:0:"
+        val config = java.util.Base64.getEncoder().encodeToString(lineup.toByteArray(Charsets.UTF_8))
+        "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/$config/manifest.json"
+    }
+
     private fun availableCatalogs(): List<JSONObject> {
         val builtIn = "${cfg.metaUrl}/manifest.json"
         val installed = cfg.importedAddons
-        val providers = listOf(builtIn) + (0 until installed.length()).mapNotNull { i ->
+        val providers = listOf(builtIn, streamingManifest) + (0 until installed.length()).mapNotNull { i ->
             val entry = installed.optJSONObject(i) ?: return@mapNotNull null
             val kinds = entry.optJSONArray("kinds") ?: return@mapNotNull null
             entry.str("url")?.takeIf { (0 until kinds.length()).any { index -> kinds.optString(index) == "catalog" } }
-        }.distinct().filterNot { client.base(it) == cfg.metaUrl }.take(12)
+        }.distinct().filterNot { client.base(it) == cfg.metaUrl || it == streamingManifest }.take(12)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
         val manifests = try {
             pool.invokeAll(providers.map { url -> java.util.concurrent.Callable { url to client.manifest(url) } },
@@ -61,8 +74,9 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 val hash = java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
                     .take(8).joinToString("") { "%02x".format(it) }
                 val key = if (url == builtIn) id else "$hash:$id"
-                val name = entry.optString("name", id) + if (url == builtIn) "" else " · ${manifest.optString("name", "Provider")}"
+                val name = entry.optString("name", id) + if (url == builtIn || url == streamingManifest) "" else " · ${manifest.optString("name", "Provider")}"
                 JSONObject().put("type", type).put("id", key).put("name", name)
+                    .apply { if (url == streamingManifest) put("service", id) }
                     .put("options", genre?.optJSONArray("options") ?: entry.optJSONArray("genres") ?: JSONArray())
                     .put("required", genre?.optBoolean("isRequired") == true)
                     .put("base", client.base(url)).put("manifest", url).put("remoteId", id)

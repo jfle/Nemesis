@@ -109,7 +109,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(TextView(this).apply { text = "VLC"; setTextColor(0xFF86BDFF.toInt()); setPadding(dp(8), 0, dp(10), 0) })
+        header.addView(TextView(this).apply { text = "VLC"; setTextColor(0xFFCDB5FF.toInt()); setPadding(dp(8), 0, dp(10), 0) })
         val castControls = LinearLayout(this)
         header.addView(castControls)
         val url = online?.str("url")?.takeIf { PlaybackLauncher.headers(online).isEmpty() }
@@ -263,7 +263,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     private fun bar() = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(8), dp(4), dp(8), dp(4))
-        setBackgroundColor(0xEE0A1322.toInt())
+        setBackgroundColor(0xEE171420.toInt())
     }
 
     private fun button(label: String, onClick: () -> Unit) = playerControl(this, label, onClick)

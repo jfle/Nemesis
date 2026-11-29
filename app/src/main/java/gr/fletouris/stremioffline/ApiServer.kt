@@ -87,7 +87,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         if (get) {
             when {
                 p == "/" || p == "/index.html" -> return asset("index.html")
-                p in listOf("/app.js", "/app.css", "/icon-192.png", "/icon-512.png") -> return asset(p.drop(1))
+                p in listOf("/navigation.js", "/app.js", "/app.css", "/icon-192.png", "/icon-512.png") -> return asset(p.drop(1))
                 p == "/api/build-info" -> return json(JSONObject()
                     .put("version", BuildConfig.VERSION_NAME).put("build", BuildConfig.VERSION_CODE)
                     .put("buildType", BuildConfig.BUILD_TYPE))

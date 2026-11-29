@@ -23,7 +23,7 @@ import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
-    private val surfaceColor = Color.rgb(10, 19, 34)
+    private val surfaceColor = Color.rgb(17, 16, 28)
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {

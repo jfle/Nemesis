@@ -3,14 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0a1322">
+<meta name="theme-color" content="#11101c">
 <meta name="mobile-web-app-capable" content="yes">
 <title>StremiOffline</title>
 <link rel="icon" href="/icon-192.png">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<main id="app"></main>
+<div id="menu-shade" hidden></div>
+<div id="navigation" aria-label="Main menu">
+  <div class="nav-head">
+    <button id="menu-toggle" aria-controls="tabs" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h12M4 18h16"/></svg><span>Menu</span></button>
+    <strong class="nav-brand">StremiOffline</strong>
+  </div>
 <nav id="tabs" aria-label="Main navigation">
   <a href="#/home" data-tab="home"><svg viewBox="0 0 24 24"><path d="m3 11 9-8 9 8v10H3zM9 21v-7h6v7"/></svg><span>Home</span></a>
   <a href="#/library" data-tab="library"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="16" rx="1"/><path d="M17.5 4.8l3 .8-3.6 14.2-3-.8z"/></svg><span>Library</span></a>
@@ -19,9 +24,13 @@
   <a href="#/search" data-tab="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span>Search</span></a>
   <a href="#/settings" data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg><span>Settings</span></a>
 </nav>
+  <div class="nav-guide"><kbd>↑</kbd><kbd>↓</kbd> Move <kbd>Enter</kbd> Open</div>
+</div>
+<main id="app"></main>
 <div id="sheet-backdrop" hidden></div>
 <div id="sheet" role="dialog" aria-modal="true" hidden></div>
 <div id="toast" role="status" hidden></div>
+<script src="/navigation.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

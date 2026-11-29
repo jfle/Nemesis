@@ -69,7 +69,7 @@ function sheet(html) {
   actionSheet.hidden = false;
   $('#sheet-backdrop').hidden = false;
   $('#app').inert = true;
-  $('#tabs').inert = true;
+  $('#navigation').inert = true;
   const closeButton = $('.sheet-close', actionSheet);
   closeButton.onclick = closeSheet;
   closeButton.focus({ preventScroll: true });
@@ -79,7 +79,7 @@ function closeSheet() {
   actionSheet.hidden = true;
   $('#sheet-backdrop').hidden = true;
   $('#app').inert = false;
-  $('#tabs').inert = false;
+  $('#navigation').inert = false;
   if (beforeSheet?.isConnected) beforeSheet.focus({ preventScroll: true });
   beforeSheet = null;
 }
@@ -128,25 +128,46 @@ async function render() {
   const tab = h.split('/')[1];
   document.querySelectorAll('#tabs a').forEach((a) => {
     const activeTab = tab === 'title' ? (window.titleSource || 'search')
-      : tab === 'calendar' ? 'home' : tab === 'setup' ? 'library' : ['sources', 'about'].includes(tab) ? 'settings' : tab === 'activity' ? 'downloads' : tab;
+      : tab === 'calendar' ? 'home' : tab === 'setup' ? 'library' : ['sources', 'about', 'ai'].includes(tab) ? 'settings' : tab === 'activity' ? 'downloads' : tab;
     a.classList.toggle('on', a.dataset.tab === activeTab);
     if (a.dataset.tab === activeTab) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
   for (const [re, fn] of routes) {
     const m = h.match(re);
-    if (m) { try { await fn(...m.slice(1).map(decodeURIComponent)); } catch (e) { $('#app').innerHTML = `<div class="page"><div class="empty"><h2>Something went wrong</h2><p class="muted">${esc(e.message)}</p></div></div>`; } return; }
+    if (m) {
+      try {
+        await fn(...m.slice(1).map(decodeURIComponent));
+      } catch (e) {
+        if ((location.hash.slice(1) || '/home') === h) {
+          $('#app').innerHTML = `${pageHeader('Unable to load page')}<div class="page"><p class="muted">${esc(e.message)}</p><button class="btn grey" id="retry-page">Try again</button></div>`;
+          $('#retry-page').onclick = render;
+        }
+      }
+      return;
+    }
   }
   location.hash = '#/home';
 }
-window.addEventListener('hashchange', () => { closeSheet(); window.scrollTo(0, 0); render(); });
+window.addEventListener('hashchange', async () => {
+  const destination = location.hash;
+  navigation.close(null);
+  closeSheet();
+  window.scrollTo(0, 0);
+  await render();
+  if (location.hash === destination && (document.activeElement === document.body || document.activeElement.closest('#tabs'))) {
+    if (history.state?.focus) navigation.restore($('#app'), history.state.focus, true);
+    else (navigation.controls($('#app'))[0] || $('#menu-toggle')).focus({ preventScroll: true });
+  }
+});
 
 // ---------------------------------------------------------------- Downloads tab
 route(/^\/downloads$/, async () => {
   window.titleSource = 'downloads';
   await loadLibrary();
+  if (location.hash !== '#/downloads') return;
   drawDownloads();
-  pollTimer = setInterval(async () => { await loadLibrary(); if (location.hash.startsWith('#/downloads')) drawDownloads(); }, 2000);
+  pollTimer = setInterval(async () => { await loadLibrary(); if (location.hash === '#/downloads' && !$('#app').inert) drawDownloads(); }, 2000);
 });
 
 function drawDownloads() {
@@ -169,7 +190,7 @@ function drawDownloads() {
       const st = j.status === 'error' ? `<span style="color:var(--error)">${esc(j.error || 'Failed')}</span>`
         : j.status === 'queued' ? 'Waiting…' : j.status === 'paused' ? `Paused · ${pct}%`
           : `${pct}% · ${fmt(j.bytes)} of ${fmt(j.total)}${j.speed ? ` · ${fmt(j.speed)}/s` : ''}`;
-      html += `<div class="item" data-job="${j.id}" data-status="${j.status}"><div class="info"><div class="name">${esc(j.name)}</div><div class="muted small">${st}</div>${j.status !== 'error' ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>${dlIcon({ state: j.status === 'error' ? 'error' : j.status, pct, error: j.error })}</div>`;
+      html += `<button class="item job-action" data-job="${esc(j.id)}" data-status="${j.status}"><div class="info"><div class="name">${esc(j.name)}</div><div class="muted small">${st}</div>${j.status !== 'error' ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>${dlIcon({ state: j.status === 'error' ? 'error' : j.status, pct, error: j.error })}</button>`;
     }
   }
 
@@ -181,9 +202,9 @@ function drawDownloads() {
       const img = t.background ? `/art/${t.id}/background.jpg` : t.poster ? `/art/${t.id}/poster.jpg` : '';
       if (t.type === 'movie') {
         const p = progressOf(t.id);
-        html += `<div class="item"><a class="thumb" href="#/play/${t.id}">${img ? `<img src="${img}" alt="" loading="lazy">` : ''}<div class="play"><span>${ICON.play}</span></div>${p && p.dur ? `<div class="prog"><i style="width:${Math.min(100, (p.pos / p.dur) * 100)}%"></i></div>` : ''}</a>
+        html += `<div class="item"><a class="thumb" aria-label="Play ${esc(t.name)}" href="#/play/${t.id}">${img ? `<img src="${img}" alt="" loading="lazy">` : ''}<div class="play"><span>${ICON.play}</span></div>${p && p.dur ? `<div class="prog"><i style="width:${Math.min(100, (p.pos / p.dur) * 100)}%"></i></div>` : ''}</a>
           <a class="info" href="#/title/movie/${t.id}"><div class="name">${esc(t.name)}</div><div class="muted small">${t.runtime ? `${esc(t.runtime)} | ` : ''}${fmt(t.size)}</div>${t.subs.length ? `<div class="small" style="margin-top:4px"><span class="pill">CC ${esc([...new Set(t.subs.map((s) => s.code))].join(' · '))}</span>${t.subs[0].badge ? ` <span class="muted">${esc(t.subs[0].badge)}</span>` : ''}</div>` : ''}</a>
-          <button class="dl done" data-local="${t.id}">${ICON.check}</button></div>`;
+          <button class="dl done" aria-label="Download options for ${esc(t.name)}" data-local="${t.id}">${ICON.check}</button></div>`;
       } else {
         html += `<a class="item" href="#/title/series/${t.id}"><div class="thumb">${img ? `<img src="${img}" alt="" loading="lazy">` : ''}</div><div class="info"><div class="name">${esc(t.name)}</div><div class="muted small">${t.episodes.length} episode${t.episodes.length === 1 ? '' : 's'} | ${fmt(t.size)}</div></div><span class="chev">${ICON.chev}</span></a>`;
       }
@@ -197,7 +218,9 @@ function drawDownloads() {
   }
   if (library.length || active.length) html += `<a class="btn grey" style="margin-top:22px" href="#/search">Find more to download</a>`;
   html += `</div>`;
+  const restore = navigation.remember($('#app'));
   $('#app').innerHTML = html;
+  restore();
 
   const cleanup = $('#watched-cleanup');
   if (cleanup) cleanup.onclick = reviewWatchedDownloads;
@@ -221,7 +244,7 @@ route(/^\/activity$/, async () => {
   async function updateActivity() {
     try {
       const { jobs, disk, library } = await loadLibrary();
-      if (location.hash !== '#/activity') return;
+      if (location.hash !== '#/activity' || $('#app').inert) return;
       $('#activity-storage').innerHTML = storageAvailable(disk);
       const completed = jobs.filter((job) => job.status === 'done').sort((a, b) => b.finishedAt - a.finishedAt);
       const active = jobs.filter((job) => ['queued', 'downloading', 'paused', 'error'].includes(job.status));
@@ -370,7 +393,7 @@ function vlcIntent(item) {
 route(/^\/home$/, async () => {
   window.titleSource = 'home';
   $('#app').innerHTML = `${pageHeader('Home', { brand: true, action: `<a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a>` })}
-    <div class="page"><div id="home-setup"></div><div id="home-continue"></div><section class="home-discover"><div class="section-heading">
+    <div class="page"><div id="home-feature"></div><div id="home-setup"></div><div id="home-continue"></div><section class="home-discover"><div class="section-heading">
       <h2>Discover</h2><a class="inline-action" href="#/discover">Explore catalogs${ICON.chev}</a>
     </div><div id="home-rows"><p class="muted">Loading titles…</p></div></section></div>`;
   const setup = $('#home-setup');
@@ -385,6 +408,17 @@ route(/^\/home$/, async () => {
         `<section class="rowline"><h2>Continue watching</h2><div class="scroller">${items.map(contCard).join('')}</div></section>`;
     }).catch(() => {}),
     api('/api/discover').then(({ rows }) => {
+      if (!discovery.isConnected) return;
+      const featuredRow = rows.find(row => row.items[0]?.background);
+      if (featuredRow) {
+        const title = featuredRow.items[0];
+        $('#home-feature').innerHTML = `<article class="home-feature">
+          <img src="${esc(title.background)}" alt="" onerror="this.remove()">
+          <div class="feature-copy"><span class="feature-meta">${esc([featuredRow.title, title.year].filter(Boolean).join(' · '))}</span>
+            <h2>${esc(title.name)}</h2>${title.description ? `<p>${esc(title.description)}</p>` : ''}
+            <a class="btn white" href="#/title/${esc(title.type)}/${esc(title.id)}">View ${title.type === 'series' ? 'series' : 'movie'}${ICON.chev}</a>
+          </div></article>`;
+      }
       if (discovery.isConnected) discovery.innerHTML = rows.length ? rows.map((row) =>
         `<section class="rowline"><h3>${esc(row.title)}</h3><div class="scroller">${row.items.map(posterCard).join('')}</div></section>`).join('')
         : '<p class="muted">No discovery titles are available right now.</p>';
@@ -553,12 +587,25 @@ route(/^\/discover$/, async () => {
     const catalog = available.find((entry) => entry.id === DISCOVER.catalog) || available[0];
     DISCOVER.catalog = catalog.id;
     if (!catalog.options.includes(DISCOVER.filter)) DISCOVER.filter = catalog.required ? catalog.options[0] || '' : '';
-    controls.innerHTML = `<div class="filter-bar">
+    const services = available.filter(entry => entry.service);
+    controls.innerHTML = `${services.length ? `<section class="services"><div class="service-heading"><h2>Streaming services</h2><span>US catalogs</span></div>
+      <div class="service-grid">${services.map(entry => `<button class="service" data-service="${esc(entry.service)}" data-catalog="${esc(entry.id)}"
+        aria-pressed="${entry.id === catalog.id}"><span class="service-dot" aria-hidden="true"></span>${esc(entry.name)}${ICON.ok}</button>`).join('')}</div></section>` : ''}
+      <div class="filter-bar">
       ${filterSelect('discover-type', 'Type', [['movie', 'Movies'], ['series', 'Series'], ['tv', 'Live TV'], ['channel', 'Channels'], ['other', 'Other']].filter(([type]) => catalogs.some((item) => item.type === type)), DISCOVER.type)}
       ${filterSelect('discover-catalog', 'Catalog', available.map((item) => [item.id, item.name]), catalog.id)}
       ${catalog.options.length ? filterSelect('discover-filter', catalog.id === 'year' ? 'Year' : 'Genre',
         [...(catalog.required ? [] : [['', 'All genres']]), ...catalog.options.map((option) => [option, option])], DISCOVER.filter) : ''}
       </div>`;
+    controls.onclick = (event) => {
+      const button = event.target.closest('[data-service]');
+      if (!button || button.dataset.catalog === DISCOVER.catalog) return;
+      DISCOVER.catalog = button.dataset.catalog;
+      DISCOVER.filter = '';
+      drawFilters();
+      controls.querySelector(`[data-service="${CSS.escape(button.dataset.service)}"]`).focus();
+      loadPage(true);
+    };
     controls.onchange = (event) => {
       const key = { 'discover-type': 'type', 'discover-catalog': 'catalog', 'discover-filter': 'filter' }[event.target.id];
       if (!key) return;
@@ -583,7 +630,8 @@ route(/^\/discover$/, async () => {
       const added = data.items.filter((item) => !ids.has(item.id));
       results = results.concat(added);
       offset = data.nextSkip;
-      box.innerHTML = results.length ? `<div class="lgrid discover-grid">${results.map((item, index) => `<div>${item.providerCatalog
+      const catalogName = catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog)?.name || 'Titles';
+      box.innerHTML = results.length ? `<h2 class="results-title">${esc(catalogName)}</h2><div class="lgrid discover-grid">${results.map((item, index) => `<div>${item.providerCatalog
         ? `<button class="poster" data-provider-item="${index}" aria-label="Play ${esc(item.name)}">${item.poster ? `<img src="${esc(item.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span class="ph">${esc(item.name)}</span></button>`
         : posterCard(item)}<div class="lc-t">${esc(item.name)}</div></div>`).join('')}</div>`
         : '<div class="empty"><h2>No titles found</h2><p class="muted">Try a different catalog or filter.</p></div>';
@@ -598,6 +646,9 @@ route(/^\/discover$/, async () => {
         box.insertAdjacentHTML('beforeend', '<button class="btn grey" id="more-discover">Load more</button>');
         $('#more-discover', box).onclick = () => loadPage(false);
       }
+      if (!reset && added.length && document.activeElement === document.body) {
+        box.querySelectorAll('.poster')[results.length - added.length]?.focus();
+      }
     } catch (error) {
       if (current !== request || !box.isConnected) return;
       if (button) { button.disabled = false; toast(error.message); }
@@ -608,7 +659,7 @@ route(/^\/discover$/, async () => {
     }
   }
   drawFilters();
-  loadPage(true);
+  await loadPage(true);
 });
 
 function filterSelect(id, label, options, value) {
@@ -626,9 +677,9 @@ route(/^\/search$/, async () => {
   const input = $('#q');
   let t;
   input.oninput = () => { clearTimeout(t); t = setTimeout(() => runSearch(input.value), 350); };
-  if (!lastQuery) input.focus();
+  if (!lastQuery && !$('#app').inert) input.focus();
   await loadLibrary().catch(() => {});
-  runSearch(lastQuery);
+  await runSearch(lastQuery);
 });
 
 function posterCard(m) {
@@ -683,7 +734,7 @@ function libCard(m) {
   return `<button class="lcard" data-lib="${m.id}"><div class="lc-img">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="ph">${esc(m.name)}</div>`}${corner}${dl ? `<span class="lc-dl">${ICON.down}</span>` : ''}${pct ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}</div><div class="lc-t">${esc(m.name)}</div><div class="lc-s">${sub}</div></button>`;
 }
 function libSorted(list) {
-  const a = list.filter(libMatch);
+  const a = list.filter(item => libMatch(item));
   if (LIBF.sort === 'az' || LIBF.sort === 'za') a.sort((x, y) => (LIBF.sort === 'az' ? 1 : -1) * x.name.localeCompare(y.name));
   else if (LIBF.sort === 'most-watched') a.sort((x, y) => (y.timesWatched || y.watched || 0) - (x.timesWatched || x.watched || 0));
   else if (LIBF.sort === 'watched' || LIBF.sort === 'not-watched') a.sort((x, y) => (LIBF.sort === 'watched' ? 1 : -1) * (Number(y.status === 'watched') - Number(x.status === 'watched')));
@@ -693,6 +744,7 @@ function libSorted(list) {
 }
 function drawLibrary() {
   const box = $('#libbody'); if (!box || !SLIB) return;
+  const restore = navigation.remember(box);
   const items = SLIB.items;
   const cont = items.filter((m) => !m.dismissed && libMatch(m, 'all')).filter((m) => (m.type === 'movie' && m.status === 'progress') || (m.type === 'series' && m.next && m.watched > 0)).slice(0, 15);
   const saved = items.filter((item) => item.inLibrary !== false);
@@ -707,6 +759,7 @@ function drawLibrary() {
     <div class="chips" aria-label="Library filters">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${LIBF.filter === k}">${l}<span>${counts[k]}</span></button>`).join('')}
     </div>
     ${list.length ? `<div class="lgrid">${list.map(libCard).join('')}</div>` : `<div class="empty"><h2>${items.length ? 'No matching titles' : 'Your library is empty'}</h2><p class="muted">${items.length ? 'Choose a different filter to see more titles.' : 'Add titles to My Library in Stremio, then refresh here.'}</p></div>`}`;
+  restore();
   for (const [id, key] of [['libtype', 'type'], ['libsort', 'sort']]) {
     document.getElementById(id).onchange = (event) => {
       LIBF[key] = event.target.value;
@@ -782,10 +835,11 @@ route(/^\/title\/(movie|series)\/(tt\d+)$/, async (type, id) => {
   $('#app').innerHTML = `<div class="hero"></div><div class="tpage"><p class="muted">Loading…</p></div>`;
   await loadLibrary().catch(() => {});
   let T = await api(`/api/title/${type}/${id}`);
+  if (location.hash !== `#/title/${type}/${id}`) return;
   drawTitle(T);
   pollTimer = setInterval(async () => {
     const busy = JSON.stringify(T).match(/"state":"(downloading|queued)"/);
-    if (!busy) return;
+    if (!busy || $('#app').inert) return;
     try { T = await api(`/api/title/${type}/${id}`); await loadLibrary(); if (location.hash === `#/title/${type}/${id}`) drawTitle(T); } catch { /* ignore */ }
   }, 2500);
 });
@@ -793,7 +847,7 @@ route(/^\/title\/(movie|series)\/(tt\d+)$/, async (type, id) => {
 function drawTitle(T) {
   const scrollY = window.scrollY;
   const bg = T.background || T.poster || '';
-  let html = `<div class="hero">${bg ? `<img class="heroimg" src="${esc(bg)}" alt="" onerror="this.src!=='${esc(T.poster || '')}'&&'${esc(T.poster || '')}'?this.src='${esc(T.poster || '')}':this.remove()">` : ''}<button class="back" onclick="history.length>1?history.back():location.hash='#/search'">${ICON.back}</button>${T.logo ? `<img class="logo" src="${esc(T.logo)}" alt="" onerror="this.remove()">` : ''}</div><div class="tpage">`;
+  let html = `<div class="hero">${bg ? `<img class="heroimg" src="${esc(bg)}" alt="" onerror="this.src!=='${esc(T.poster || '')}'&&'${esc(T.poster || '')}'?this.src='${esc(T.poster || '')}':this.remove()">` : ''}<button class="back" aria-label="Go back" onclick="history.length>1?history.back():location.hash='#/search'">${ICON.back}</button>${T.logo ? `<img class="logo" src="${esc(T.logo)}" alt="" onerror="this.remove()">` : ''}</div><div class="tpage">`;
   html += `<h1>${esc(T.name)}</h1><div class="metaline">${T.rating ? `<span class="match">★ ${esc(T.rating)}</span>` : ''}${T.year ? `<span>${esc(T.year)}</span>` : ''}${T.runtime ? `<span>${esc(T.runtime)}</span>` : ''}${(T.genres || []).slice(0, 3).map((g) => `<span>${esc(g)}</span>`).join(' · ')}${T.online ? '' : '<span class="pill">Offline</span>'}${T.watch && T.watch.status === 'watched' ? `<span class="pill seen">${ICON.ok} Watched</span>` : T.watch && T.watch.status === 'progress' ? `<span class="pill">${T.watch.pct}% watched</span>` : ''}${T.type === 'series' && T.watchedCount ? `<span class="pill seen">${T.watchedCount} watched</span>` : ''}</div>`;
 
   if (LIB?.disk && T.online) html += storageAvailable(LIB.disk);
@@ -830,7 +884,7 @@ function drawTitle(T) {
       const S = seasons.find((s) => s.season === cur) || seasons[0];
       const todo = S.episodes.filter((e) => !e.upcoming && e.download.state === 'none' && !e.watched).length;
       const seen = S.episodes.filter((e) => e.watched).length;
-      html += `<div class="season-bar"><select id="season">${seasons.map((s) => `<option value="${s.season}" ${s.season === S.season ? 'selected' : ''}>${s.season === 0 ? 'Specials' : `Season ${s.season}`}</option>`).join('')}</select><span class="grow"></span>
+      html += `<div class="season-bar"><select id="season" aria-label="Season">${seasons.map((s) => `<option value="${s.season}" ${s.season === S.season ? 'selected' : ''}>${s.season === 0 ? 'Specials' : `Season ${s.season}`}</option>`).join('')}</select><span class="grow"></span>
         ${T.online && todo ? `<button class="btn grey" style="width:auto;padding:10px 14px;font-size:14px" data-season="${S.season}">${ICON.down} ${seen ? `Download unwatched (${todo})` : `Download season (${todo})`}</button>` : ''}</div>`;
       for (const e of S.episodes) {
         const local = findLocal(e.id);
@@ -844,13 +898,15 @@ function drawTitle(T) {
             ${APP && T.online ? `<button class="btn grey" data-play-online="${e.id}">Play now</button><button class="btn grey" data-choose-online="${e.id}">Choose stream</button>` : ''}
             ${LIB?.settings.signedIn ? `<button class="linkbtn" data-watch-episode="${e.id}" data-watched="${e.watched === true}">Mark ${e.watched ? 'unwatched' : 'watched'}</button>` : ''}
             </span>` : ''}
-          ${e.upcoming ? '<span class="dl"></span>' : `<button class="epdl" data-ep="${e.id}" data-state="${e.download.state}" data-job="${e.download.jobId || ''}">${dlIcon(e.download)}</button>`}
+          ${e.upcoming ? '<span class="dl"></span>' : `<button class="epdl" aria-label="Download options for ${esc(e.title)}" data-ep="${e.id}" data-state="${e.download.state}" data-job="${e.download.jobId || ''}">${dlIcon(e.download)}</button>`}
         </div>`;
       }
     }
   }
   html += `</div>`;
+  const restore = navigation.remember($('#app'));
   $('#app').innerHTML = html;
+  restore();
   window.scrollTo(0, scrollY);
 
   $('#app').querySelectorAll('[data-library-action]').forEach((button) => { button.onclick = () => changeLibrary(T.id, T.type, button.dataset.libraryAction); });
@@ -967,7 +1023,7 @@ route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
     const i = eps.findIndex((e) => e.id === id);
     if (eps[i + 1]) nextId = eps[i + 1].id;
   }
-  $('#app').innerHTML = `<div id="player"><div class="pbar"><button class="back" id="pback">${ICON.back}</button><div class="ttl">${esc(name)}</div></div>
+  $('#app').innerHTML = `<div id="player"><div class="pbar"><button class="back" aria-label="Back to title" id="pback">${ICON.back}</button><div class="ttl">${esc(name)}</div></div>
     <video id="v" src="${mediaUrl(item.path)}" controls autoplay playsinline preload="auto">${tracks}</video><div class="next" id="next" hidden></div></div>`;
   const v = $('#v'); const P = $('#player');
   const exit = () => { saveProgress(true); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); history.length > 1 ? history.back() : (location.hash = '#/downloads'); };
@@ -1015,7 +1071,7 @@ route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
 // ---------------------------------------------------------------- Settings
 route(/^\/settings$/, async () => {
   await loadLibrary();
-  drawSettings();
+  if (location.hash === '#/settings') drawSettings();
 });
 
 function audioLanguageField(settings, inSettings = false) {
@@ -1057,6 +1113,7 @@ function bindAudioLanguage(settings) {
 }
 
 function drawSettings() {
+  const restore = navigation.remember($('#app'));
   const s = LIB.settings;
   const q = [['auto', 'Best for this device', s.deviceCaps ? `Recommended · ${s.deviceCaps}` : 'Recommended · picks the resolution that fills your screen, digital sources whose subtitles fit'], ['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
   $('#app').innerHTML = `${pageHeader('Settings', { brand: true, detail: APP ? `Version ${window.Android.version()}` : '' })}<div class="page settings-grid">
@@ -1095,6 +1152,7 @@ function drawSettings() {
       <div class="set"><a class="r" href="#/about"><span class="grow"><b>About StremiOffline</b><small>Version, build and release notes</small></span>${ICON.chev}</a></div>
     </section>
   </div>`;
+  restore();
   bindAudioLanguage(s);
   const playerSelect = $('#default-player');
   if (playerSelect) playerSelect.onchange = async () => {
@@ -1149,7 +1207,8 @@ route(/^\/about$/, async () => {
     <section class="about-card"><img src="/icon-192.png" alt=""><div><h2>StremiOffline</h2><p>Android media library and player</p></div></section>
     <section class="settings-section"><h2 class="section-title">Installed build</h2><dl class="set about-build" id="build-fields" aria-live="polite"><div class="r"><dt>Version</dt><dd>${APP ? esc(window.Android.version()) : 'Loading…'}</dd></div></dl></section>
     <section class="settings-section"><h2 class="section-title">Release notes</h2><div class="set">
-      <div class="r"><span class="grow"><b>Navigation and layout</b><small>Consistent screen headers, a navigation rail on wide screens, and clearer download and settings controls.</small></span></div>
+      <div class="r"><span class="grow"><b>Keyboard navigation</b><small>Use the arrows to move between controls. Press Left at the edge of a row for the main menu, Enter to open, and Escape to close.</small></span></div>
+      <div class="r"><span class="grow"><b>Streaming services</b><small>Discover includes US movie and series catalogs from eight streaming services.</small></span></div>
       <div class="r"><span class="grow"><b>Build information</b><small>The installed version and Android build number are available here.</small></span></div>
     </div></section></div>`;
   const fields = $('#build-fields');
@@ -1166,6 +1225,7 @@ route(/^\/about$/, async () => {
 // ---------------------------------------------------------------- AI subtitles (tablet-side translation)
 route(/^\/ai$/, async () => {
   let c = await api('/api/ai/config');
+  if (location.hash !== '#/ai') return;
   let list = c.providers.map((p) => ({ ...p }));
   const MAXP = 10; const SIGN = ['chatgpt', 'xaisignin'];
   const groups = [['Sign in with a plan (no key)', ['chatgpt', 'xaisignin']], ['API key', ['openai', 'gemini', 'xai', 'openrouter', 'deepseek', 'mistral', 'groq', 'together', 'cerebras', 'fireworks']], ['Own server', ['custom']], ['Experimental', ['anthropic']]];
@@ -1173,6 +1233,7 @@ route(/^\/ai$/, async () => {
   const modes = [['fallback', 'Automatic', 'After a download, if the Pi has no Greek subtitle (or is off), translate here.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
   let mode = c.mode;
   const draw = () => {
+    const restore = navigation.remember($('#app'));
     $('#app').innerHTML = `${pageHeader('AI subtitles', { back: '#/settings' })}<div class="page">
       <p class="muted small">Translation runs on this tablet, so subtitles can be made with the Pi off. Order: <b>local model</b> first, then your providers from top to bottom. A provider that fails is skipped for 5 minutes and the next one takes over. Keys stay on this tablet, encrypted.</p>
       <div class="section-title">When to translate</div>
@@ -1185,7 +1246,7 @@ route(/^\/ai$/, async () => {
       <div class="row-actions"><button class="btn grey" id="ltest">Test local model</button></div>
       <div class="section-title">Providers, in order (max ${MAXP})</div>
       <div class="set">${Array.from({ length: MAXP }, (_, i) => { const p = list[i]; return p ? `<div class="r slot" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${SIGN.includes(p.kind) ? (p.credId ? `signed in${p.account ? ' as ' + esc(p.account) : ''}` : '⚠ not signed in') : p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel || 'automatic model')}</small></span>
-          <button class="btn grey" data-a="up" data-i="${i}">▲</button><button class="btn grey" data-a="down" data-i="${i}">▼</button><button class="btn grey" data-a="test" data-i="${i}">Test</button><button class="btn grey" data-a="del" data-i="${i}">✕</button></div>` : `<div class="r slot empty"><span class="grow muted">${i + 1}. — empty —</span></div>`; }).join('')}</div>
+          <button class="btn grey" aria-label="Move ${esc(p.label)} up" data-a="up" data-i="${i}">▲</button><button class="btn grey" aria-label="Move ${esc(p.label)} down" data-a="down" data-i="${i}">▼</button><button class="btn grey" data-a="test" data-i="${i}">Test</button><button class="btn grey" aria-label="Remove ${esc(p.label)}" data-a="del" data-i="${i}">✕</button></div>` : `<div class="r slot empty"><span class="grow muted">${i + 1}. — empty —</span></div>`; }).join('')}</div>
       <div class="section-title">Add a provider</div>
       <select id="nkind" class="ta">${groups.map(([g, ids]) => `<optgroup label="${g}">${ids.filter(kindOf).map((id) => `<option value="${id}">${esc(kindOf(id).label)}</option>`).join('')}</optgroup>`).join('')}</select>
       <div id="gptrow" style="display:none;margin-top:10px"><button class="btn blue" id="gptbtn">Sign in with ChatGPT</button>
@@ -1201,6 +1262,7 @@ route(/^\/ai$/, async () => {
       <div id="out" class="muted small" role="status" style="margin-top:12px"></div>
       <div class="row-actions" style="margin-top:18px"><button class="btn white" id="save">Save</button></div>
     </div>`;
+    restore();
     bind();
   };
   const out = (html) => { $('#out').innerHTML = html; };
@@ -1303,6 +1365,7 @@ route(/^\/ai$/, async () => {
 route(/^\/(sources|setup)$/, async (view) => {
   const setup = view === 'setup';
   const c = await api('/api/config');
+  if (location.hash !== `#/${view}`) return;
   const hasSources = c.sourceAddons.length > 0;
   const langs = [['ell', 'Ελληνικά (Greek)'], ['eng', 'English']];
   const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
@@ -1378,7 +1441,7 @@ route(/^\/(sources|setup)$/, async (view) => {
 });
 
 // Android back button + app resume hooks
-window.appBack = () => { if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/home') return false; history.back(); return true; };
+window.appBack = () => { if (navigation.close()) return true; if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/home') return false; history.back(); return true; };
 window.appResume = () => { if (/^#\/(downloads|settings)$|^#\/title\//.test(location.hash)) render(); };
 
 // ---------------------------------------------------------------- boot
@@ -1386,27 +1449,4 @@ if (APP) document.body.classList.add('app');
 if (!APP && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 render();
 
-if (APP && window.Android.isTelevision?.()) {
-  document.body.classList.add('tv');
-  document.addEventListener('keydown', (event) => {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key) || event.target.matches('input,select,textarea')) return;
-    const scope = $('#sheet').hidden ? document : $('#sheet');
-    const controls = [...scope.querySelectorAll('a[href],button:not(:disabled),select,input')].filter((element) => element.getClientRects().length);
-    if (!controls.length) return;
-    event.preventDefault();
-    const current = document.activeElement;
-    if (!controls.includes(current)) { controls[0].focus(); return; }
-    const from = current.getBoundingClientRect();
-    const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
-    const sign = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
-    const ranked = controls.filter((element) => element !== current).map((element) => {
-      const rect = element.getBoundingClientRect();
-      const dx = (rect.left + rect.right - from.left - from.right) / 2;
-      const dy = (rect.top + rect.bottom - from.top - from.bottom) / 2;
-      const primary = sign * (horizontal ? dx : dy);
-      const cross = Math.abs(horizontal ? dy : dx);
-      return { element, primary, score: primary + 3 * cross };
-    }).filter(({ primary }) => primary > 8).sort((a, b) => a.score - b.score);
-    ranked[0]?.element.focus();
-  });
-}
+if (APP && window.Android.isTelevision?.()) document.body.classList.add('tv');
