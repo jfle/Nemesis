@@ -11,6 +11,7 @@ android {
         targetSdk = 36
         versionCode = providers.gradleProperty("stremiVersionCode").get().toInt()
         versionName = providers.gradleProperty("stremiVersionName").get()
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     buildTypes {
         release {
@@ -21,6 +22,7 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { buildConfig = true }
+    packaging { jniLibs { pickFirsts += "**/libc++_shared.so" } }
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
@@ -28,6 +30,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
     implementation("org.videolan.android:libvlc-all:3.7.5")
+    implementation("dev.jdtech.mpv:libmpv:1.0.0")
     implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
     implementation("androidx.media3:media3-exoplayer-dash:1.8.0")
     implementation("com.google.android.gms:play-services-cast-framework:22.3.1")

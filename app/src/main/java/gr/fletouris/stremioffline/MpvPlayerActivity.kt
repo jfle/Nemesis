@@ -1,0 +1,576 @@
+package gr.fletouris.stremioffline
+
+import android.content.pm.ActivityInfo
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import dev.jdtech.mpv.MPVLib
+import java.io.File
+import java.util.Locale
+
+/** mpv engine (libmpv). Shares the resume store, intro/recap skip, online recovery and subtitle add-ons with the other players. */
+class MpvPlayerActivity : AppCompatActivity() {
+    private class Track(val id: Int, val type: String, val lang: String, val title: String, val selected: Boolean) {
+        val label: String get() = listOf(title, lang).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Track $id" }
+    }
+
+    private var id = ""
+    private var key: String? = null
+    private val onlinePlayback by lazy { OnlinePlayback(this, "mpv") }
+    private var nextButton: Button? = null
+    private var introButton: Button? = null
+    private var introAction: (() -> Unit)? = null
+    private lateinit var introCtl: IntroController
+    private var onlineSubtitles: OnlineSubtitlePicker? = null
+    private var casting: CastPlayback? = null
+    private var selectedAddonSubtitle: File? = null
+    private var selectedAddonLanguage: String? = null
+    private lateinit var play: Button
+    private lateinit var progress: SeekBar
+    private lateinit var elapsed: TextView
+    private lateinit var chrome: LinearLayout
+    private lateinit var header: LinearLayout
+    private val handler = Handler(Looper.getMainLooper())
+    private val preferences by lazy { getSharedPreferences("player_appearance", MODE_PRIVATE) }
+    private val speeds = doubleArrayOf(.75, 1.0, 1.25, 1.5, 2.0)
+
+    private var mpv: MPVLib? = null
+    private val m: MPVLib get() = mpv!!
+    private var mpvReady = false
+    private var started = false
+    private var destroyed = false
+    private var loaded = false
+    private var paused = false
+    private var seekable = false
+    private var inPip = false
+    private var pipRequested = false
+    private var seeking = false
+    private var lastPosition = 0L
+    private var duration = 0L
+    private var resume = 0L
+    private var ended = false
+    private var savedAt = 0L
+    private var subDelayMs = 0L
+    private var pendingSubtitle: Pair<File, Subtitles.OnlineTrack>? = null
+    private var onlineKey: String? = null
+    private var renewed = false
+    private var online: org.json.JSONObject? = null
+    private var local: Library.Local? = null
+
+    private val observer = object : MPVLib.EventObserver {
+        override fun eventProperty(property: String) {}
+        override fun eventProperty(property: String, value: Long) {}
+        override fun eventProperty(property: String, value: Double) {}
+        override fun eventProperty(property: String, value: String) {}
+        override fun eventProperty(property: String, value: Boolean) {
+            handler.post {
+                when (property) {
+                    "pause" -> { paused = value; if (::play.isInitialized) play.text = if (value) "Play" else "Pause" }
+                    "seekable" -> seekable = value
+                }
+            }
+        }
+        override fun event(eventId: Int) {
+            handler.post {
+                if (destroyed) return@post
+                when (eventId) {
+                    MPVLib.MpvEvent.MPV_EVENT_START_FILE -> loaded = false
+                    MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> onLoaded()
+                    MPVLib.MpvEvent.MPV_EVENT_END_FILE -> onEnd()
+                }
+            }
+        }
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (destroyed) return
+            if (mpvReady && loaded) {
+                num("duration")?.let { if (it > 0) duration = (it * 1000).toLong() }
+                if (!ended) num("time-pos")?.let { if (it >= 0) lastPosition = (it * 1000).toLong() }
+            }
+            if (!seeking && duration > 0) progress.progress = (lastPosition * 1000 / duration).toInt().coerceIn(0, 1000)
+            progress.isEnabled = duration > 0 && seekable
+            showTime(lastPosition)
+            introCtl.tick(duration > 0 && loaded && !paused)
+            nextButton?.visibility = if (duration > 0 && ((duration - lastPosition) in 0..40_000 || introCtl.creditsStart().let { it > 0 && lastPosition >= it })) android.view.View.VISIBLE else android.view.View.GONE
+            if (loaded && !paused && android.os.SystemClock.elapsedRealtime() - savedAt >= 5000) save(false)
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    private fun num(name: String): Double? = try { m.getPropertyDouble(name) } catch (_: Throwable) { null }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Core.init(this)
+        id = intent.getStringExtra("id").orEmpty()
+        key = intent.getStringExtra("candidate")
+        online = PlaybackLauncher.candidate(id, key)
+        onlineKey = key
+        renewed = intent.getBooleanExtra("renewed", false)
+        local = if (key == null) Core.library.find(id) else null
+        if (local == null && online == null) {
+            Toast.makeText(this, "This video is unavailable.", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) }
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val surface = SurfaceView(this)
+        root.addView(surface, FrameLayout.LayoutParams(-1, -1))
+        val parsed = U.parseId(id)
+        val title = Core.library.title(parsed.imdbId)?.info?.optString("name").orEmpty()
+        val episode = if (parsed.isEpisode) U.epCode(parsed.season!!, parsed.episode!!) else ""
+        header = bar()
+        header.addView(button("Back") { finish() })
+        header.addView(TextView(this).apply {
+            text = listOf(title.ifBlank { "Online playback" }, episode).filter { it.isNotBlank() }.joinToString(" · ")
+            setTextColor(Color.WHITE)
+            setPadding(dp(8), 0, dp(8), 0)
+            textSize = 16f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(TextView(this).apply { text = "mpv"; setTextColor(0xFFCDB5FF.toInt()); setPadding(dp(8), 0, dp(10), 0) })
+        val castControls = LinearLayout(this)
+        header.addView(castControls)
+        val url = online?.str("url")?.takeIf { PlaybackLauncher.headers(online).isEmpty() }
+        casting = CastPlayback(this, url, local?.video, { title.ifBlank { "StremiOffline" } }, { lastPosition }, {
+            selectedAddonSubtitle?.let { CastPlayback.Caption(it, selectedAddonLanguage ?: "und", subDelayMs) }
+                ?: local?.subs?.firstOrNull()?.let { CastPlayback.Caption(it.file, it.lang) }
+        }, { setPause(true) }).also { it.attach(castControls, ::button) }
+        root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        chrome = bar()
+        chrome.addView(button("−${Core.cfg.seekSeconds}s") { seek(lastPosition - SeekControls.stepMs) })
+        play = button("Pause") { setPause(!paused) }
+        chrome.addView(play)
+        chrome.addView(button("+${Core.cfg.seekSeconds}s") { seek(lastPosition + SeekControls.stepMs) })
+        progress = SeekBar(this).apply {
+            max = 1000
+            contentDescription = "Playback position"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: SeekBar) { seeking = true }
+                override fun onStopTrackingTouch(bar: SeekBar) { seeking = false; seek(duration * bar.progress / 1000) }
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    if (seeking) showTime(duration * value / 1000) else seek(duration * value / 1000)
+                }
+            })
+        }
+        chrome.addView(progress, LinearLayout.LayoutParams(0, -2, 1f))
+        elapsed = TextView(this).apply { setTextColor(Color.WHITE); setPadding(dp(4), 0, dp(4), 0) }
+        chrome.addView(elapsed)
+        chrome.addView(button("Audio") { tracks(true) })
+        chrome.addView(button("Subtitles") { tracks(false) })
+        chrome.addView(button("Playback") { playbackMenu() })
+        if (packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) chrome.addView(button("PiP") { enterPip() })
+        root.addView(chrome, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        if (onlineKey != null && OnlinePlayback.isEpisode(id)) {
+            nextButton = button("Next episode") {
+                save(false)
+                onlinePlayback.next(id, onlineKey!!, ended = false)
+            }.also { next ->
+                next.visibility = android.view.View.GONE
+                root.addView(next, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(64); marginEnd = dp(8) })
+            }
+        }
+        introButton = button("Skip intro") { introAction?.invoke() }.also { b ->
+            b.visibility = android.view.View.GONE
+            root.addView(b, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(64); marginStart = dp(8) })
+        }
+        introCtl = IntroController({ lastPosition }, { duration }, { target -> seek(target) },
+            { label, focus, action -> introAction = action; introButton?.text = label; introButton?.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introButton?.requestFocus() },
+            { introButton?.visibility = android.view.View.GONE })
+        surface.setOnClickListener {
+            val visibility = if (chrome.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
+            chrome.visibility = visibility
+            header.visibility = visibility
+        }
+        setContentView(root)
+
+        val requested = intent.getLongExtra("resumeAt", -1)
+        if (requested >= 0) resume = requested
+        else Core.progress.get(id)?.let { stored ->
+            if (!stored.optBoolean("finished")) resume = (stored.optDouble("pos", 0.0) * 1000).toLong()
+        }
+        lastPosition = resume
+        showTime(0)
+        try {
+            initMpv()
+        } catch (_: Throwable) {
+            Toast.makeText(this, "mpv is unavailable on this device. Try Media3.", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        surface.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                if (destroyed) return
+                m.attachSurface(holder.surface)
+                m.setOptionString("force-window", "yes")
+                m.setPropertyString("vo", "gpu")
+                if (!started) { started = true; startPlayback() }
+            }
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                if (!destroyed) m.setPropertyString("android-surface-size", "${width}x$height")
+            }
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                if (destroyed) return
+                m.setPropertyString("vo", "null")
+                m.setOptionString("force-window", "no")
+                m.detachSurface()
+            }
+        })
+    }
+
+    private fun initMpv() {
+        mpv = MPVLib.create(applicationContext)
+        m.setOptionString("vo", "gpu")
+        m.setOptionString("gpu-context", "android")
+        m.setOptionString("opengl-es", "yes")
+        m.setOptionString("hwdec", "mediacodec-copy")
+        m.setOptionString("ao", "audiotrack,opensles")
+        m.setOptionString("keep-open", "yes")
+        m.setOptionString("cache", "yes")
+        m.setOptionString("demuxer-max-bytes", "64MiB")
+        m.setOptionString("demuxer-max-back-bytes", "32MiB")
+        m.setOptionString("alang", AudioLanguages.allowed(Core.cfg.audioLanguage).joinToString(","))
+        m.setOptionString("slang", Core.cfg.subtitleLangs.joinToString(","))
+        m.setOptionString("sub-auto", "no")
+        m.setOptionString("sub-scale", "0.6")
+        prepareFonts()
+        caBundle()?.let { m.setOptionString("tls-ca-file", it.absolutePath) }
+        val extra = mutableListOf<String>()
+        for ((name, value) in PlaybackLauncher.headers(online)) {
+            when (name.lowercase(Locale.ROOT)) {
+                "user-agent" -> m.setOptionString("user-agent", value)
+                "referer" -> m.setOptionString("referrer", value)
+                else -> extra += "$name: $value"
+            }
+        }
+        if (extra.isNotEmpty()) m.setOptionString("http-header-fields", extra.joinToString(","))
+        if (resume > 0) m.setOptionString("start", "%.3f".format(Locale.ROOT, resume / 1000.0))
+        m.init()
+        m.addObserver(observer)
+        m.observeProperty("pause", 3)    // MPV_FORMAT_FLAG
+        m.observeProperty("seekable", 3)
+        mpvReady = true
+    }
+
+    /** libass needs a font with Greek glyphs: hand it one of the system fonts. */
+    private fun prepareFonts() {
+        try {
+            val dir = File(filesDir, "mpvfonts").apply { mkdirs() }
+            val target = File(dir, "font.ttf")
+            if (!target.exists()) {
+                val source = File("/system/fonts").listFiles { f -> f.name.startsWith("Roboto") && f.name.endsWith(".ttf") }?.minByOrNull { it.name.length }
+                    ?: File("/system/fonts").listFiles { f -> f.name.endsWith(".ttf") && f.name.startsWith("NotoSans") }?.firstOrNull()
+                source?.copyTo(target, overwrite = true)
+            }
+            if (target.exists()) {
+                m.setOptionString("sub-fonts-dir", dir.absolutePath)
+                m.setOptionString("osd-fonts-dir", dir.absolutePath)
+                m.setOptionString("sub-font", "Roboto")
+            }
+        } catch (_: Exception) {}
+    }
+
+    /** ffmpeg inside libmpv wants a single PEM bundle; build it once from the system trust store. */
+    private fun caBundle(): File? {
+        return try {
+            val out = File(filesDir, "mpv-cacert.pem")
+            if (out.length() > 10_000) return out
+            val dirs = listOf("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts").map(::File).filter { it.isDirectory }
+            val files = dirs.firstOrNull()?.listFiles()?.filter { it.isFile } ?: return null
+            out.bufferedWriter().use { w ->
+                for (f in files) {
+                    val text = f.readText()
+                    val start = text.indexOf("-----BEGIN CERTIFICATE-----")
+                    if (start >= 0) w.write(text.substring(start).trim() + "\n")
+                }
+            }
+            out.takeIf { it.length() > 10_000 }
+        } catch (_: Exception) { null }
+    }
+
+    private fun startPlayback() {
+        val path = local?.video?.absolutePath ?: online!!.getString("url")
+        m.command(arrayOf("loadfile", path))
+        local?.subs?.forEachIndexed { i, subtitle ->
+            m.command(arrayOf("sub-add", subtitle.file.absolutePath, if (i == 0) "select" else "auto", subtitle.lang, subtitle.lang))
+        }
+        if (Core.cfg.autoOnlineSubs) onlineSubtitles?.selectPreferred { file, track -> attachSubtitle(file, track, false) }
+        handler.post(ticker)
+        introCtl.load(id)
+    }
+
+    private fun onLoaded() {
+        loaded = true
+        applyPlayback()
+        val audio = trackList().filter { it.type == "audio" }
+        val allowed = AudioLanguages.allowed(Core.cfg.audioLanguage)
+        val pick = allowed.firstNotNullOfOrNull { lang -> audio.firstOrNull { AudioLanguages.code(it.lang) == lang } }
+        if (pick != null && !pick.selected) m.setPropertyInt("aid", pick.id)
+        val onl = online
+        if (onl != null && onlineKey != null) {
+            if (pick == null && onl.optString("type") in setOf("movie", "series") && audio.any { AudioLanguages.code(it.lang) != "und" }) {
+                setPause(true)
+                onlinePlayback.failed(id, onlineKey!!, lastPosition.takeIf { it > 0 } ?: resume, "No matching audio on this stream", wrongAudio = true)
+                return
+            }
+            OnlinePlayback.remember(onl)
+        }
+        pendingSubtitle?.let { (file, track) -> attachSubtitle(file, track, false) }
+        pendingSubtitle = null
+        savedAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    private fun onEnd() {
+        if (!loaded) {
+            val position = lastPosition.takeIf { it > 0 } ?: resume.takeIf { it > 0 }
+            val k = onlineKey
+            if (k == null) AlertDialog.Builder(this).setTitle("mpv couldn't play this video")
+                .setPositiveButton("Switch player") { _, _ -> choosePlayer() }
+                .setNegativeButton("Close") { _, _ -> finish() }.show()
+            else if (!renewed) onlinePlayback.recover(id, k, position, automatic = true)
+            else onlinePlayback.failed(id, k, position, "mpv couldn't play this stream")
+            return
+        }
+        if (ended) return
+        if (duration > 0 && lastPosition < duration - 5000) return // stopped or replaced, not finished
+        ended = true
+        lastPosition = duration
+        save(false)
+        val k = onlineKey
+        if (k != null && OnlinePlayback.isEpisode(id)) onlinePlayback.next(id, k, ended = true) else finish()
+    }
+
+    private fun trackList(): List<Track> {
+        val count = try { m.getPropertyInt("track-list/count") ?: 0 } catch (_: Throwable) { 0 }
+        return (0 until count).mapNotNull { i ->
+            try {
+                val type = m.getPropertyString("track-list/$i/type") ?: return@mapNotNull null
+                Track(
+                    m.getPropertyInt("track-list/$i/id") ?: return@mapNotNull null, type,
+                    m.getPropertyString("track-list/$i/lang").orEmpty(),
+                    m.getPropertyString("track-list/$i/title").orEmpty(),
+                    m.getPropertyBoolean("track-list/$i/selected") == true
+                )
+            } catch (_: Throwable) { null }
+        }
+    }
+
+    private fun bar() = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        setBackgroundColor(0xEE171420.toInt())
+    }
+
+    private fun button(label: String, onClick: () -> Unit) = playerControl(this, label, onClick)
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun setPause(value: Boolean) {
+        if (mpvReady && !destroyed) m.setPropertyBoolean("pause", value)
+    }
+
+    private fun seek(target: Long) {
+        if (!mpvReady || destroyed || duration <= 0 || !seekable) return
+        lastPosition = target.coerceIn(0, duration)
+        m.command(arrayOf("seek", "%.3f".format(Locale.ROOT, lastPosition / 1000.0), "absolute+exact"))
+    }
+
+    private fun showTime(position: Long) {
+        fun clock(time: Long): String {
+            val seconds = time / 1000
+            return "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60)
+        }
+        elapsed.text = if (duration > 0) "${clock(position)} / ${clock(duration)}" else clock(position)
+    }
+
+    private fun tracks(audio: Boolean) {
+        if (!mpvReady) return
+        val choices = trackList().filter { it.type == if (audio) "audio" else "sub" }
+        val picker = if (audio) null else onlineSubtitles
+        if (choices.isEmpty() && picker == null) {
+            Toast.makeText(this, if (audio) "No audio tracks available" else "No subtitles available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = (choices.map { it.label } + if (!audio) listOf("Off") else emptyList()).toTypedArray()
+        val checked = choices.indexOfFirst { it.selected }.let { if (it < 0 && !audio) choices.size else it }
+        val dialog = AlertDialog.Builder(this).setTitle(if (audio) "Audio tracks" else "Subtitles")
+            .setSingleChoiceItems(labels, checked) { d, index ->
+                if (audio) m.setPropertyInt("aid", choices[index].id)
+                else {
+                    onlineSubtitles?.cancelAutomatic()
+                    pendingSubtitle = null
+                    if (index >= choices.size) m.setPropertyString("sid", "no") else m.setPropertyInt("sid", choices[index].id)
+                    selectedAddonSubtitle = null
+                    selectedAddonLanguage = null
+                }
+                d.dismiss()
+            }.setNegativeButton("Close", null)
+        if (picker != null) dialog.setNeutralButton("My add-ons") { _, _ ->
+            pendingSubtitle = null
+            picker.show { file, track -> attachSubtitle(file, track, true) }
+        }
+        dialog.show()
+    }
+
+    private fun attachSubtitle(file: File, track: Subtitles.OnlineTrack, manual: Boolean) {
+        if (!loaded && !manual) {
+            pendingSubtitle = file to track
+            return
+        }
+        m.command(arrayOf("sub-add", file.absolutePath, "select", track.lang, track.lang))
+        selectedAddonSubtitle = file
+        selectedAddonLanguage = track.lang
+        if (manual) Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val offset = SeekControls.offset(event, ::chrome.isInitialized && chrome.visibility != android.view.View.VISIBLE)
+        if (offset != null && seekable) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) seek(lastPosition + offset)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun playbackMenu() {
+        val options = listOf("Playback speed", "Picture fit", "Switch player", "Subtitle timing") +
+            if (key != null) listOf("Choose another stream") else emptyList()
+        AlertDialog.Builder(this).setTitle("Playback").setItems(options.toTypedArray()) { _, index ->
+            when (index) {
+                4 -> { key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }; return@setItems }
+                2 -> { choosePlayer(); return@setItems }
+                3 -> { subtitleTiming(); return@setItems }
+            }
+            val setting = if (index == 0) "speed" else "pictureFit"
+            val choices = if (index == 0) arrayOf("0.75×", "Normal", "1.25×", "1.5×", "2×") else arrayOf("Fit screen", "Zoom to fill")
+            val preset = preferences.getInt(setting, if (index == 0) 1 else 0).coerceIn(choices.indices)
+            AlertDialog.Builder(this).setTitle(if (index == 0) "Playback speed" else "Picture fit")
+                .setSingleChoiceItems(choices, preset) { d, value ->
+                    preferences.edit().putInt(setting, value).apply()
+                    applyPlayback()
+                    d.dismiss()
+                }.setNegativeButton("Cancel", null).show()
+        }.setNegativeButton("Close", null).show()
+    }
+
+    private fun subtitleTiming() {
+        fun label() = "Subtitle delay: %+.1f s".format(Locale.ROOT, subDelayMs / 1000.0)
+        val dialog = AlertDialog.Builder(this).setTitle(label())
+            .setPositiveButton("Later +0.5 s", null)
+            .setNegativeButton("Earlier −0.5 s", null)
+            .setNeutralButton("Done", null).create()
+        dialog.setOnShowListener {
+            fun change(delta: Long) {
+                subDelayMs += delta
+                m.setPropertyDouble("sub-delay", subDelayMs / 1000.0)
+                dialog.setTitle(label())
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { change(500) }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { change(-500) }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { dialog.dismiss() }
+        }
+        dialog.show()
+    }
+
+    private fun applyPlayback() {
+        if (!mpvReady || destroyed) return
+        m.setPropertyDouble("speed", speeds[preferences.getInt("speed", 1).coerceIn(speeds.indices)])
+        m.setPropertyDouble("panscan", if (preferences.getInt("pictureFit", 0) == 1) 1.0 else 0.0)
+    }
+
+    private fun choosePlayer() {
+        PlaybackLauncher.choose(this, id, key, "mpv")
+    }
+
+    private fun save(sync: Boolean) {
+        if (duration <= 0 || !Regex("""^tt\d+(:\d+:\d+)?$""").matches(id)) return
+        val position = lastPosition
+        val length = duration
+        savedAt = android.os.SystemClock.elapsedRealtime()
+        Thread {
+            runCatching { Core.progress.set(id, position / 1000.0, length / 1000.0) }
+            if (sync && position.toDouble() / length <= .92) Core.history.reportPosition(id, position, length)
+        }.start()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (mpvReady && loaded && !destroyed) {
+            if (!ended) num("time-pos")?.let { if (it >= 0) lastPosition = (it * 1000).toLong() }
+            if (!(pipRequested || inPip || isInPictureInPictureMode)) setPause(true) // a PiP window keeps playing
+        }
+        save(true)
+    }
+
+    private fun enterPip() {
+        if (isInPictureInPictureMode) return
+        pipRequested = true
+        pipRequested = try {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build())
+        } catch (_: Exception) { false }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (loaded && !paused) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        pipRequested = false
+        chrome.visibility = if (isInPictureInPictureMode) android.view.View.GONE else android.view.View.VISIBLE
+        if (isInPictureInPictureMode) introButton?.visibility = android.view.View.GONE
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (inPip) { setPause(true); finish() }
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        onlinePlayback.close()
+        handler.removeCallbacksAndMessages(null)
+        if (mpvReady) {
+            mpvReady = false
+            try {
+                m.removeObserver(observer)
+                m.destroy()
+            } catch (_: Throwable) {}
+        }
+        casting?.close()
+        onlineSubtitles?.close()
+        super.onDestroy()
+    }
+}

@@ -1178,7 +1178,7 @@ function drawSettings() {
     <section class="settings-section settings-playback"><h2 class="section-title">Playback</h2>
     <div class="set">
       ${APP ? `<label class="r setting-select"><span class="grow"><b>Default player</b><small>Used for downloaded videos and Play now.</small></span>
-        <select id="default-player" aria-label="Default player">${[['media3', 'Media3 (ExoPlayer)'], ['vlc', 'VLC (built-in)'], ['external', 'External player'], ['ask', 'Ask every time']]
+        <select id="default-player" aria-label="Default player">${[['media3', 'Media3 (ExoPlayer)'], ['vlc', 'VLC (built-in)'], ['mpv', 'mpv (built-in)'], ['external', 'External player'], ['ask', 'Ask every time']]
           .map(([key, label]) => `<option value="${key}"${key === (s.player || 'media3') ? ' selected' : ''}>${label}</option>`).join('')}</select>
         </label>` : ''}
       ${audioLanguageField(s, true)}

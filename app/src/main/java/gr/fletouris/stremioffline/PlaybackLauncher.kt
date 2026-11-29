@@ -10,7 +10,9 @@ import androidx.core.content.FileProvider
 import org.json.JSONObject
 
 internal object PlaybackLauncher {
-    private val players = linkedMapOf("media3" to "Media3 (ExoPlayer)", "vlc" to "VLC", "external" to "External player")
+    private val players = linkedMapOf("media3" to "Media3 (ExoPlayer)", "vlc" to "VLC", "mpv" to "mpv", "external" to "External player")
+
+    private fun secondary(a: AppCompatActivity) = a is VlcPlayerActivity || a is MpvPlayerActivity
 
     fun preference(value: String) = if (value in players || value == "ask") value else "media3"
 
@@ -35,7 +37,7 @@ internal object PlaybackLauncher {
     }
 
     fun replace(activity: AppCompatActivity, mode: String, id: String, key: String?, position: Long?, renewed: Boolean) {
-        if (launch(activity, mode, id, key, position, renewed) && activity is VlcPlayerActivity) activity.finish()
+        if (launch(activity, mode, id, key, position, renewed) && secondary(activity)) activity.finish()
     }
 
     private fun launch(
@@ -57,7 +59,7 @@ internal object PlaybackLauncher {
                 AlertDialog.Builder(activity).setTitle("This stream needs the built-in player")
                     .setMessage("The source requires request headers that external players may not support.")
                     .setPositiveButton("Use Media3") { _, _ ->
-                        if (launch(activity, "media3", id, key) && activity is VlcPlayerActivity) activity.finish()
+                        if (launch(activity, "media3", id, key) && secondary(activity)) activity.finish()
                     }.setNegativeButton("Cancel", null).show()
                 return false
             }
@@ -98,7 +100,7 @@ internal object PlaybackLauncher {
             }
             message(activity, "Using Media3 for this stream's required request headers.")
         }
-        val target = if (mode == "vlc" && !requiresMedia3) VlcPlayerActivity::class.java else PlayerActivity::class.java
+        val target = if (mode == "mpv") MpvPlayerActivity::class.java else if (mode == "vlc" && !requiresMedia3) VlcPlayerActivity::class.java else PlayerActivity::class.java
         val intent = Intent(activity, target).putExtra("id", id).putExtra("candidate", key).putExtra("renewed", renewed)
         if (position != null) intent.putExtra("resumeAt", position)
         activity.startActivity(intent)
