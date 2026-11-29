@@ -80,6 +80,19 @@ class PlayerActivity : AppCompatActivity() {
     private val speechTap = SpeechTap()
     private val introTap = IntroTap()
     private var listening: Runnable? = null
+    private var autoDone = false
+    private var autoTries = 0
+    /** Streams: the add-on's retimed subtitle may belong to another cut, so check it against the sound that is actually played. */
+    private val autoSyncRun = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            if (autoDone || autoTries >= 3 || subChoice != "addon" || subOffset != 0L) return
+            if (listening != null || !p.isPlaying || cues.size < 20) { handler.postDelayed(this, 10_000); return }
+            autoTries++
+            listenAndSync(auto = true)
+            handler.postDelayed(this, 100_000)
+        }
+    }
     private var shownKey = ""
     private var syncRec: org.json.JSONObject? = null
     private val subTicker = object : Runnable {
@@ -439,6 +452,7 @@ class PlayerActivity : AppCompatActivity() {
         addonSubtitleLanguage = track.lang
         addonSubtitleLabel = "${AudioLanguages.display(track.lang)} · ${track.source}"
         applyChoice("addon")
+        if (onlineSubtitles != null && subOffset == 0L) { autoDone = false; autoTries = 0; handler.removeCallbacks(autoSyncRun); handler.postDelayed(autoSyncRun, 20_000) }
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -527,25 +541,25 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     /** Manual "sync with the audio": listen to about 90 s of what is playing, compare the speech with the subtitle, set the delay. */
-    private fun listenAndSync() {
+    private fun listenAndSync(auto: Boolean = false) {
         val p = player ?: return
-        if (cues.size < 20 || subChoice == "off" || subChoice == "builtin") { Toast.makeText(this, "Choose a subtitle file first", Toast.LENGTH_LONG).show(); return }
-        if (!p.isPlaying) { Toast.makeText(this, "Start playing first, in a part with dialogue", Toast.LENGTH_LONG).show(); return }
+        if (cues.size < 20 || subChoice == "off" || subChoice == "builtin") { if (!auto) Toast.makeText(this, "Choose a subtitle file first", Toast.LENGTH_LONG).show(); return }
+        if (!p.isPlaying) { if (!auto) Toast.makeText(this, "Start playing first, in a part with dialogue", Toast.LENGTH_LONG).show(); return }
         speechTap.begin(90_000)
-        Toast.makeText(this, "Listening for about 90 s — keep watching, don't skip", Toast.LENGTH_LONG).show()
+        if (!auto) Toast.makeText(this, "Listening for about 90 s — keep watching, don't skip", Toast.LENGTH_LONG).show()
         listening?.let { handler.removeCallbacks(it) }
         val check = object : Runnable {
             override fun run() {
                 when {
-                    speechTap.aborted -> { Toast.makeText(this@PlayerActivity, "Sync cancelled (you skipped). Try again.", Toast.LENGTH_LONG).show(); listening = null }
-                    speechTap.unsupported -> { Toast.makeText(this@PlayerActivity, "This audio format can't be listened to", Toast.LENGTH_LONG).show(); listening = null }
+                    speechTap.aborted -> { if (!auto) Toast.makeText(this@PlayerActivity, "Sync cancelled (you skipped). Try again.", Toast.LENGTH_LONG).show(); listening = null }
+                    speechTap.unsupported -> { if (!auto) Toast.makeText(this@PlayerActivity, "This audio format can't be listened to", Toast.LENGTH_LONG).show(); listening = null }
                     speechTap.finished -> {
                         listening = null
                         val win = speechTap.result()
                         val m = win?.let { AudioSpeech.matchWindow(cues, it) }
-                        if (m == null) Toast.makeText(this@PlayerActivity, "Couldn't match the subtitle to the speech. Try again in a talkative scene.", Toast.LENGTH_LONG).show()
+                        if (m == null) { if (!auto) Toast.makeText(this@PlayerActivity, "Couldn't match the subtitle to the speech. Try again in a talkative scene.", Toast.LENGTH_LONG).show() }
                         else {
-                            val shift = -m.first + 400  // the audio sink runs ~0.4 s ahead of what is heard (calibrated on an in-sync title)
+                            autoDone = true; val shift = -m.first + 400  // the audio sink runs ~0.4 s ahead of what is heard (calibrated on an in-sync title)
                             if (Math.abs(shift) < 300) { subOffset = 0; Toast.makeText(this@PlayerActivity, "Subtitles are already in time", Toast.LENGTH_LONG).show() }
                             else { subOffset = shift; Toast.makeText(this@PlayerActivity, "Subtitles shifted " + "%+.1f s".format(shift / 1000.0).replace("-", "−"), Toast.LENGTH_LONG).show() }
                             shownKey = "-"; renderCues(); savePref()
