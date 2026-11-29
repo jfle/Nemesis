@@ -36,7 +36,7 @@ No Termux and no command line: install the APK and open the app.
 - **Streaming is never limited by storage or by the quality setting** (now *Download quality*): it always picks the best the device can show (4K HDR/Dolby Vision on the 4K TV box, 1080p on the 11-inch tablet).
 
 ## Install
-1. Download [StremiOffline-3.1.0.apk](https://github.com/jfle/StremiOffline/releases/download/v3.1.0/StremiOffline-3.1.0.apk) and open it on your Android device. To update over USB, run `adb install -r StremiOffline-3.1.0.apk`.
+1. Download [StremiOffline-3.1.1.apk](https://github.com/jfle/StremiOffline/releases/download/v3.1.1/StremiOffline-3.1.1.apk) and open it on your Android device. To update over USB, run `adb install -r StremiOffline-3.1.1.apk`.
 2. Open **StremiOffline** and allow **All files access** when asked. That puts downloads in *Internal storage › StremiOffline*.
 3. Go to **Settings › Stremio account & sources** and tap **Sign in with Stremio**. Your installed addons are imported automatically:
    - stream addons (e.g. **AIOStreams**) become download sources
