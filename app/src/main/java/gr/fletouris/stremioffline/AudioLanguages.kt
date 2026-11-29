@@ -27,6 +27,18 @@ internal object AudioLanguages {
 
     fun allowed(preference: String): List<String> = listOf(preference, "eng").distinct()
 
+    /**
+     * The audio tracks of a file in the order the player would pick them: the audio language the user chose, then English,
+     * then whatever is left. Everything that listens to a file (opening detection, subtitle timing) uses this, so it
+     * analyses the same sound that is played.
+     */
+    fun audioTracks(extractor: MediaExtractor): List<Int> {
+        val audio = (0 until extractor.trackCount).filter { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+        fun language(i: Int) = extractor.getTrackFormat(i).let { f -> if (f.containsKey(MediaFormat.KEY_LANGUAGE)) code(f.getString(MediaFormat.KEY_LANGUAGE)) else "und" }
+        val wanted = allowed(Core.cfg.audioLanguage)
+        return audio.sortedBy { i -> wanted.indexOf(language(i)).let { if (it < 0) wanted.size else it } }
+    }
+
     fun display(value: String?): String {
         val code = code(value)
         return options[code] ?: if (code == "und") "Unknown language"

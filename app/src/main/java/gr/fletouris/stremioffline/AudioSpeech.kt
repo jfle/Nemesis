@@ -46,9 +46,7 @@ object AudioSpeech {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(video.absolutePath)
-            val order = (0 until ex.trackCount).filter { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-                .sortedBy { i -> val l = ex.getTrackFormat(i).let { f -> if (f.containsKey(MediaFormat.KEY_LANGUAGE)) f.getString(MediaFormat.KEY_LANGUAGE) else null }.orEmpty().lowercase()
-                    if (l.startsWith("en") || l == "eng") 0 else if (l.isEmpty() || l == "und") 1 else 2 }
+            val order = AudioLanguages.audioTracks(ex) // the sound that is played, so the timing is checked against what is heard
             for (t in order) {
                 val fmt = ex.getTrackFormat(t)
                 val dec = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(fmt) ?: continue

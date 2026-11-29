@@ -31,14 +31,33 @@ class IntroSkip(dir: File, private val client: AddonClient, private val library:
     /** What is already known for "tt…:season:episode", without any network or decoding. */
     @Synchronized fun known(id: String): Seg? {
         val r = store.optJSONObject(id) ?: return null
-        return seg(r.optJSONObject("audio"), "audio") ?: seg(r.optJSONObject("online"), "online")
+        // records from before 3.3.1 may hold a recap that was filed as the opening: ask again instead of trusting them
+        return seg(r.optJSONObject("audio"), "audio") ?: if (r.optInt("v") >= 2) seg(r.optJSONObject("online"), "online") else null
     }
+
+    /** The "previously on" recap of an episode, when the online databases list one. */
+    @Synchronized fun recap(id: String): Seg? = store.optJSONObject(id)?.takeIf { it.optInt("v") >= 2 }?.let { seg(it.optJSONObject("recap"), "online") }
+
+    /** Where the end credits start (0 = unknown). */
+    @Synchronized fun creditsStart(id: String): Long = store.optJSONObject(id)?.takeIf { it.optInt("v") >= 2 }?.optJSONObject("credits")?.optLong("start") ?: 0L
+
+    /** False when the last online lookup could not reach either database. */
+    @Volatile var lastReachable = true; private set
 
     @Synchronized private fun save() = U.writeAtomic(file, store.toString())
 
     @Synchronized private fun put(id: String, key: String, s: Seg) {
         val r = store.optJSONObject(id) ?: JSONObject().also { store.put(id, it) }
         r.put(key, JSONObject().put("start", s.start).put("end", s.end))
+        save()
+    }
+
+    @Synchronized private fun putOnline(id: String, intro: Seg?, recap: Seg?, credits: Long) {
+        val r = store.optJSONObject(id) ?: JSONObject().also { store.put(id, it) }
+        r.put("v", 2)
+        if (intro != null) r.put("online", JSONObject().put("start", intro.start).put("end", intro.end)) else r.remove("online")
+        if (recap != null) r.put("recap", JSONObject().put("start", recap.start).put("end", recap.end)) else r.remove("recap")
+        if (credits > 0) r.put("credits", JSONObject().put("start", credits)) else r.remove("credits")
         save()
     }
 
@@ -49,49 +68,76 @@ class IntroSkip(dir: File, private val client: AddonClient, private val library:
 
     private fun valid(start: Long, end: Long) = end - start in 8_000..300_000 && start >= 0
 
-    /** Asks TheIntroDB, then IntroDB. A found opening, or the lack of one, is remembered (a miss is retried after 3 days). */
+    /** Asks TheIntroDB and IntroDB. A found opening, or the lack of one, is remembered (a miss is retried after 3 days). */
     fun lookupOnline(id: String, durationMs: Long = 0): Seg? {
         known(id)?.let { return it }
         if (!U.parseId(id).isEpisode) return null
         if (System.currentTimeMillis() - checkedAt(id) < 3 * 86_400_000L) return null
-        return fetchOnline(id, durationMs)
+        fetchOnline(id, durationMs)
+        return known(id)
     }
 
     /**
      * Once the real length of the video is known, asks again: TheIntroDB picks the timestamps of the matching cut
-     * (theatrical, extended, a different release) when it is given the duration. Replaces an earlier online answer.
+     * (theatrical, extended, a different release) when it is given the duration. Also fills in the recap and credits.
      */
     fun refreshOnline(id: String, durationMs: Long): Seg? {
-        if (durationMs <= 0 || known(id)?.src == "audio" || !U.parseId(id).isEpisode) return known(id)
-        return fetchOnline(id, durationMs) ?: known(id)
+        if (durationMs <= 0 || !U.parseId(id).isEpisode) return known(id)
+        fetchOnline(id, durationMs)
+        return known(id)
     }
 
-    private fun fetchOnline(id: String, durationMs: Long): Seg? {
+    private fun overlap(a: Seg, b: Seg) = maxOf(0L, minOf(a.end, b.end) - maxOf(a.start, b.start))
+
+    private fun fetchOnline(id: String, durationMs: Long) {
         val p = U.parseId(id)
         var reachable = false
-        var found: Seg? = null
+        val intros = mutableListOf<Seg>()
+        var recap: Seg? = null
+        var credits = 0L
         val tidb = runCatching {
             val url = "https://api.theintrodb.org/v3/media?imdb_id=${p.imdbId}&season=${p.season}&episode=${p.episode}" +
                 if (durationMs > 0) "&duration_ms=$durationMs" else ""
-            val intro = client.getJson(url, 10_000).optJSONArray("intro")
+            val j = client.getJson(url, 10_000)
             reachable = true
-            if (intro != null) for (i in 0 until intro.length()) {
-                val o = intro.optJSONObject(i) ?: continue
-                if (o.isNull("end_ms")) continue
-                val s = if (o.isNull("start_ms")) 0L else o.optLong("start_ms")
-                val e = o.optLong("end_ms")
-                if (valid(s, e)) { found = Seg(s, e, "online"); break }
+            j.optJSONArray("intro")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val o = a.optJSONObject(i) ?: continue
+                    if (o.isNull("end_ms")) continue
+                    val s = if (o.isNull("start_ms")) 0L else o.optLong("start_ms")
+                    val e = o.optLong("end_ms")
+                    if (valid(s, e)) intros += Seg(s, e, "online")
+                }
             }
+            j.optJSONArray("recap")?.optJSONObject(0)?.let { o ->
+                if (!o.isNull("end_ms")) { val s = if (o.isNull("start_ms")) 0L else o.optLong("start_ms"); val e = o.optLong("end_ms"); if (valid(s, e)) recap = Seg(s, e, "online") }
+            }
+            j.optJSONArray("credits")?.optJSONObject(0)?.let { o -> if (!o.isNull("start_ms")) credits = o.optLong("start_ms") }
         }
         if (tidb.exceptionOrNull().let { it is HttpException && it.status == 404 }) reachable = true
-        if (found == null) runCatching {
-            val o = client.getJson("https://api.introdb.app/segments?imdb_id=${p.imdbId}&season=${p.season}&episode=${p.episode}", 10_000).optJSONObject("intro")
+        // IntroDB always, too: it lists the recap and the end credits, and some openings that TheIntroDB has filed under the recap
+        runCatching {
+            val j = client.getJson("https://api.introdb.app/segments?imdb_id=${p.imdbId}&season=${p.season}&episode=${p.episode}", 10_000)
             reachable = true
-            if (o != null && valid(o.optLong("start_ms"), o.optLong("end_ms"))) found = Seg(o.optLong("start_ms"), o.optLong("end_ms"), "online")
+            j.optJSONObject("intro")?.let { o -> val s = o.optLong("start_ms"); val e = o.optLong("end_ms"); if (valid(s, e)) intros += Seg(s, e, "online") }
+            j.optJSONObject("recap")?.let { o -> val s = o.optLong("start_ms"); val e = o.optLong("end_ms"); if (recap == null && e - s in 8_000..200_000 && s >= 0) recap = Seg(s, e, "online") }
+            j.optJSONObject("outro")?.let { o -> val s = o.optLong("start_ms"); if (credits == 0L && s > 0) credits = s }
         }.onFailure { if (it is HttpException && it.status == 404) reachable = true }
-        found?.let { put(id, "online", it); return it }
-        if (reachable) markChecked(id)
-        return null
+        lastReachable = reachable
+        val r = recap
+        // an "opening" that is mostly the recap is the recap: the real opening is the next one listed
+        val intro = intros.firstOrNull { r == null || overlap(it, r) < (it.end - it.start) / 2 }
+        Log.d(TAG, "$id: online lookup duration=${durationMs / 1000}s -> opening ${intro?.let { "${it.start / 1000}s-${it.end / 1000}s" } ?: "none"}, recap ${r?.let { "${it.start / 1000}s-${it.end / 1000}s" } ?: "none"}, credits ${if (credits > 0) "${credits / 1000}s" else "none"} (reachable=$reachable, theintrodb=${tidb.exceptionOrNull()?.message ?: "ok"})")
+        if (!reachable) return
+        putOnline(id, intro, r, credits)
+        if (intro == null) markChecked(id)
+    }
+
+    /** What is stored, for diagnosing a missed skip: the timestamps and the fingerprints on disk. */
+    @Synchronized fun debugJson(): JSONObject {
+        val prints = org.json.JSONArray()
+        printDir.listFiles().orEmpty().sortedBy { it.name }.forEach { prints.put(JSONObject().put("name", it.name).put("bytes", it.length())) }
+        return JSONObject().put("store", JSONObject(store.toString())).put("fingerprints", prints)
     }
 
     // ---- audio comparison between downloaded episodes

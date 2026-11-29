@@ -91,7 +91,14 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/build-info" -> return json(JSONObject()
                     .put("version", BuildConfig.VERSION_NAME).put("build", BuildConfig.VERSION_CODE)
                     .put("buildType", BuildConfig.BUILD_TYPE))
-                p == "/api/library" -> return json(libraryState())
+                p == "/api/intros" -> {
+                // diagnostics: ?id=tt…:S:E[&dur=ms] looks the episode up now and shows what was stored for it
+                val q = s.parameters["id"]?.firstOrNull()
+                if (q != null) Core.intros.refreshOnline(q, (s.parameters["dur"]?.firstOrNull()?.toLongOrNull() ?: 2_400_000L))
+                val all = Core.intros.debugJson()
+                return json(if (q != null) JSONObject().put("id", q).put("stored", all.getJSONObject("store").opt(q) ?: JSONObject.NULL) else all)
+            }
+            p == "/api/library" -> return json(libraryState())
                 p == "/api/config" -> return json(Core.cfg.publicJson())
                 p == "/api/ai/config" -> return json(Core.ai.store.publicJson())
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))

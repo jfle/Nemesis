@@ -70,7 +70,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             progress.isEnabled = duration > 0 && current.isSeekable
             showTime(lastPosition)
             introCtl.tick(duration > 0 && current.isPlaying)
-            nextButton?.visibility = if (duration > 0 && (duration - lastPosition) in 0..40_000) android.view.View.VISIBLE else android.view.View.GONE
+            nextButton?.visibility = if (duration > 0 && ((duration - lastPosition) in 0..40_000 || introCtl.creditsStart().let { it > 0 && lastPosition >= it })) android.view.View.VISIBLE else android.view.View.GONE
             if (current.isPlaying && android.os.SystemClock.elapsedRealtime() - savedAt >= 5000) save(false)
             handler.postDelayed(this, 500)
         }

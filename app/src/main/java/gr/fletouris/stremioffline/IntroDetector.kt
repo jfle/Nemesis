@@ -156,8 +156,9 @@ object IntroDetector {
             for (i in 0 until ex.trackCount) {
                 val f = ex.getTrackFormat(i)
                 if (f.containsKey(MediaFormat.KEY_DURATION)) durationUs = max(durationUs, f.getLong(MediaFormat.KEY_DURATION))
-                if (track < 0 && f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) { track = i; fmt = f }
             }
+            // the track the player plays (the chosen audio language), not just the first one in the file
+            AudioLanguages.audioTracks(ex).firstOrNull()?.let { track = it; fmt = ex.getTrackFormat(it) }
             if (track < 0 || fmt == null) { android.util.Log.w("IntroSkip", "${file.name}: no audio track"); return null }
             android.util.Log.d("IntroSkip", "${file.name}: audio ${fmt.getString(MediaFormat.KEY_MIME)} ${fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)} Hz")
             ex.selectTrack(track)

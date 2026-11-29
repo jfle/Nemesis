@@ -91,7 +91,7 @@ class PlayerActivity : AppCompatActivity() {
             save()
             player?.let { p ->
                 val left = p.duration - p.currentPosition
-                nextBtn.visibility = if ((nextId != null || streamKey != null && OnlinePlayback.isEpisode(id)) && p.duration > 0 && left in 0..40_000) android.view.View.VISIBLE else android.view.View.GONE
+                nextBtn.visibility = if ((nextId != null || streamKey != null && OnlinePlayback.isEpisode(id)) && p.duration > 0 && (left in 0..40_000 || introCtl.creditsStart().let { it > 0 && p.currentPosition >= it })) android.view.View.VISIBLE else android.view.View.GONE
             }
             handler.postDelayed(this, 5000)
         }
