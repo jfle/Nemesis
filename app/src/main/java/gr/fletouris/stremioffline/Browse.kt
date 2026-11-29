@@ -71,6 +71,13 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 val fields = (0 until extras.length()).mapNotNull { extras.optJSONObject(it) }
                 if (fields.any { it.optBoolean("isRequired") && it.optString("name") != "genre" }) return@mapNotNull null
                 val genre = fields.firstOrNull { it.optString("name") == "genre" }
+                // other optional extras with a fixed option list (year, sort, quality… whatever the provider offers)
+                val extraFilters = JSONArray()
+                fields.filter { it.optString("name") !in setOf("genre", "skip", "search") && !it.optBoolean("isRequired") }.forEach { f ->
+                    val name = f.optString("name"); val opts = f.optJSONArray("options")
+                    if (Regex("^[A-Za-z0-9_-]{1,32}$").matches(name) && opts != null && opts.length() > 0)
+                        extraFilters.put(JSONObject().put("name", name).put("options", opts))
+                }
                 val hash = java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
                     .take(8).joinToString("") { "%02x".format(it) }
                 val key = if (url == builtIn) id else "$hash:$id"
@@ -81,6 +88,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     .put("required", genre?.optBoolean("isRequired") == true)
                     .put("base", client.base(url)).put("manifest", url).put("remoteId", id)
                     .put("canPage", fields.any { it.optString("name") == "skip" })
+                    .put("extras", extraFilters)
             }
         }
     }
@@ -91,7 +99,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         return JSONArray(catalogs.map { JSONObject(it.toString()).apply { remove("base"); remove("manifest"); remove("remoteId"); remove("canPage") } })
     }
 
-    fun discoverPage(type: String, id: String, filter: String, skip: Int): JSONObject {
+    fun discoverPage(type: String, id: String, filter: String, skip: Int, extraValues: Map<String, String> = emptyMap()): JSONObject {
         val catalog = availableCatalogs().firstOrNull { it.optString("type") == type && it.optString("id") == id }
             ?: throw ApiError(400, "Choose an available catalog.")
         val options = catalog.getJSONArray("options")
@@ -100,8 +108,16 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             throw ApiError(400, "Choose an available genre or year.")
         }
         val offset = skip.coerceIn(0, 10_000)
+        val allowedExtras = catalog.optJSONArray("extras") ?: JSONArray()
         val extras = buildList {
             if (filter.isNotEmpty()) add("genre=" + URLEncoder.encode(filter, "UTF-8").replace("+", "%20"))
+            for (i in 0 until allowedExtras.length()) {
+                val f = allowedExtras.getJSONObject(i); val name = f.getString("name")
+                val value = extraValues[name]?.takeIf { it.isNotEmpty() } ?: continue
+                val opts = f.getJSONArray("options")
+                if ((0 until opts.length()).none { opts.optString(it) == value }) throw ApiError(400, "Choose an available $name option.")
+                add("$name=" + URLEncoder.encode(value, "UTF-8").replace("+", "%20"))
+            }
             if (offset > 0) add("skip=$offset")
         }
         val suffix = if (extras.isEmpty()) "" else "/" + extras.joinToString("&")

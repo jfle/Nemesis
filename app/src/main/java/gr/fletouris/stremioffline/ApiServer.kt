@@ -101,7 +101,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 }
                 p == "/api/discover/page" -> {
                     fun param(key: String) = s.parameters[key]?.firstOrNull().orEmpty()
-                    return json(Core.browse.discoverPage(param("type"), param("catalog"), param("filter"), param("skip").toIntOrNull() ?: 0))
+                    val extraValues = s.parameters.filterKeys { it.startsWith("x_") }.mapKeys { it.key.drop(2) }.mapValues { it.value.firstOrNull().orEmpty() }
+                    return json(Core.browse.discoverPage(param("type"), param("catalog"), param("filter"), param("skip").toIntOrNull() ?: 0, extraValues))
                 }
                 p == "/api/library/watched-downloads" -> return json(JSONObject().put("items", Core.browse.watchedDownloads()))
                 p == "/api/discover" -> return json(JSONObject().put("rows", Core.browse.discover()))
