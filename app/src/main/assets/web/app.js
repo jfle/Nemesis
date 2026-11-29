@@ -601,7 +601,7 @@ route(/^\/discover$/, async () => {
         [...(catalog.required ? [] : [['', 'All genres']]), ...catalog.options.map((option) => [option, option])], DISCOVER.filter) : ''}
       ${extraDefs.map((d) => filterSelect(`discover-x-${d.name}`, d.name.charAt(0).toUpperCase() + d.name.slice(1),
         [['', 'Any'], ...d.options.map((option) => [option, option])], DISCOVER.extras[d.name] || '')).join('')}
-      ${filterSelect('discover-decade', 'Years', [['', 'Any year'], ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '1990s'], ['1980', '1980s'], ['old', 'Before 1980']], DISCOVER.decade)}
+      ${filterSelect('discover-decade', 'Years', [['', 'Any year'], ...Array.from({ length: 5 }, (_, i) => { const y = new Date().getFullYear() - i; return ['y' + y, String(y)]; }), ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '1990s'], ['1980', '1980s'], ['old', 'Before 1980']], DISCOVER.decade)}
       ${filterSelect('discover-rating', 'Rating', [['', 'Any rating'], ['6', '6+'], ['7', '7+'], ['8', '8+']], DISCOVER.minRating)}
       ${filterSelect('discover-sort', 'Sort', [['', 'Catalog order'], ['new', 'Newest first'], ['old', 'Oldest first'], ['rating', 'Top rated']], DISCOVER.sort)}
       </div>`;
@@ -640,7 +640,8 @@ route(/^\/discover$/, async () => {
     let list = results.map((item, i) => ({ ...item, _i: i }));
     const year = (item) => parseInt(item.year, 10) || 0;
     if (DISCOVER.decade === 'old') list = list.filter((item) => year(item) && year(item) < 1980);
-    else if (DISCOVER.decade) list = list.filter((item) => year(item) >= Number(DISCOVER.decade) && year(item) < Number(DISCOVER.decade) + 10);
+    else if (/^y\d{4}$/.test(DISCOVER.decade)) list = list.filter((item) => year(item) === Number(DISCOVER.decade.slice(1)));
+  else if (DISCOVER.decade) list = list.filter((item) => year(item) >= Number(DISCOVER.decade) && year(item) < Number(DISCOVER.decade) + 10);
     if (DISCOVER.minRating) list = list.filter((item) => parseFloat(item.rating) >= Number(DISCOVER.minRating));
     const sorts = { new: (a, b) => year(b) - year(a), old: (a, b) => (year(a) || 9999) - (year(b) || 9999), rating: (a, b) => (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0) };
     if (sorts[DISCOVER.sort]) list.sort(sorts[DISCOVER.sort]);
