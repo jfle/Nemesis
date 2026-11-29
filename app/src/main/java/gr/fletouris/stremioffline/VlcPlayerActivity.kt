@@ -120,7 +120,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         header.addView(castControls)
         val url = online?.str("url")?.takeIf { PlaybackLauncher.headers(online).isEmpty() }
         casting = CastPlayback(this, url, local?.video, { title.ifBlank { "StremiOffline" } }, { player?.time ?: 0 }, {
-            selectedAddonSubtitle?.let { CastPlayback.Caption(it, selectedAddonLanguage ?: "und") }
+            selectedAddonSubtitle?.let { CastPlayback.Caption(it, selectedAddonLanguage ?: "und", subDelayMs) }
                 ?: local?.subs?.firstOrNull()?.let { CastPlayback.Caption(it.file, it.lang) }
         }, { player?.pause() }).also { it.attach(castControls, ::button) }
         root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
@@ -356,10 +356,11 @@ class VlcPlayerActivity : AppCompatActivity() {
     }
 
     private fun playbackMenu() {
-        val options = listOf("Playback speed", "Picture fit", "Switch player") +
+        val options = listOf("Playback speed", "Picture fit", "Switch player", "Subtitle timing") +
             if (key != null) listOf("Choose another stream") else emptyList()
         AlertDialog.Builder(this).setTitle("Playback").setItems(options.toTypedArray()) { _, index ->
-            if (index == 3) {
+            if (index == 3) { subtitleTiming(); return@setItems }
+            if (index == 4) {
                 key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }
                 return@setItems
             }
@@ -374,6 +375,27 @@ class VlcPlayerActivity : AppCompatActivity() {
                     dialog.dismiss()
                 }.setNegativeButton("Cancel", null).show()
         }.setNegativeButton("Close", null).show()
+    }
+
+    private var subDelayMs = 0L
+
+    private fun subtitleTiming() {
+        fun label() = "Subtitle delay: %+.1f s".format(Locale.ROOT, subDelayMs / 1000.0)
+        val dialog = AlertDialog.Builder(this).setTitle(label())
+            .setPositiveButton("Later +0.5 s", null)
+            .setNegativeButton("Earlier −0.5 s", null)
+            .setNeutralButton("Done", null).create()
+        dialog.setOnShowListener {
+            fun change(delta: Long) {
+                subDelayMs += delta
+                player?.setSpuDelay(subDelayMs * 1000)
+                dialog.setTitle(label())
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { change(500) }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { change(-500) }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { dialog.dismiss() }
+        }
+        dialog.show()
     }
 
     private fun applyPlayback() {
