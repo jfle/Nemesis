@@ -34,6 +34,12 @@ class VlcPlayerActivity : AppCompatActivity() {
     private var id = ""
     private var key: String? = null
     private val onlinePlayback by lazy { OnlinePlayback(this, "vlc") }
+    private val subSync by lazy {
+        StreamSubSync(this, StreamSubSync.extractorListener(id, key) { duration }, 45_000, { lastPosition }, { playbackReady && player?.isPlaying == true && duration > 0 && subDelayMs == 0L }) { shift ->
+            subDelayMs = shift
+            player?.setSpuDelay(shift * 1000)
+        }
+    }
     private var nextButton: Button? = null
     private var introButton: Button? = null
     private var introAction: (() -> Unit)? = null
@@ -133,6 +139,8 @@ class VlcPlayerActivity : AppCompatActivity() {
         chrome.addView(play)
         chrome.addView(button("+${Core.cfg.seekSeconds}s") { seek(lastPosition + SeekControls.stepMs) })
         progress = SeekBar(this).apply {
+            // Remote: Left/Right seek while the bar is hidden; when it is shown they move between the buttons.
+            isFocusable = false
             max = 1000
             contentDescription = "Playback position"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -182,9 +190,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         handler.postDelayed(hideChrome, 6000)
         val requested = intent.getLongExtra("resumeAt", -1)
         if (requested >= 0) resume = requested
-        else Core.progress.get(id)?.let { stored ->
-            if (!stored.optBoolean("finished")) resume = (stored.optDouble("pos", 0.0) * 1000).toLong()
-        }
+        else resume = Resume.startMs(id)
         showTime(0)
         try {
             val vlc = LibVLC(this)
@@ -192,6 +198,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             val controller = MediaPlayer(vlc)
             player = controller
             controller.attachViews(video, null, true, true)
+            if (Core.cfg.passthrough) runCatching { controller.setAudioDigitalOutputEnabled(true) }
             val uri = local?.video?.let(Uri::fromFile) ?: Uri.parse(online!!.getString("url"))
             val media = Media(vlc, uri)
             try {
@@ -245,6 +252,9 @@ class VlcPlayerActivity : AppCompatActivity() {
                         applyPlayback()
                     }
                     MediaPlayer.Event.Paused -> play.text = "Play"
+                    MediaPlayer.Event.Vout -> controller.currentVideoTrack?.let { v ->
+                        if (v.frameRateDen > 0 && v.frameRateNum > 0) FrameRate.match(this, v.frameRateNum.toFloat() / v.frameRateDen)
+                    }
                     MediaPlayer.Event.EndReached -> {
                         ended = true
                         if (duration <= 0) duration = controller.length
@@ -255,7 +265,8 @@ class VlcPlayerActivity : AppCompatActivity() {
                     }
                     MediaPlayer.Event.EncounteredError -> {
                         val position = lastPosition.takeIf { it > 0 } ?: resume.takeIf { it > 0 }
-                        if (onlineKey == null) AlertDialog.Builder(this).setTitle("VLC couldn't play this video")
+                        if (onlineKey == null && PlaybackLauncher.fallback(this, "vlc", id, null, position)) Unit
+                        else if (onlineKey == null) AlertDialog.Builder(this).setTitle("VLC couldn't play this video")
                             .setPositiveButton("Switch player") { _, _ -> choosePlayer() }
                             .setNegativeButton("Close") { _, _ -> finish() }.show()
                         else if (!renewed) onlinePlayback.recover(id, onlineKey, position, automatic = true)
@@ -270,11 +281,15 @@ class VlcPlayerActivity : AppCompatActivity() {
             handler.post(ticker)
             introCtl.load(id)
         } catch (_: RuntimeException) {
-            Toast.makeText(this, "VLC could not start. Try Media3.", Toast.LENGTH_LONG).show()
-            finish()
+            if (!PlaybackLauncher.fallback(this, "vlc", id, key, resume)) {
+                Toast.makeText(this, "VLC could not start. Try Media3.", Toast.LENGTH_LONG).show()
+                finish()
+            }
         } catch (_: LinkageError) {
-            Toast.makeText(this, "VLC is unavailable on this device. Try Media3.", Toast.LENGTH_LONG).show()
-            finish()
+            if (!PlaybackLauncher.fallback(this, "vlc", id, key, resume)) {
+                Toast.makeText(this, "VLC is unavailable on this device. Try Media3.", Toast.LENGTH_LONG).show()
+                finish()
+            }
         }
     }
 
@@ -343,6 +358,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             attachedSubtitles += file
             selectedAddonSubtitle = file
             selectedAddonLanguage = track.lang
+            subSync.watch(file)
             if (manual) Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
         } else if (manual) {
             Toast.makeText(this, "VLC couldn’t load that subtitle.", Toast.LENGTH_LONG).show()
@@ -379,8 +395,9 @@ class VlcPlayerActivity : AppCompatActivity() {
     }
     private fun playbackMenu() {
         val options = listOf("Playback speed", "Picture fit", "Switch player", "Subtitle timing") +
-            if (key != null) listOf("Choose another stream") else emptyList()
+            (if (key != null) listOf("Choose another stream") else emptyList()) + StreamSubSync.MENU_LABEL
         AlertDialog.Builder(this).setTitle("Playback").setItems(options.toTypedArray()) { _, index ->
+            if (options[index] == StreamSubSync.MENU_LABEL) { subSync.now(); return@setItems }
             if (index == 3) { subtitleTiming(); return@setItems }
             if (index == 4) {
                 key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }
@@ -440,6 +457,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         Thread {
             runCatching { Core.progress.set(id, position / 1000.0, length / 1000.0) }
             if (sync && position.toDouble() / length <= .92) Core.history.reportPosition(id, position, length)
+            else if (!sync) Core.history.reportWhilePlaying(id, position, length)
         }.start()
     }
 
@@ -482,6 +500,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        subSync.close()
         onlinePlayback.close()
         handler.removeCallbacks(ticker)
         player?.apply { setEventListener(null); stop(); detachViews(); release() }

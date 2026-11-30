@@ -67,6 +67,8 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
 
     fun failed(id: String, key: String, position: Long?, title: String, wrongAudio: Boolean = false) {
         if (dialog?.isShowing == true || activity.isFinishing || activity.isDestroyed) return
+        // A playback failure that isn't about the audio language may be the player, not the stream.
+        if (!wrongAudio && PlaybackLauncher.fallback(activity, mode, id, key, position)) return
         dialog = AlertDialog.Builder(activity).setTitle(title)
             .setPositiveButton("Choose another stream") { d, _ ->
                 d.dismiss()

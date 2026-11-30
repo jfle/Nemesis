@@ -16,6 +16,12 @@ class Config(private val ctx: Context) {
     @Volatile var autoOnlineSubs = true
     @Volatile var seekSeconds = 10
     @Volatile var progressiveSeek = true
+    @Volatile var playerFallback = true   // retry a failed stream in the next built-in player
+    @Volatile var matchFrameRate = true   // switch the TV refresh rate to the video's frame rate
+    @Volatile var passthrough = false     // send Dolby/DTS untouched to a soundbar or receiver
+    @Volatile var stremioProgressSync = true
+    @Volatile var autoUpdate = true
+    @Volatile var updateToken: String? = null   // read-only GitHub token, only needed while the repository is private
     @Volatile var introSkip = "auto"      // opening credits: "auto" (skip with Undo), "button" or "off"
     @Volatile var audioLanguage = "eng"
     var subtitleLangs = mutableListOf("ell")
@@ -62,6 +68,12 @@ class Config(private val ctx: Context) {
         autoOnlineSubs = j.optBoolean("autoOnlineSubs", true)
         seekSeconds = j.optInt("seekSeconds", 10).takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) } ?: 10
         progressiveSeek = j.optBoolean("progressiveSeek", true)
+        playerFallback = j.optBoolean("playerFallback", true)
+        matchFrameRate = j.optBoolean("matchFrameRate", true)
+        passthrough = j.optBoolean("passthrough", false)
+        stremioProgressSync = j.optBoolean("stremioProgressSync", true)
+        autoUpdate = j.optBoolean("autoUpdate", true)
+        updateToken = j.str("updateToken")
         introSkip = j.optString("introSkip", "auto").takeIf { it in setOf("auto", "button", "off") } ?: "auto"
         audioLanguage = AudioLanguages.preference(j.optString("audioLanguage"))
         j.optJSONArray("subtitleLangs")?.let { a -> subtitleLangs = MutableList(a.length()) { a.getString(it) } }
@@ -117,6 +129,8 @@ class Config(private val ctx: Context) {
         put("autoOnlineSubs", autoOnlineSubs)
         put("seekSeconds", seekSeconds)
         put("progressiveSeek", progressiveSeek)
+        put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough)
+        put("stremioProgressSync", stremioProgressSync); put("autoUpdate", autoUpdate); put("updateToken", updateToken ?: JSONObject.NULL)
         put("introSkip", introSkip)
         put("episodeAlerts", episodeAlerts)
         put("audioLanguage", audioLanguage)
@@ -130,7 +144,7 @@ class Config(private val ctx: Context) {
     }
 
     /** What the UI may see (no auth token). */
-    @Synchronized fun publicJson(): JSONObject = toJson().apply { remove("stremioAuthKey"); put("signedIn", stremioAuthKey != null); put("audioOptions", JSONObject(AudioLanguages.options)) }
+    @Synchronized fun publicJson(): JSONObject = toJson().apply { remove("stremioAuthKey"); remove("updateToken"); put("hasUpdateToken", updateToken != null); put("signedIn", stremioAuthKey != null); put("audioOptions", JSONObject(AudioLanguages.options)) }
 
     @Synchronized fun save() = U.writeAtomic(file, toJson().toString(2))
 
@@ -160,6 +174,12 @@ class Config(private val ctx: Context) {
         if (p.has("autoOnlineSubs")) autoOnlineSubs = p.optBoolean("autoOnlineSubs", autoOnlineSubs)
         if (p.has("seekSeconds")) p.optInt("seekSeconds").takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) }?.let { seekSeconds = it }
         if (p.has("progressiveSeek")) progressiveSeek = p.optBoolean("progressiveSeek", progressiveSeek)
+        if (p.has("playerFallback")) playerFallback = p.optBoolean("playerFallback", playerFallback)
+        if (p.has("matchFrameRate")) matchFrameRate = p.optBoolean("matchFrameRate", matchFrameRate)
+        if (p.has("passthrough")) passthrough = p.optBoolean("passthrough", passthrough)
+        if (p.has("stremioProgressSync")) stremioProgressSync = p.optBoolean("stremioProgressSync", stremioProgressSync)
+        if (p.has("autoUpdate")) autoUpdate = p.optBoolean("autoUpdate", autoUpdate)
+        if (p.has("updateToken")) updateToken = p.optString("updateToken").trim().takeIf { it.isNotEmpty() && it != "null" }
         if (p.has("introSkip") && p.optString("introSkip") in setOf("auto", "button", "off")) introSkip = p.optString("introSkip")
         if (p.has("audioLanguage")) audioLanguage = AudioLanguages.preference(p.optString("audioLanguage"))
         if (p.has("subtitleLangs")) subtitleLangs = list(p.get("subtitleLangs")).map { U.normLang(it) }.filter { it != "und" }.distinct().toMutableList().ifEmpty { mutableListOf("ell") }

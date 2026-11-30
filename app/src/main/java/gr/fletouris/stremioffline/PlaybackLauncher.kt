@@ -40,9 +40,29 @@ internal object PlaybackLauncher {
         if (launch(activity, mode, id, key, position, renewed) && secondary(activity)) activity.finish()
     }
 
+    private val fallbackOrder = listOf("media3", "mpv", "vlc")
+    private val shortNames = mapOf("media3" to "Media3", "mpv" to "mpv", "vlc" to "VLC")
+
+    /**
+     * Reopens the same title at the same position in the next built-in player that hasn't been tried yet.
+     * Returns false when every player has failed (the caller then shows its error) or fallback is off.
+     */
+    fun fallback(activity: AppCompatActivity, mode: String, id: String, key: String?, position: Long?): Boolean {
+        if (!Core.cfg.playerFallback || activity.isFinishing || activity.isDestroyed) return false
+        val tried = activity.intent.getStringExtra("tried").orEmpty().split(',').filter(String::isNotBlank).toSet() + mode
+        val online = candidate(id, key)
+        if (key != null && online == null) return false
+        val vlcHeadersOk = headers(online).keys.all { it.lowercase() in setOf("user-agent", "referer") }
+        val next = fallbackOrder.firstOrNull { it !in tried && (it != "vlc" || vlcHeadersOk) } ?: return false
+        message(activity, "${shortNames[mode]} couldn't play this. Trying ${shortNames[next]}…")
+        if (!launch(activity, next, id, key, position?.takeIf { it > 0 }, renewed = true, tried = tried)) return false
+        activity.finish()
+        return true
+    }
+
     private fun launch(
         activity: AppCompatActivity, mode: String, id: String, key: String?,
-        position: Long? = null, renewed: Boolean = false
+        position: Long? = null, renewed: Boolean = false, tried: Set<String> = emptySet()
     ): Boolean {
         val online = candidate(id, key)
         if (key != null && online == null) {
@@ -103,6 +123,7 @@ internal object PlaybackLauncher {
         val target = if (mode == "mpv") MpvPlayerActivity::class.java else if (mode == "vlc" && !requiresMedia3) VlcPlayerActivity::class.java else PlayerActivity::class.java
         val intent = Intent(activity, target).putExtra("id", id).putExtra("candidate", key).putExtra("renewed", renewed)
         if (position != null) intent.putExtra("resumeAt", position)
+        if (tried.isNotEmpty()) intent.putExtra("tried", tried.joinToString(","))
         activity.startActivity(intent)
         return true
     }

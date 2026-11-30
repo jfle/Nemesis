@@ -83,6 +83,28 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
         return if (d > 0 && o > 0) vid to (o * 100 / d).toInt() else null
     }
 
+    /**
+     * Stremio's resume point for a movie or episode as (position ms, last watched epoch ms), read from the cached
+     * library only (safe on the UI thread). Null when Stremio has no usable position for exactly this video.
+     */
+    fun remoteResume(stremioId: String): Pair<Long, Long>? {
+        if (cfg.stremioAuthKey == null || !cfg.stremioProgressSync) return null
+        val p = U.parseId(stremioId)
+        val st = items[p.imdbId]?.optJSONObject("state") ?: return null
+        if (p.isEpisode && st.optString("video_id") != stremioId) return null
+        val offset = st.optLong("timeOffset"); val duration = st.optLong("duration")
+        if (offset < 30_000 || (duration > 0 && offset > duration * 0.92)) return null
+        val at = st.str("lastWatched")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
+        return offset to at
+    }
+
+    /** Refreshes the cached library in the background so the next resume sees positions saved on other devices. */
+    fun refreshSoon() {
+        if (cfg.stremioAuthKey == null || !cfg.stremioProgressSync) return
+        if (System.currentTimeMillis() - fetchedAt < 60_000) return
+        Thread { runCatching { all(force = true) } }.start()
+    }
+
     fun lastWatched(id: String): Long = all()[id]?.optJSONObject("state")?.str("lastWatched")
         ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
 
@@ -176,9 +198,20 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
         if (action in setOf("watched", "unwatched", "dismiss")) progress().clear(id)
     }
 
+    @Volatile private var lastReport = 0L
+
+    /** During playback: keeps Stremio's resume point current (every 10 min) in case the app is never closed cleanly. */
+    fun reportWhilePlaying(stremioId: String, posMs: Long, durMs: Long) {
+        val now = System.currentTimeMillis()
+        if (cfg.stremioAuthKey == null || !cfg.stremioProgressSync || now - lastReport < 600_000) return
+        if (durMs <= 0 || posMs.toDouble() / durMs > 0.92) return
+        lastReport = now
+        Thread { reportPosition(stremioId, posMs, durMs) }.start()
+    }
+
     /** Called when playback is closed: resume point + "last watched", so Stremio's Continue Watching matches. */
     @Synchronized fun reportPosition(stremioId: String, posMs: Long, durMs: Long) {
-        if (cfg.stremioAuthKey == null || durMs <= 0 || posMs < 30_000) return
+        if (cfg.stremioAuthKey == null || !cfg.stremioProgressSync || durMs <= 0 || posMs < 30_000) return
         runCatching {
             val it = itemFor(stremioId) ?: return
             val st = it.getJSONObject("state")
@@ -189,6 +222,7 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
             if (U.parseId(stremioId).isEpisode) st.put("video_id", stremioId)
             it.put("removed", it.optBoolean("removed")).put("temp", it.optBoolean("temp"))
             push(it)
+            lastReport = System.currentTimeMillis()
             dismissed.edit().remove(dismissKey(stremioId)).apply()
         }.onFailure { android.util.Log.w("History", "position sync failed: ${it.message}") }
     }

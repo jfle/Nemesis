@@ -34,6 +34,12 @@ class MpvPlayerActivity : AppCompatActivity() {
     private var id = ""
     private var key: String? = null
     private val onlinePlayback by lazy { OnlinePlayback(this, "mpv") }
+    private val subSync by lazy {
+        StreamSubSync(this, StreamSubSync.extractorListener(id, key) { duration }, 45_000, { lastPosition }, { loaded && !paused && duration > 0 && subDelayMs == 0L }) { shift ->
+            subDelayMs = shift
+            if (mpvReady && !destroyed) m.setPropertyDouble("sub-delay", shift / 1000.0)
+        }
+    }
     private var nextButton: Button? = null
     private var introButton: Button? = null
     private var introAction: (() -> Unit)? = null
@@ -172,6 +178,8 @@ class MpvPlayerActivity : AppCompatActivity() {
         chrome.addView(play)
         chrome.addView(button("+${Core.cfg.seekSeconds}s") { seek(lastPosition + SeekControls.stepMs) })
         progress = SeekBar(this).apply {
+            // Remote: Left/Right seek while the bar is hidden; when it is shown they move between the buttons.
+            isFocusable = false
             max = 1000
             contentDescription = "Playback position"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -218,16 +226,16 @@ class MpvPlayerActivity : AppCompatActivity() {
 
         val requested = intent.getLongExtra("resumeAt", -1)
         if (requested >= 0) resume = requested
-        else Core.progress.get(id)?.let { stored ->
-            if (!stored.optBoolean("finished")) resume = (stored.optDouble("pos", 0.0) * 1000).toLong()
-        }
+        else resume = Resume.startMs(id)
         lastPosition = resume
         showTime(0)
         try {
             initMpv()
         } catch (_: Throwable) {
-            Toast.makeText(this, "mpv is unavailable on this device. Try Media3.", Toast.LENGTH_LONG).show()
-            finish()
+            if (!PlaybackLauncher.fallback(this, "mpv", id, key, resume)) {
+                Toast.makeText(this, "mpv is unavailable on this device. Try Media3.", Toast.LENGTH_LONG).show()
+                finish()
+            }
             return
         }
         surface.holder.addCallback(object : SurfaceHolder.Callback {
@@ -259,11 +267,18 @@ class MpvPlayerActivity : AppCompatActivity() {
         m.setOptionString("ao", "audiotrack,opensles")
         // Larger audio buffer and the light 'fast' rendering profile keep weak TV boxes from stuttering.
         m.setOptionString("audio-buffer", "0.8")
+        if (Core.cfg.passthrough) m.setOptionString("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
         for ((k, v) in listOf("scale" to "bilinear", "dscale" to "bilinear", "dither-depth" to "no", "correct-downscaling" to "no", "linear-downscaling" to "no", "sigmoid-upscaling" to "no", "deband" to "no", "hdr-compute-peak" to "no", "video-sync" to "audio")) m.setOptionString(k, v)
         m.setOptionString("keep-open", "yes")
         m.setOptionString("cache", "yes")
-        m.setOptionString("demuxer-max-bytes", "64MiB")
-        m.setOptionString("demuxer-max-back-bytes", "32MiB")
+        // Low-memory TV boxes (2 GB, swapping): smaller cache and the simplest GPU path, so mpv leaves room for the system.
+        val lowEnd = (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).let { am ->
+            val info = android.app.ActivityManager.MemoryInfo().also(am::getMemoryInfo)
+            am.isLowRamDevice || info.totalMem < 3_500_000_000L
+        }
+        m.setOptionString("demuxer-max-bytes", if (lowEnd) "32MiB" else "64MiB")
+        m.setOptionString("demuxer-max-back-bytes", if (lowEnd) "16MiB" else "32MiB")
+        if (lowEnd) { m.setOptionString("gpu-dumb-mode", "yes"); m.setOptionString("opengl-pbo", "yes") }
         m.setOptionString("alang", AudioLanguages.allowed(Core.cfg.audioLanguage).joinToString(","))
         m.setOptionString("slang", Core.cfg.subtitleLangs.joinToString(","))
         m.setOptionString("sub-auto", "no")
@@ -337,6 +352,7 @@ class MpvPlayerActivity : AppCompatActivity() {
     private fun onLoaded() {
         loaded = true
         applyPlayback()
+        (num("container-fps") ?: num("estimated-vf-fps"))?.let { FrameRate.match(this, it.toFloat()) }
         val audio = trackList().filter { it.type == "audio" }
         val allowed = AudioLanguages.allowed(Core.cfg.audioLanguage)
         val pick = allowed.firstNotNullOfOrNull { lang -> audio.firstOrNull { AudioLanguages.code(it.lang) == lang } }
@@ -359,6 +375,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         if (!loaded) {
             val position = lastPosition.takeIf { it > 0 } ?: resume.takeIf { it > 0 }
             val k = onlineKey
+            if (k == null && PlaybackLauncher.fallback(this, "mpv", id, null, position)) return
             if (k == null) AlertDialog.Builder(this).setTitle("mpv couldn't play this video")
                 .setPositiveButton("Switch player") { _, _ -> choosePlayer() }
                 .setNegativeButton("Close") { _, _ -> finish() }.show()
@@ -465,6 +482,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         m.command(arrayOf("sub-add", file.absolutePath, "select", track.lang, track.lang))
         selectedAddonSubtitle = file
         selectedAddonLanguage = track.lang
+        subSync.watch(file)
         if (manual) Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
     }
 
@@ -498,8 +516,9 @@ class MpvPlayerActivity : AppCompatActivity() {
     }
     private fun playbackMenu() {
         val options = listOf("Playback speed", "Picture fit", "Switch player", "Subtitle timing") +
-            if (key != null) listOf("Choose another stream") else emptyList()
+            (if (key != null) listOf("Choose another stream") else emptyList()) + StreamSubSync.MENU_LABEL
         AlertDialog.Builder(this).setTitle("Playback").setItems(options.toTypedArray()) { _, index ->
+            if (options[index] == StreamSubSync.MENU_LABEL) { subSync.now(); return@setItems }
             when (index) {
                 4 -> { key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }; return@setItems }
                 2 -> { choosePlayer(); return@setItems }
@@ -554,6 +573,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         Thread {
             runCatching { Core.progress.set(id, position / 1000.0, length / 1000.0) }
             if (sync && position.toDouble() / length <= .92) Core.history.reportPosition(id, position, length)
+            else if (!sync) Core.history.reportWhilePlaying(id, position, length)
         }.start()
     }
 
@@ -594,6 +614,7 @@ class MpvPlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         destroyed = true
+        subSync.close()
         onlinePlayback.close()
         handler.removeCallbacksAndMessages(null)
         if (mpvReady) {

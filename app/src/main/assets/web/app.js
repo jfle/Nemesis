@@ -1190,7 +1190,11 @@ function drawSettings() {
         <button class="r setting-action" data-t="progressiveSeek" aria-pressed="${s.progressiveSeek !== false}"><span class="grow"><b>Progressive seeking</b><small>Holding rewind or fast forward increases the jump.</small></span><span class="switch ${s.progressiveSeek !== false ? 'on' : ''}"></span></button>
         <label class="r setting-select"><span class="grow"><b>Skip opening credits</b><small>Detects the opening (the producers' and actors' names) of series episodes and skips it. Uses community timestamps and, for your downloads, the sound of other episodes in the season.</small></span>
         <select id="intro-skip" aria-label="Skip opening credits">${[['auto', 'Skip automatically'], ['button', 'Show a Skip button'], ['off', 'Off']].map(([key, label]) => `<option value="${key}"${key === (s.introSkip || 'auto') ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
-        <button class="r setting-action" data-t="autoOnlineSubs" aria-pressed="${s.autoOnlineSubs !== false}"><span class="grow"><b>Automatically select online subtitles</b><small>Try a subtitle from your add-ons in your preferred languages.</small></span><span class="switch ${s.autoOnlineSubs !== false ? 'on' : ''}"></span></button>` : ''}
+        <button class="r setting-action" data-t="autoOnlineSubs" aria-pressed="${s.autoOnlineSubs !== false}"><span class="grow"><b>Automatically select online subtitles</b><small>Try a subtitle from your add-ons in your preferred languages.</small></span><span class="switch ${s.autoOnlineSubs !== false ? 'on' : ''}"></span></button>
+        <button class="r setting-action" data-t="playerFallback" aria-pressed="${s.playerFallback !== false}"><span class="grow"><b>Try another player if one fails</b><small>If a stream or file won’t play, it reopens at the same spot in mpv, VLC or Media3.</small></span><span class="switch ${s.playerFallback !== false ? 'on' : ''}"></span></button>
+        <button class="r setting-action" data-t="matchFrameRate" aria-pressed="${s.matchFrameRate !== false}"><span class="grow"><b>Match frame rate</b><small>Switches the TV to the film’s frame rate (24, 25, 50 Hz…) so camera pans don’t judder. The screen may go dark for a second.</small></span><span class="switch ${s.matchFrameRate !== false ? 'on' : ''}"></span></button>
+        <button class="r setting-action" data-t="passthrough" aria-pressed="${!!s.passthrough}"><span class="grow"><b>Audio passthrough</b><small>Sends Dolby Digital, Dolby Digital Plus and DTS untouched to a soundbar or receiver. Turn off if you hear nothing.</small></span><span class="switch ${s.passthrough ? 'on' : ''}"></span></button>
+        <button class="r setting-action" data-t="stremioProgressSync" aria-pressed="${s.stremioProgressSync !== false}"><span class="grow"><b>Sync watch progress with Stremio</b><small>Resume where you stopped in Stremio or on another device, and keep Stremio’s Continue Watching up to date.</small></span><span class="switch ${s.stremioProgressSync !== false ? 'on' : ''}"></span></button>` : ''}
     </div>
     </section><section class="settings-section"><h2 class="section-title">Downloads</h2>
     <div class="set">
@@ -1212,7 +1216,11 @@ function drawSettings() {
     </section><section class="settings-section"><h2 class="section-title">Storage</h2>
     <div class="set"><div class="r"><span class="grow"><b>Download location</b><small>${esc(LIB.downloadDir)}${LIB.disk ? ` · ${fmt(LIB.disk.free)} free` : ''}</small></span></div></div>
     </section><section class="settings-section"><h2 class="section-title">Application</h2>
-      <div class="set"><a class="r" href="#/about"><span class="grow"><b>About StremiOffline</b><small>Version, build and release notes</small></span>${ICON.chev}</a></div>
+      <div class="set"><a class="r" href="#/about"><span class="grow"><b>About StremiOffline</b><small>Version, build and release notes</small></span>${ICON.chev}</a>
+      ${APP ? `<button class="r setting-action" id="check-update"><span class="grow"><b>Check for updates</b><small>Download and install the latest release from GitHub.</small></span>${ICON.chev}</button>
+        <label class="r setting-select"><span class="grow"><b>GitHub token for updates</b><small>Only needed while the StremiOffline repository is private: a fine-grained token with read-only access to its contents. Stored on this device only; leave empty to remove.</small></span>
+        <input id="update-token" type="password" autocomplete="off" aria-label="GitHub token for updates" placeholder="${s.hasUpdateToken ? 'Saved' : 'github_pat_…'}"></label>
+        <button class="r setting-action" data-t="autoUpdate" aria-pressed="${s.autoUpdate !== false}"><span class="grow"><b>Tell me about new versions</b><small>Checks GitHub when the app opens and offers the update.</small></span><span class="switch ${s.autoUpdate !== false ? 'on' : ''}"></span></button>` : ''}</div>
     </section>
   </div>`;
   restore();
@@ -1258,6 +1266,24 @@ function drawSettings() {
     } finally {
       introSelect.disabled = false;
     }
+  };
+  const tokenInput = $('#update-token');
+  if (tokenInput) tokenInput.onchange = async () => {
+    try {
+      const saved = await api('/api/config', { updateToken: tokenInput.value.trim() });
+      s.hasUpdateToken = saved.hasUpdateToken; tokenInput.value = '';
+      tokenInput.placeholder = saved.hasUpdateToken ? 'Saved' : 'github_pat_…';
+      toast(saved.hasUpdateToken ? 'GitHub token saved' : 'GitHub token removed');
+    } catch (e) { toast(e.message); }
+  };
+  const updateButton = $('#check-update');
+  if (updateButton) updateButton.onclick = async () => {
+    updateButton.disabled = true;
+    try {
+      const u = await api('/api/update?force=1');
+      if (u.available) updateSheet(u);
+      else toast(`You have the latest version (${u.current})`);
+    } catch (e) { toast(e.message); } finally { updateButton.disabled = false; }
   };
   const notifications = $('[data-notifications]');
   if (notifications) notifications.onclick = () => window.Android.requestNotifications();
@@ -1527,3 +1553,37 @@ if (!APP && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.
 render();
 
 if (APP && window.Android.isTelevision?.()) document.body.classList.add('tv');
+
+// ---------------------------------------------------------------- In-app updates
+function updateSheet(u) {
+  sheet(`<h3>StremiOffline ${esc(u.latest)} is available</h3><p class="sheet-copy muted">You have ${esc(u.current)}.${u.notes ? ` ${esc(u.notes)}` : ''}</p>
+    <button class="opt" id="update-install">${ICON.down}<span>Download and install</span></button>`);
+  $('#update-install').onclick = (event) => installUpdate(event.currentTarget);
+}
+
+async function installUpdate(button) {
+  const label = button.querySelector('span');
+  button.disabled = true;
+  try { await api('/api/update/install', {}); } catch (e) { button.disabled = false; toast(e.message); return; }
+  const poll = setInterval(async () => {
+    const u = await api('/api/update').catch(() => null);
+    if (!u || !document.body.contains(button)) { if (!u) return; clearInterval(poll); return; }
+    if (u.state === 'downloading') { label.textContent = `Downloading… ${u.progress}%`; return; }
+    clearInterval(poll);
+    button.disabled = false;
+    if (u.state === 'permission') label.textContent = 'Allow “Install unknown apps” for StremiOffline, come back and press again';
+    else if (u.state === 'installing') label.textContent = 'Confirm the installation on screen';
+    else if (u.state === 'error') { label.textContent = 'Try again'; toast(u.error || 'Update failed'); }
+    if (u.error && u.state !== 'error') toast(u.error);
+  }, 1000);
+}
+
+if (APP) setTimeout(async () => {
+  try {
+    const u = await api('/api/update');
+    if (u.auto && u.available && sessionStorage.getItem('update-offered') !== u.latest) {
+      sessionStorage.setItem('update-offered', u.latest);
+      if (actionSheet.hidden) updateSheet(u);
+    }
+  } catch { /* offline: try next time */ }
+}, 5000);

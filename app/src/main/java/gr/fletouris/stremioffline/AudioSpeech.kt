@@ -59,6 +59,31 @@ object AudioSpeech {
         } catch (e: Exception) { return null } finally { ex.release() }
     }
 
+    /**
+     * Speech heard in one stretch of a downloaded file or an online stream, decoded separately from the player
+     * (VLC and mpv have no audio tap). Times come from the container, so no output-latency correction is needed.
+     */
+    fun listen(source: String, headers: Map<String, String>, fromMs: Long, lengthMs: Long, deadline: Long = Long.MAX_VALUE): Win? {
+        val ex = MediaExtractor()
+        try {
+            if (source.startsWith("http", ignoreCase = true)) ex.setDataSource(source, headers) else ex.setDataSource(source)
+            for (t in AudioLanguages.audioTracks(ex)) {
+                val fmt = ex.getTrackFormat(t)
+                val dec = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(fmt) ?: continue
+                ex.selectTrack(t)
+                val codec = MediaCodec.createByCodecName(dec)
+                try {
+                    codec.configure(fmt, null, null, 0); codec.start()
+                    val began = System.currentTimeMillis()
+                    val spans = decodeWindow(ex, codec, fromMs, fromMs + lengthMs, deadline)
+                    android.util.Log.i("StremiSync", "listened track $t ($dec) from ${fromMs / 1000}s for ${lengthMs / 1000}s: ${spans.size} speech spans in ${System.currentTimeMillis() - began} ms")
+                    if (spans.size >= 8) return Win(fromMs, fromMs + lengthMs, spans)
+                } finally { runCatching { codec.stop() }; codec.release(); runCatching { ex.unselectTrack(t) } }
+            }
+            return null
+        } catch (e: Exception) { android.util.Log.w("StremiSync", "listen failed: $e"); return null } finally { ex.release() }
+    }
+
     private fun decodeTrack(ex: MediaExtractor, track: Int, fmt: MediaFormat, codecName: String, durMs: Long, full: Boolean = true): List<Win> {
         ex.selectTrack(track)
         // 3.0: the whole track (a downloaded file is local, decoding runs far faster than real time) — every scene
@@ -75,7 +100,7 @@ object AudioSpeech {
         return out
     }
 
-    private fun decodeWindow(ex: MediaExtractor, codec: MediaCodec, startMs: Long, endMs: Long): List<Cue> {
+    private fun decodeWindow(ex: MediaExtractor, codec: MediaCodec, startMs: Long, endMs: Long, deadline: Long = Long.MAX_VALUE): List<Cue> {
         ex.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         codec.flush()
         val frames = ((endMs - startMs) / HOP_MS + 2).toInt()
@@ -85,7 +110,7 @@ object AudioSpeech {
         var inDone = false; var done = false; var idle = 0
         // band-pass 300–3400 Hz (one-pole high-pass + low-pass) so bass, explosions and hiss count less than voices
         var hpY = 0f; var xPrev = 0f; var lpY = 0f
-        while (!done && idle < 400) {
+        while (!done && idle < 400 && System.currentTimeMillis() < deadline) {
             if (!inDone) {
                 val ii = codec.dequeueInputBuffer(5000)
                 if (ii >= 0) {

@@ -100,6 +100,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             }
             p == "/api/library" -> return json(libraryState())
                 p == "/api/config" -> return json(Core.cfg.publicJson())
+                p == "/api/update" -> return json(Updater.check(s.parameters["force"] != null))
                 p == "/api/ai/config" -> return json(Core.ai.store.publicJson())
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))
                 p == "/api/discover/online" -> {
@@ -119,7 +120,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
             }
             Regex("^/api/title/(movie|series)/(tt\\d+)$").find(p)?.let { return json(Core.browse.title(it.groupValues[1], it.groupValues[2])) }
-            Regex("^/api/prefetch/(movie|series)/([\\w:]+)$").find(p)?.let { m -> Thread { runCatching { Core.browse.streamsCached(m.groupValues[1], m.groupValues[2], true, true) } }.start(); return json(JSONObject()) }
+            Regex("^/api/prefetch/(movie|series)/([\\w:]+)$").find(p)?.let { m -> Core.history.refreshSoon(); Thread { runCatching { Core.browse.streamsCached(m.groupValues[1], m.groupValues[2], true, true) } }.start(); return json(JSONObject()) }
         Regex("^/api/streams/(movie|series)/([\\w:]+)$").find(p)?.let { return json(Core.browse.streamsCached(it.groupValues[1], it.groupValues[2], s.parameters["online"] != null, s.parameters["fast"] != null)) }
             Regex("^/art/(tt\\d+)/(poster|background)\\.jpg$").find(p)?.let {
                 val t = Core.library.title(it.groupValues[1]) ?: return err(404, "Not found")
@@ -159,6 +160,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/get-season" -> return json(Core.browse.downloadSeason(b.optString("imdbId"), b.optInt("season"), b.optBoolean("unwatchedOnly", true)))
             "/api/progress" -> return json(Core.progress.set(b.optString("id"), b.optDouble("pos", 0.0), b.optDouble("dur", 0.0)))
             "/api/config" -> { Core.cfg.update(b); EpisodeAlerts.schedule(ctx, Core.cfg.episodeAlerts); Core.library.invalidate(); return json(Core.cfg.publicJson()) }
+            "/api/update/install" -> { Updater.install(); return json(Updater.status()) }
             "/api/stremio/login" -> return json(Core.account.login(b.optString("email"), b.optString("password")))
             "/api/stremio/sync" -> return json(Core.account.sync())
             "/api/stremio/logout" -> { Core.account.logout(); Core.history.clear(); return json(JSONObject().put("ok", true)) }

@@ -325,9 +325,14 @@ class PlayerActivity : AppCompatActivity() {
         configureCast(online)
         val item = MediaItem.Builder().setUri(if (local != null) Uri.fromFile(local.video) else Uri.parse(url)).build()
         val factory = object : DefaultRenderersFactory(this) {
+            @Suppress("DEPRECATION")
             override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
                 androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams).setAudioProcessors(arrayOf(speechTap, introTap)).build()
+                    .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams).setAudioProcessors(arrayOf(speechTap, introTap))
+                    // Passthrough off: always decode to PCM (also keeps the audio tap for subtitle sync working).
+                    // On: the sink sends Dolby/DTS untouched whenever the HDMI device says it can take them.
+                    .apply { if (!Core.cfg.passthrough) setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES) }
+                    .build()
         }.setEnableDecoderFallback(true)
         val builder = ExoPlayer.Builder(this, factory)
             .setSeekBackIncrementMs(SeekControls.stepMs).setSeekForwardIncrementMs(SeekControls.stepMs)
@@ -350,15 +355,26 @@ class PlayerActivity : AppCompatActivity() {
             view.player = pl
             pl.setMediaItem(item)
             if (resumed >= 0) pl.seekTo(resumed)
-            else Core.progress.get(id)?.let { pr ->
-                val pos = pr.optDouble("pos", 0.0); val dur = pr.optDouble("dur", 0.0)
-                if (pos > 30 && !pr.optBoolean("finished") && (dur <= 0 || pos < dur - 20)) pl.seekTo((pos * 1000).toLong())
-            }
+            else Resume.startMs(id).takeIf { it > 0 }?.let { pl.seekTo(it) }
             pl.addListener(object : Player.Listener {
                 private var checkedAudio = false
                 private var rejectedAudio = false
                 private var rememberedSource = false
+                private var fpsChecked = false
+                override fun onRenderedFirstFrame() {
+                    if (fpsChecked) return
+                    fpsChecked = true
+                    val declared = pl.videoFormat?.frameRate ?: -1f
+                    if (declared > 0) FrameRate.match(this@PlayerActivity, declared)
+                    else if (Core.cfg.matchFrameRate) {
+                        val estimator = FrameRate.Estimator { fps -> handler.post { FrameRate.match(this@PlayerActivity, fps) } }
+                        pl.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ -> estimator.frame(presentationTimeUs) }
+                    }
+                }
                 override fun onTracksChanged(tracks: Tracks) {
+                    tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->
+                        (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { FrameRate.match(this@PlayerActivity, g.getTrackFormat(it).frameRate) }
+                    }
                     if (checkedAudio || !tracks.containsType(C.TRACK_TYPE_AUDIO)) return
                     checkedAudio = true
                     val languages = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group ->
@@ -386,6 +402,7 @@ class PlayerActivity : AppCompatActivity() {
 
                 override fun onPlayerError(error: PlaybackException) {
                     if (candidate == null) {
+                        if (PlaybackLauncher.fallback(this@PlayerActivity, "media3", id, null, pl.currentPosition)) return
                         Toast.makeText(this@PlayerActivity, "Can't play this file: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
                         return
                     }
@@ -600,6 +617,7 @@ class PlayerActivity : AppCompatActivity() {
         val pos = p.currentPosition / 1000.0; val dur = p.duration / 1000.0
         val cur = id
         Thread { runCatching { Core.progress.set(cur, pos, dur) } }.start()
+        Core.history.reportWhilePlaying(cur, p.currentPosition, p.duration)
     }
 
     private fun release() {
