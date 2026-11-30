@@ -168,7 +168,7 @@ class MpvPlayerActivity : AppCompatActivity() {
 
         chrome = bar()
         chrome.addView(button("−${Core.cfg.seekSeconds}s") { seek(lastPosition - SeekControls.stepMs) })
-        play = button("Pause") { setPause(!paused) }
+        play = button("Pause") { togglePause() }
         chrome.addView(play)
         chrome.addView(button("+${Core.cfg.seekSeconds}s") { seek(lastPosition + SeekControls.stepMs) })
         progress = SeekBar(this).apply {
@@ -209,11 +209,12 @@ class MpvPlayerActivity : AppCompatActivity() {
             { introButton?.visibility = android.view.View.GONE })
         remoteSeek = RemoteSeek(this, root, { lastPosition }, { duration }) { seek(it) }
         surface.setOnClickListener {
-            val visibility = if (chrome.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
-            chrome.visibility = visibility
-            header.visibility = visibility
+            if (chrome.visibility == android.view.View.VISIBLE) { handler.removeCallbacks(hideChrome); hideChrome.run() } else showChrome()
+
+
         }
         setContentView(root)
+        handler.postDelayed(hideChrome, 6000)
 
         val requested = intent.getLongExtra("resumeAt", -1)
         if (requested >= 0) resume = requested
@@ -256,6 +257,9 @@ class MpvPlayerActivity : AppCompatActivity() {
         m.setOptionString("opengl-es", "yes")
         m.setOptionString("hwdec", "mediacodec-copy")
         m.setOptionString("ao", "audiotrack,opensles")
+        // Larger audio buffer and the light 'fast' rendering profile keep weak TV boxes from stuttering.
+        m.setOptionString("audio-buffer", "0.8")
+        for ((k, v) in listOf("scale" to "bilinear", "dscale" to "bilinear", "dither-depth" to "no", "correct-downscaling" to "no", "linear-downscaling" to "no", "sigmoid-upscaling" to "no", "deband" to "no", "hdr-compute-peak" to "no", "video-sync" to "audio")) m.setOptionString(k, v)
         m.setOptionString("keep-open", "yes")
         m.setOptionString("cache", "yes")
         m.setOptionString("demuxer-max-bytes", "64MiB")
@@ -397,7 +401,17 @@ class MpvPlayerActivity : AppCompatActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private fun setPause(value: Boolean) {
-        if (mpvReady && !destroyed) m.setPropertyBoolean("pause", value)
+        if (!mpvReady || destroyed) return
+        m.setPropertyBoolean("pause", value)
+        paused = value
+        if (::play.isInitialized) play.text = if (value) "Play" else "Pause"
+    }
+
+    // Read mpv's live state so a missed property event can never make a key press do nothing.
+    private fun togglePause() {
+        if (!mpvReady || destroyed) return
+        val current = try { m.getPropertyBoolean("pause") } catch (_: Throwable) { null } ?: paused
+        setPause(!current)
     }
 
     private fun seek(target: Long) {
@@ -454,7 +468,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         if (manual) Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
     }
 
-    private val hideChrome = Runnable { if (::chrome.isInitialized) { chrome.visibility = android.view.View.GONE; header.visibility = android.view.View.GONE } }
+    private val hideChrome = Runnable { if (::chrome.isInitialized) { currentFocus?.clearFocus(); chrome.visibility = android.view.View.GONE; header.visibility = android.view.View.GONE } }
     private lateinit var remoteSeek: RemoteSeek
 
     private fun showChrome() {
@@ -465,15 +479,17 @@ class MpvPlayerActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val hidden = ::chrome.isInitialized && chrome.visibility != android.view.View.VISIBLE
-        val offset = SeekControls.offset(event, hidden || currentFocus is SeekBar)
+        // A button left focused inside the hidden bar must not swallow remote keys.
+        val focusShown = currentFocus.let { it != null && it.isShown && (it is Button || it is SeekBar) }
+        val offset = SeekControls.offset(event, hidden || !focusShown || currentFocus is SeekBar)
         if (offset != null && seekable) {
             if (event.action == android.view.KeyEvent.ACTION_DOWN) { remoteSeek.press(offset); if (!hidden) { handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000) } }
             return true
         }
         if (event.action == android.view.KeyEvent.ACTION_DOWN && ::chrome.isInitialized) {
-            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) { setPause(!paused); return true }
-            if (hidden && currentFocus !is Button) when (event.keyCode) {
-                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { setPause(!paused); return true }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) { togglePause(); return true }
+            if (!focusShown) when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { togglePause(); return true }
                 android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent.KEYCODE_INFO -> { showChrome(); return true }
             }
             if (!hidden) { handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000) }

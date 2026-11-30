@@ -173,12 +173,13 @@ class VlcPlayerActivity : AppCompatActivity() {
             { introButton?.visibility = android.view.View.GONE })
         remoteSeek = RemoteSeek(this, root, { lastPosition }, { duration }) { seek(it) }
         video.setOnClickListener {
-            val visibility = if (chrome.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
-            chrome.visibility = visibility
-            header.visibility = visibility
+            if (chrome.visibility == android.view.View.VISIBLE) { handler.removeCallbacks(hideChrome); hideChrome.run() } else showChrome()
+
+
         }
 
         setContentView(root)
+        handler.postDelayed(hideChrome, 6000)
         val requested = intent.getLongExtra("resumeAt", -1)
         if (requested >= 0) resume = requested
         else Core.progress.get(id)?.let { stored ->
@@ -194,8 +195,9 @@ class VlcPlayerActivity : AppCompatActivity() {
             val uri = local?.video?.let(Uri::fromFile) ?: Uri.parse(online!!.getString("url"))
             val media = Media(vlc, uri)
             try {
-                // Keep VLC independent of the platform hardware decoder used by Media3.
-                media.setHWDecoderEnabled(false, false)
+                // Hardware decoding: fast HEVC and clean frames after a seek (VLC falls back to software by itself).
+                media.setHWDecoderEnabled(true, false)
+                media.addOption(":no-avcodec-corrupted")
                 media.addOption(":audio-language=${AudioLanguages.allowed(Core.cfg.audioLanguage).joinToString(",")}")
                 media.addOption(":sub-language=${Core.cfg.subtitleLangs.joinToString(",")}")
                 for ((name, value) in PlaybackLauncher.headers(online)) {
@@ -347,7 +349,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         }
     }
 
-    private val hideChrome = Runnable { if (::chrome.isInitialized) { chrome.visibility = android.view.View.GONE; header.visibility = android.view.View.GONE } }
+    private val hideChrome = Runnable { if (::chrome.isInitialized) { currentFocus?.clearFocus(); chrome.visibility = android.view.View.GONE; header.visibility = android.view.View.GONE } }
     private lateinit var remoteSeek: RemoteSeek
 
     private fun showChrome() {
@@ -358,14 +360,16 @@ class VlcPlayerActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val hidden = ::chrome.isInitialized && chrome.visibility != android.view.View.VISIBLE
-        val offset = SeekControls.offset(event, hidden || currentFocus is SeekBar)
+        // A button left focused inside the hidden bar must not swallow remote keys.
+        val focusShown = currentFocus.let { it != null && it.isShown && (it is Button || it is SeekBar) }
+        val offset = SeekControls.offset(event, hidden || !focusShown || currentFocus is SeekBar)
         if (offset != null && player?.isSeekable == true) {
             if (event.action == android.view.KeyEvent.ACTION_DOWN) { remoteSeek.press(offset); if (!hidden) { handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000) } }
             return true
         }
         if (event.action == android.view.KeyEvent.ACTION_DOWN && ::chrome.isInitialized) {
             if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) { player?.let { if (it.isPlaying) it.pause() else it.play() }; return true }
-            if (hidden && currentFocus !is Button) when (event.keyCode) {
+            if (!focusShown) when (event.keyCode) {
                 android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { player?.let { if (it.isPlaying) it.pause() else it.play() }; return true }
                 android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent.KEYCODE_INFO -> { showChrome(); return true }
             }
