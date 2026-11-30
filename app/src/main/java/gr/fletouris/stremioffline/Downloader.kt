@@ -33,9 +33,12 @@ class Candidates(dir: File) {
             .put("videoSize", hints.optLong("videoSize", 0))
             .put("subtitles", s.optJSONArray("subtitles") ?: JSONArray()).put("sourceManifest", sourceManifest).put("sourceName", sourceName)
             .put("label", U.labelOf(s)).put("createdAt", System.currentTimeMillis())
-        save()
+        scheduleSave()
         return id
     }
+    private val saver = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "cands-save").apply { isDaemon = true } }
+    @Volatile private var pending = false
+    private fun scheduleSave() { if (pending) return; pending = true; saver.schedule({ pending = false; save() }, 400, java.util.concurrent.TimeUnit.MILLISECONDS) }
     fun get(id: String): JSONObject? = map[id]
     @Synchronized private fun save() = U.writeAtomic(file, JSONObject(map as Map<*, *>).toString())
 }

@@ -119,7 +119,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
             }
             Regex("^/api/title/(movie|series)/(tt\\d+)$").find(p)?.let { return json(Core.browse.title(it.groupValues[1], it.groupValues[2])) }
-            Regex("^/api/streams/(movie|series)/([\\w:]+)$").find(p)?.let { return json(Core.browse.streams(it.groupValues[1], it.groupValues[2], s.parameters["online"] != null)) }
+            Regex("^/api/prefetch/(movie|series)/([\\w:]+)$").find(p)?.let { m -> Thread { runCatching { Core.browse.streamsCached(m.groupValues[1], m.groupValues[2], true, true) } }.start(); return json(JSONObject()) }
+        Regex("^/api/streams/(movie|series)/([\\w:]+)$").find(p)?.let { return json(Core.browse.streamsCached(it.groupValues[1], it.groupValues[2], s.parameters["online"] != null, s.parameters["fast"] != null)) }
             Regex("^/art/(tt\\d+)/(poster|background)\\.jpg$").find(p)?.let {
                 val t = Core.library.title(it.groupValues[1]) ?: return err(404, "Not found")
                 return file(File(t.dir, "${it.groupValues[2]}.jpg"), s)

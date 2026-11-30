@@ -527,6 +527,8 @@ function showStreamPicker({ heading, streams, audioPolicy, disk, choose }) {
   filter();
 }
 
+function prefetchStreams(type, id) { if (id) api(`/api/prefetch/${type}/${id}`).catch(() => {}); }
+
 async function playOnline(type, id, providerCatalog, pick = false) {
   const page = location.hash;
   sheet('<h3>Play now</h3><p class="sheet-copy muted">Finding online streams…</p>');
@@ -534,7 +536,7 @@ async function playOnline(type, id, providerCatalog, pick = false) {
   const current = () => location.hash === page && !$('#sheet').hidden && $('#sheet').lastElementChild === loading;
   try {
     const endpoint = providerCatalog ? `/api/discover/online?${new URLSearchParams({ type, catalog: providerCatalog, id })}`
-      : `/api/streams/${type}/${id}?online=1`;
+      : `/api/streams/${type}/${id}?online=1${pick ? '' : '&fast=1'}`;
     const { streams, errors, audioPolicy } = await api(endpoint);
     if (!current()) return;
     const permitted = streams.filter((stream) => !['movie', 'series'].includes(type) || stream.audioAllowed !== false);
@@ -956,6 +958,7 @@ function drawTitle(T) {
     }
   }
   html += `</div>`;
+  if (APP && T.online) prefetchStreams(T.type, T.type === 'movie' ? T.id : T.upNext);
   const restore = navigation.remember($('#app'));
   $('#app').innerHTML = html;
   restore();
@@ -1307,7 +1310,7 @@ route(/^\/ai$/, async () => {
   const modes = [['fallback', 'Automatic', 'After a download, if the Pi has no Greek subtitle (or is off), translate here.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
   let mode = c.mode;
   const draw = () => {
-    const restore = navigation.remember($('#app'));
+  const restore = navigation.remember($('#app'));
     $('#app').innerHTML = `${pageHeader('AI subtitles', { back: '#/settings' })}<div class="page">
       <p class="muted small">Translation runs on this tablet, so subtitles can be made with the Pi off. Order: <b>local model</b> first, then your providers from top to bottom. A provider that fails is skipped for 5 minutes and the next one takes over. Keys stay on this tablet, encrypted.</p>
       <div class="section-title">When to translate</div>

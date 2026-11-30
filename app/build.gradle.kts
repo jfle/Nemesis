@@ -29,6 +29,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
+    implementation("androidx.media3:media3-datasource-okhttp:1.8.0")
     implementation("org.videolan.android:libvlc-all:3.7.5")
     implementation("dev.jdtech.mpv:libmpv:1.0.0")
     implementation("androidx.media3:media3-exoplayer-hls:1.8.0")

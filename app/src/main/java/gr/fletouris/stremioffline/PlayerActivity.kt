@@ -328,18 +328,21 @@ class PlayerActivity : AppCompatActivity() {
         }.setEnableDecoderFallback(true)
         val builder = ExoPlayer.Builder(this, factory)
             .setSeekBackIncrementMs(SeekControls.stepMs).setSeekForwardIncrementMs(SeekControls.stepMs)
+            .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 120_000, 1_000, 2_500).setBackBuffer(60_000, true).build())
         if (online != null) {
             val headers = online.optJSONObject("headers")
-            val http = androidx.media3.datasource.DefaultHttpDataSource.Factory().setUserAgent(Core.client.ua)
+            val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(PlayerHttp.client).setUserAgent(Core.client.ua)
             if (headers != null) http.setDefaultRequestProperties(headers.keys().asSequence().associateWith { headers.optString(it) })
             builder.setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(http))
         }
+        val startedAt = android.os.SystemClock.elapsedRealtime()
         val prefLang = U.lang2(Core.cfg.subtitleLangs.firstOrNull() ?: "ell")
         player = builder.build().also { pl ->
             pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
                 .setPreferredAudioLanguages(*AudioLanguages.allowed(Core.cfg.audioLanguage).flatMap { AudioLanguages.tags(it) }.toTypedArray())
                 .setPreferredTextLanguage(prefLang).setSelectUndeterminedTextLanguage(true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subChoice != "builtin").build()
+            pl.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
             pl.setPlaybackSpeed(playbackSpeeds[preferenceIndex("speed", 1, playbackSpeeds.size)])
             view.player = pl
             pl.setMediaItem(item)
@@ -372,7 +375,7 @@ class PlayerActivity : AppCompatActivity() {
 
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state == Player.STATE_READY && online != null && !rememberedSource && !rejectedAudio) {
-                        rememberedSource = true
+                        rememberedSource = true; android.util.Log.i("StremiTiming", "online ready ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
                         OnlinePlayback.remember(online)
                     }
                     if (state == Player.STATE_ENDED) playNext(ended = true)

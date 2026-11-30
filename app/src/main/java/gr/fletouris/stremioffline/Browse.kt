@@ -414,7 +414,48 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
 
     private val ladder = StreamRank.LADDER
 
-    fun streams(type: String, sid: String, online: Boolean = false, manifests: List<String> = cfg.sourceAddons.toList()): JSONObject {
+    private val streamCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, JSONObject>>()
+    private val streamFlight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<JSONObject>>()
+
+    /** Online stream lists are kept for 3 minutes and shared between simultaneous callers, so a prefetch makes Play now instant. */
+    fun streamsCached(type: String, sid: String, online: Boolean, fast: Boolean): JSONObject {
+        if (!online) return streams(type, sid, false)
+        val key = "$type|$sid|$fast"
+        streamCache[key]?.let { if (System.currentTimeMillis() - it.first < 180_000) return it.second }
+        var mine = false
+        val task = streamFlight.computeIfAbsent(key) { mine = true; java.util.concurrent.FutureTask { streams(type, sid, true, fast = fast) } }
+        if (mine) task.run()
+        try {
+            val result = task.get()
+            if ((result.optJSONArray("streams")?.length() ?: 0) > 0) {
+                if (streamCache.size > 24) streamCache.clear()
+                streamCache[key] = System.currentTimeMillis() to result
+            }
+            return result
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw (e.cause ?: e)
+        } finally {
+            if (mine) streamFlight.remove(key)
+        }
+    }
+
+    private fun awaitAddons(pairs: List<Pair<Thread, Array<Any?>>>, early: Boolean): List<Any?> {
+        val started = System.currentTimeMillis()
+        var firstAt = 0L
+        while (pairs.any { it.first.isAlive }) {
+            val now = System.currentTimeMillis()
+            if (early) {
+                // Play now: do not wait for the slowest add-on. Go once one add-on has links and the rest had a short grace period.
+                if (firstAt == 0L && pairs.any { p -> !p.first.isAlive && (p.second[0] as? Triple<*, *, *>)?.third.let { it is List<*> && it.isNotEmpty() } }) firstAt = now
+                if (firstAt > 0 && now - firstAt > 2_500) break
+                if (now - started > 12_000) break
+            }
+            Thread.sleep(40)
+        }
+        return pairs.map { p -> if (p.first.isAlive) null else p.second[0] }
+    }
+
+    fun streams(type: String, sid: String, online: Boolean = false, manifests: List<String> = cfg.sourceAddons.toList(), fast: Boolean = false): JSONObject {
         if (manifests.isEmpty()) throw ApiError(400, "No download source yet — sign in with Stremio in Settings › Stremio account & sources.")
         val out = mutableListOf<JSONObject>(); val errors = JSONArray()
         var i = 0
@@ -444,8 +485,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 }
             }
             t.start(); t to th
-        }.map { (t, th) -> t.join(); th[0] }
-        catThread.join(15_000)
+        }.let { pairs -> awaitAddons(pairs, fast && online) }
+        catThread.join(if (fast && online) 1_500L else 15_000L)
         val wanted = cfg.subtitleLangs.toSet()
         fun subList(pred: (String) -> Boolean) = (catalog[0] ?: emptyList()).filter { pred(U.normLang(it.optString("lang"))) }.map {
             Triple(listOf(it.optString("movieReleaseName"), it.optString("subtitleFileName")).filter { n -> n.isNotBlank() }.joinToString(" "),
