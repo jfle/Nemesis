@@ -60,7 +60,7 @@ class Config(private val ctx: Context) {
         j.optJSONArray("subtitleAddons")?.let { a -> subtitleAddons = MutableList(a.length()) { a.getString(it) } }
         player = PlaybackLauncher.preference(j.optString("player"))
         autoOnlineSubs = j.optBoolean("autoOnlineSubs", true)
-        seekSeconds = j.optInt("seekSeconds", 10).takeIf { it in listOf(5, 10, 15, 20, 30) } ?: 10
+        seekSeconds = j.optInt("seekSeconds", 10).takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) } ?: 10
         progressiveSeek = j.optBoolean("progressiveSeek", true)
         introSkip = j.optString("introSkip", "auto").takeIf { it in setOf("auto", "button", "off") } ?: "auto"
         audioLanguage = AudioLanguages.preference(j.optString("audioLanguage"))
@@ -158,7 +158,7 @@ class Config(private val ctx: Context) {
         recompute()
         if (p.has("player")) player = PlaybackLauncher.preference(p.optString("player"))
         if (p.has("autoOnlineSubs")) autoOnlineSubs = p.optBoolean("autoOnlineSubs", autoOnlineSubs)
-        if (p.has("seekSeconds")) p.optInt("seekSeconds").takeIf { it in listOf(5, 10, 15, 20, 30) }?.let { seekSeconds = it }
+        if (p.has("seekSeconds")) p.optInt("seekSeconds").takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) }?.let { seekSeconds = it }
         if (p.has("progressiveSeek")) progressiveSeek = p.optBoolean("progressiveSeek", progressiveSeek)
         if (p.has("introSkip") && p.optString("introSkip") in setOf("auto", "button", "off")) introSkip = p.optString("introSkip")
         if (p.has("audioLanguage")) audioLanguage = AudioLanguages.preference(p.optString("audioLanguage"))

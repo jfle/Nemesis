@@ -171,6 +171,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         introCtl = IntroController({ lastPosition }, { duration }, { target -> seek(target) },
             { label, focus, action -> introAction = action; introButton?.text = label; introButton?.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introButton?.requestFocus() },
             { introButton?.visibility = android.view.View.GONE })
+        remoteSeek = RemoteSeek(this, root, { lastPosition }, { duration }) { seek(it) }
         video.setOnClickListener {
             val visibility = if (chrome.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
             chrome.visibility = visibility
@@ -346,15 +347,32 @@ class VlcPlayerActivity : AppCompatActivity() {
         }
     }
 
+    private val hideChrome = Runnable { if (::chrome.isInitialized) { chrome.visibility = android.view.View.GONE; header.visibility = android.view.View.GONE } }
+    private lateinit var remoteSeek: RemoteSeek
+
+    private fun showChrome() {
+        chrome.visibility = android.view.View.VISIBLE; header.visibility = android.view.View.VISIBLE
+        play.requestFocus()
+        handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000)
+    }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        val offset = SeekControls.offset(event, ::chrome.isInitialized && chrome.visibility != android.view.View.VISIBLE)
+        val hidden = ::chrome.isInitialized && chrome.visibility != android.view.View.VISIBLE
+        val offset = SeekControls.offset(event, hidden || currentFocus is SeekBar)
         if (offset != null && player?.isSeekable == true) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN) seek(lastPosition + offset)
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) { remoteSeek.press(offset); if (!hidden) { handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000) } }
             return true
+        }
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && ::chrome.isInitialized) {
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) { player?.let { if (it.isPlaying) it.pause() else it.play() }; return true }
+            if (hidden && currentFocus !is Button) when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { player?.let { if (it.isPlaying) it.pause() else it.play() }; return true }
+                android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent.KEYCODE_INFO -> { showChrome(); return true }
+            }
+            if (!hidden) { handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000) }
         }
         return super.dispatchKeyEvent(event)
     }
-
     private fun playbackMenu() {
         val options = listOf("Playback speed", "Picture fit", "Switch player", "Subtitle timing") +
             if (key != null) listOf("Choose another stream") else emptyList()

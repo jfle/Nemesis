@@ -94,6 +94,7 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
     private var shownKey = ""
+    private lateinit var remoteSeek: RemoteSeek
     private var syncRec: org.json.JSONObject? = null
     private val subTicker = object : Runnable {
         override fun run() { player?.let { speechTap.position = it.currentPosition; introTap.position = it.currentPosition }; renderCues(); handler.postDelayed(this, 100) }
@@ -162,12 +163,14 @@ class PlayerActivity : AppCompatActivity() {
         root.addView(nextBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 64, 220) })
         introBtn = playerButton("Skip intro") { introAction?.invoke() }.apply { visibility = android.view.View.GONE }
         root.addView(introBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(64, 0, 0, 220) })
+        remoteSeek = RemoteSeek(this, root, { player?.currentPosition ?: 0L }, { player?.duration?.takeIf { it > 0 } ?: 0L }) { player?.seekTo(it) }
         introCtl = IntroController({ player?.currentPosition ?: 0L }, { player?.duration?.takeIf { it > 0 } ?: 0L }, { player?.seekTo(it) },
             { label, focus, action -> introAction = action; introBtn.text = label; introBtn.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introBtn.requestFocus() },
             { introBtn.visibility = android.view.View.GONE },
             { if (Core.cfg.introSkip == "off") null else introTap.snapshot() })
         setContentView(root)
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { toolbar.visibility = it })
+        view.findViewById<androidx.media3.ui.DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.setKeyTimeIncrement(SeekControls.stepMs)
         applyCaptionStyle()
         applyPlaybackPreferences()
         start(intent)
@@ -464,7 +467,7 @@ class PlayerActivity : AppCompatActivity() {
         if (pl != null && offset != null && pl.isCurrentMediaItemSeekable) {
             if (event.action == android.view.KeyEvent.ACTION_DOWN) {
                 val end = pl.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-                pl.seekTo((pl.currentPosition + offset).coerceIn(0, end))
+                remoteSeek.press(offset)
             }
             return true
         }

@@ -1186,7 +1186,7 @@ function drawSettings() {
         </label>` : ''}
       ${audioLanguageField(s, true)}
       ${APP ? `<label class="r setting-select"><span class="grow"><b>Seek interval</b><small>Used by rewind and fast forward.</small></span>
-        <select id="seek-interval" aria-label="Seek interval">${[5, 10, 15, 20, 30].map((n) => `<option value="${n}"${n === (s.seekSeconds || 10) ? ' selected' : ''}>${n} seconds</option>`).join('')}</select></label>
+        <select id="seek-interval" aria-label="Seek interval">${[1, 2, 5, 10, 15, 20, 30].map((n) => `<option value="${n}"${n === (s.seekSeconds || 10) ? ' selected' : ''}>${n} ${n === 1 ? 'second' : 'seconds'}</option>`).join('')}</select></label>
         <button class="r setting-action" data-t="progressiveSeek" aria-pressed="${s.progressiveSeek !== false}"><span class="grow"><b>Progressive seeking</b><small>Holding rewind or fast forward increases the jump.</small></span><span class="switch ${s.progressiveSeek !== false ? 'on' : ''}"></span></button>
         <label class="r setting-select"><span class="grow"><b>Skip opening credits</b><small>Detects the opening (the producers' and actors' names) of series episodes and skips it. Uses community timestamps and, for your downloads, the sound of other episodes in the season.</small></span>
         <select id="intro-skip" aria-label="Skip opening credits">${[['auto', 'Skip automatically'], ['button', 'Show a Skip button'], ['off', 'Off']].map(([key, label]) => `<option value="${key}"${key === (s.introSkip || 'auto') ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
