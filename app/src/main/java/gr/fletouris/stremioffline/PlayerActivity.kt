@@ -64,8 +64,6 @@ class PlayerActivity : AppCompatActivity() {
     private var pipRequested = false
     private var casting: CastPlayback? = null
     private val playerPrefs by lazy { getSharedPreferences("player_appearance", MODE_PRIVATE) }
-    private val captionSizes = floatArrayOf(.85f, 1.15f, 1.4f, 1.7f, 2f)
-    private val captionColors = intArrayOf(Color.WHITE, 0xFFFFE057.toInt(), 0xFFB9E6FF.toInt())
     private val playbackSpeeds = floatArrayOf(.75f, 1f, 1.25f, 1.5f, 2f)
 
     // Our own subtitle rendering (so timing can be nudged live and the best synced file is used)
@@ -191,38 +189,49 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun captionAppearance() {
-        val labels = arrayOf("Size", "Text color", "Background", "Reset appearance")
+        val labels = arrayOf("Size", "Text color", "Background", "Outline", "Reset appearance")
         AlertDialog.Builder(this).setTitle("Subtitle appearance").setItems(labels) { _, which ->
             when (which) {
-                0 -> captionChoice("Size", "captionSize", arrayOf("Small", "Medium", "Large", "Extra large", "Largest"), 1)
-                1 -> captionChoice("Text color", "captionColor", arrayOf("White", "Yellow", "Light blue"), 0)
-                2 -> captionChoice("Background", "captionBackground", arrayOf("Off", "Dim", "Black"), 1)
+                0 -> captionChoice("Size", "subSize", arrayOf("Small", "Medium", "Large", "Extra large", "Largest"), (0..4).map { it }, Core.cfg.subSize)
+                1 -> captionChoice("Text color", "subColor", arrayOf("White", "Yellow", "Cyan", "Green", "Magenta"),
+                    listOf("#FFFFFF", "#FFFF00", "#00FFFF", "#00FF00", "#FF00FF"), Core.cfg.subColor)
+                2 -> captionChoice("Background", "subBackground", arrayOf("None", "Semi-transparent", "Black"), listOf("none", "semi", "solid"), Core.cfg.subBackground)
+                3 -> captionChoice("Outline", "subOutline", arrayOf("None", "Shadow", "Outline"), listOf("none", "shadow", "outline"), Core.cfg.subOutline)
                 else -> {
-                    playerPrefs.edit().remove("captionSize").remove("captionColor").remove("captionBackground").apply()
+                    Core.cfg.update(org.json.JSONObject().put("subSize", 1).put("subColor", "#FFFFFF").put("subBackground", "semi").put("subOutline", "shadow"))
                     applyCaptionStyle()
                 }
             }
         }.setNegativeButton("Close", null).show()
     }
 
-    private fun captionChoice(title: String, key: String, labels: Array<String>, fallback: Int) {
-        choose(title, labels, preferenceIndex(key, fallback, labels.size)) {
-            playerPrefs.edit().putInt(key, it).apply()
+    /** Subtitle style lives in the shared settings (Settings > Player > Subtitles), so all three players match. */
+    private fun captionChoice(title: String, key: String, labels: Array<String>, values: List<Any>, current: Any) {
+        choose(title, labels, values.indexOf(current).coerceAtLeast(0)) {
+            Thread { Core.cfg.update(org.json.JSONObject().put(key, values[it])) }.start()
+            when (key) {
+                "subSize" -> Core.cfg.subSize = values[it] as Int
+                "subColor" -> Core.cfg.subColor = values[it] as String
+                "subBackground" -> Core.cfg.subBackground = values[it] as String
+                "subOutline" -> Core.cfg.subOutline = values[it] as String
+            }
             applyCaptionStyle()
         }
     }
 
     private fun applyCaptionStyle() {
         view.subtitleView?.apply {
-            val backgrounds = intArrayOf(Color.TRANSPARENT, 0x80000000.toInt(), Color.BLACK)
+            val c = Core.cfg
+            val background = when (c.subBackground) { "none" -> Color.TRANSPARENT; "solid" -> Color.BLACK; else -> 0x80000000.toInt() }
+            val edge = when (c.subOutline) {
+                "none" -> CaptionStyleCompat.EDGE_TYPE_NONE
+                "outline" -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                else -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+            }
             setApplyEmbeddedStyles(false)
             setApplyEmbeddedFontSizes(false)
-            setStyle(CaptionStyleCompat(
-                captionColors[preferenceIndex("captionColor", 0, captionColors.size)],
-                backgrounds[preferenceIndex("captionBackground", 1, backgrounds.size)],
-                Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, Color.BLACK, null
-            ))
-            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * captionSizes[preferenceIndex("captionSize", 1, captionSizes.size)])
+            setStyle(CaptionStyleCompat(runCatching { Color.parseColor(c.subColor) }.getOrDefault(Color.WHITE), background, Color.TRANSPARENT, edge, Color.BLACK, null))
+            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * Config.SUB_SCALES[c.subSize.coerceIn(0, 4)])
         }
     }
 
@@ -597,6 +606,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun playNext(ended: Boolean = false) {
         save()
+        // Settings > Player > Auto-Play: at the end of an episode, stop instead of starting the next one.
+        if (ended && !Core.cfg.autoplayNext) { finish(); return }
         val key = streamKey
         if (key != null && OnlinePlayback.isEpisode(id)) {
             onlinePlayback.next(id, key, ended)

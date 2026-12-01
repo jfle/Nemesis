@@ -106,7 +106,7 @@ function pageHeader(title, { brand = false, back = '', backLabel = 'Back', actio
 // ---------------------------------------------------------------- state
 let LIB = null; // /api/library
 let pollTimer = null;
-async function loadLibrary() { LIB = await api('/api/library'); return LIB; }
+async function loadLibrary() { LIB = await api('/api/library'); applyInterface(LIB.settings); return LIB; }
 function progressOf(id) { return (LIB && LIB.progress && LIB.progress[id]) || null; }
 function findLocal(id) {
   if (!LIB) return null;
@@ -392,7 +392,7 @@ function vlcIntent(item) {
 // ---------------------------------------------------------------- Home and release calendar
 route(/^\/home$/, async () => {
   window.titleSource = 'home';
-  $('#app').innerHTML = `${pageHeader('Home', { brand: true, action: `<a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a>` })}
+  $('#app').innerHTML = `${pageHeader(t('NAV_HOME'), { brand: true, action: `<a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a>` })}
     <div class="page"><div id="home-feature"></div><div id="home-setup"></div><div id="home-continue"></div><section class="home-discover"><div class="section-heading">
       <h2>Discover</h2><a class="inline-action" href="#/discover">Explore catalogs${ICON.chev}</a>
     </div><div id="home-rows"><p class="muted">Loading titles…</p></div></section></div>`;
@@ -405,7 +405,7 @@ route(/^\/home$/, async () => {
     }).catch(() => {}),
     api('/api/continue').then(({ items }) => {
       if (continuation.isConnected && items.length) continuation.innerHTML =
-        `<section class="rowline"><h2>Continue watching</h2><div class="scroller">${items.map(contCard).join('')}</div></section>`;
+        `<section class="rowline"><h2>${t('CONTINUE_WATCHING')}</h2><div class="scroller">${items.map(contCard).join('')}</div></section>`;
     }).catch(() => {}),
     api('/api/discover').then(({ rows }) => {
       if (!discovery.isConnected) return;
@@ -724,13 +724,15 @@ route(/^\/search$/, async () => {
 
 function posterCard(m) {
   const local = LIB && LIB.library.some((x) => x.id === m.id);
-  return `<a class="poster" href="#/title/${m.type}/${m.id}" aria-label="${esc(m.name)}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(m.name)}</div>${m.rating ? `<span class="rate">★ ${esc(m.rating)}</span>` : ''}${local ? `<span class="badge">${ICON.ok}</span>` : ''}</a>`;
+  return `<a class="poster" href="#/title/${m.type}/${m.id}" aria-label="${esc(m.name)}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(m.name)}</div>${m.rating ? `<span class="rate">★ ${esc(m.rating)}</span>` : ''}${local ? `<span class="badge">${ICON.ok}</span>` : ''}<span class="ptitle">${esc(m.name)}</span></a>`;
 }
 
 function contCard(m) {
   const d = m.download || {};
   const mark = d.state === 'downloaded' ? `<span class="badge">${ICON.ok}</span>` : ['downloading', 'queued'].includes(d.state) ? `<span class="badge dl">${ICON.down}</span>` : '';
-  return `<a class="poster cont" href="#/title/${m.type}/${m.id}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="cap"><b>${esc(m.name)}</b><span>${esc([m.label, m.epTitle].filter(Boolean).join(" · "))}</span></div>${mark}${m.pct ? `<div class="prog"><i style="width:${m.pct}%"></i></div>` : ''}</a>`;
+  // Like Stremio: choosing a Continue watching item plays it (resumes); hold OK or press Menu for details.
+  const playId = m.type === 'series' ? (m.next || '') : m.id;
+  return `<a class="poster cont" href="#/title/${m.type}/${m.id}" data-cw-play="${esc(playId)}" data-cw-type="${m.type}" data-cw-local="${d.state === 'downloaded' ? 1 : 0}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="cap"><b>${esc(m.name)}</b><span>${esc([m.label, m.epTitle].filter(Boolean).join(" · "))}</span></div>${mark}${m.pct ? `<div class="prog"><i style="width:${m.pct}%"></i></div>` : ''}</a>`;
 }
 
 async function runSearch(q) {
@@ -741,7 +743,7 @@ async function runSearch(q) {
     if (!lastQuery) {
       const [{ rows }, cont] = await Promise.all([api('/api/discover'), api('/api/continue').catch(() => ({ items: [] }))]);
       if (!rows.length) throw new Error('offline');
-      const contRow = cont.items.length ? `<div class="rowline"><h3>Continue watching</h3><div class="scroller">${cont.items.map(contCard).join('')}</div></div>` : '';
+      const contRow = cont.items.length ? `<div class="rowline"><h3>${t('CONTINUE_WATCHING')}</h3><div class="scroller">${cont.items.map(contCard).join('')}</div></div>` : '';
       box.innerHTML = contRow + rows.map((r) => `<div class="rowline"><h3>${esc(r.title)}</h3><div class="scroller">${r.items.map(posterCard).join('')}</div></div>`).join('');
     } else {
       const { results } = await api(`/api/search?q=${encodeURIComponent(lastQuery)}`);
@@ -794,7 +796,7 @@ function drawLibrary() {
     ${filterSelect('libtype', 'Type', [['all', 'All'], ['movie', 'Movies'], ['series', 'Series']], LIBF.type)}
     ${filterSelect('libsort', 'Sort by', [['recent', 'Recent'], ['last-watched', 'Last watched'], ['az', 'A–Z'], ['za', 'Z–A'],
       ['most-watched', 'Most watched'], ['watched', 'Watched first'], ['not-watched', 'Unwatched first']], LIBF.sort)}
-    </div>${cont.length && LIBF.filter === 'all' ? `<div class="rowline"><h3>Continue watching</h3><div class="scroller">${cont.map((m) => contCard({ ...m, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join('')}</div></div>` : ''}
+    </div>${cont.length && LIBF.filter === 'all' ? `<div class="rowline"><h3>${t('CONTINUE_WATCHING')}</h3><div class="scroller">${cont.map((m) => contCard({ ...m, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join('')}</div></div>` : ''}
     <div class="lib-heading"><h2>Saved titles</h2><span>${list.length} ${list.length === 1 ? "title" : "titles"}</span></div>
     <div class="chips" aria-label="Library filters">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${LIBF.filter === k}">${l}<span>${counts[k]}</span></button>`).join('')}
     </div>
@@ -907,7 +909,7 @@ function drawTitle(T) {
       ${T.type === 'movie' ? `<button class="btn grey" data-library-action="${T.watch?.status === 'watched' ? 'unwatched' : 'watched'}">Mark ${T.watch?.status === 'watched' ? 'unwatched' : 'watched'}</button>` : ''}
       ${T.canDismiss ? '<button class="btn grey" data-library-action="dismiss">Dismiss from Continue Watching</button>' : ''}</div>`;
   }
-  if (APP && T.online && T.type === 'movie') html += `<button class="btn blue" data-play-online="${T.id}">${ICON.play} Play now</button><button class="btn grey" data-choose-online="${T.id}">Choose stream</button>`;
+  if (APP && T.online && T.type === 'movie') html += `<button class="btn blue" data-play-online="${T.id}">${ICON.play} ${t('PLAY_NOW')}</button><button class="btn grey" data-choose-online="${T.id}">${t('CHOOSE_STREAM')}</button>`;
 
 
   if (T.type === 'movie') {
@@ -949,7 +951,7 @@ function drawTitle(T) {
           <${playable ? `a href="#/play/${e.id}"` : 'div'} class="thumb">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ''}${playable ? `<div class="play"><span>${ICON.play}</span></div>` : ''}${p && p.dur ? `<div class="prog"><i style="width:${Math.min(100, (p.pos / p.dur) * 100)}%"></i></div>` : ''}</${playable ? 'a' : 'div'}>
           <div class="t"><b>${e.episode}. ${esc(e.title)}</b><span class="muted small">${T.upNext === e.id ? '<span class="tag next">UP NEXT</span> ' : ''}${e.watched ? `<span class="tag seen">${ICON.ok} Watched</span> ` : e.pct ? `<span class="tag">${e.pct}% watched</span> ` : ''}${e.upcoming ? `Coming ${esc((e.released || '').slice(0, 10))}` : playable ? fmt(e.download.size) : ''}</span><div class="o">${esc(e.overview)}</div></div>
           ${!e.upcoming ? `<span class="episode-actions">
-            ${APP && T.online ? `<button class="btn grey" data-play-online="${e.id}">Play now</button><button class="btn grey" data-choose-online="${e.id}">Choose stream</button>` : ''}
+            ${APP && T.online ? `<button class="btn grey" data-play-online="${e.id}">${t('PLAY_NOW')}</button><button class="btn grey" data-choose-online="${e.id}">${t('CHOOSE_STREAM')}</button>` : ''}
             ${LIB?.settings.signedIn ? `<button class="linkbtn" data-watch-episode="${e.id}" data-watched="${e.watched === true}">Mark ${e.watched ? 'unwatched' : 'watched'}</button>` : ''}
             </span>` : ''}
           ${e.upcoming ? '<span class="dl"></span>' : `<button class="epdl" aria-label="Download options for ${esc(e.title)}" data-ep="${e.id}" data-state="${e.download.state}" data-job="${e.download.jobId || ''}">${dlIcon(e.download)}</button>`}
@@ -1138,9 +1140,9 @@ route(/^\/settings$/, async () => {
 function audioLanguageField(settings, inSettings = false) {
   const options = Object.entries(settings.audioOptions || { eng: 'English', ell: 'Greek' });
   if (inSettings) return `<label class="r audio-setting setting-select">
-    <span class="grow"><b>Audio language</b><small>${settings.audioLanguage && settings.audioLanguage !== 'eng'
-      ? `Downloads require ${esc(settings.audioOptions?.[settings.audioLanguage] || settings.audioLanguage)} or English audio.`
-      : 'Downloads require a labeled English audio track.'}</small></span>
+    <span class="grow"><b>${t('AUDIO_LANGUAGE')}</b><small>${settings.audioLanguage && settings.audioLanguage !== 'eng'
+      ? esc(t('AUDIO_REQUIRE_OR', { lang: settings.audioOptions?.[settings.audioLanguage] || settings.audioLanguage }))
+      : esc(t('AUDIO_REQUIRE', { lang: t('LANG_eng') }))}</small></span>
     <select id="audio-language" aria-label="Audio language">${options.map(([key, label]) =>
       `<option value="${esc(key)}"${key === (settings.audioLanguage || 'eng') ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>
     </label>`;
@@ -1173,100 +1175,125 @@ function bindAudioLanguage(settings) {
   };
 }
 
+let settingsTab = 'general';
+
+/** Stremio-style Settings: General · Player · Streaming · Downloads · Integrations · About. */
 function drawSettings() {
   const restore = navigation.remember($('#app'));
   const s = LIB.settings;
-  const q = [['auto', 'Best for this device', s.deviceCaps ? `Recommended · ${s.deviceCaps}` : 'Recommended · picks the resolution that fills your screen, digital sources whose subtitles fit'], ['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
-  $('#app').innerHTML = `${pageHeader('Settings', { brand: true, detail: APP ? `Version ${window.Android.version()}` : '' })}<div class="page settings-grid">
-    <section class="settings-section settings-playback"><h2 class="section-title">Playback</h2>
-    <div class="set">
-      ${APP ? `<label class="r setting-select"><span class="grow"><b>Default player</b><small>Used for downloaded videos and Play now.</small></span>
-        <select id="default-player" aria-label="Default player">${[['media3', 'Media3 (ExoPlayer, Stremio’s player)'], ['vlc', 'VLC (built-in)'], ['mpv', 'mpv (as in Stremio)'], ['external', 'External player'], ['ask', 'Ask every time']]
-          .map(([key, label]) => `<option value="${key}"${key === (s.player || 'media3') ? ' selected' : ''}>${label}</option>`).join('')}</select>
-        </label>` : ''}
-      ${audioLanguageField(s, true)}
-      ${APP ? `<label class="r setting-select"><span class="grow"><b>Seek interval</b><small>Used by rewind and fast forward.</small></span>
-        <select id="seek-interval" aria-label="Seek interval">${[1, 2, 5, 10, 15, 20, 30].map((n) => `<option value="${n}"${n === (s.seekSeconds || 10) ? ' selected' : ''}>${n} ${n === 1 ? 'second' : 'seconds'}</option>`).join('')}</select></label>
-        <button class="r setting-action" data-t="progressiveSeek" aria-pressed="${s.progressiveSeek !== false}"><span class="grow"><b>Progressive seeking</b><small>Holding rewind or fast forward increases the jump.</small></span><span class="switch ${s.progressiveSeek !== false ? 'on' : ''}"></span></button>
-        <label class="r setting-select"><span class="grow"><b>Skip opening credits</b><small>Detects the opening (the producers' and actors' names) of series episodes and skips it. Uses community timestamps and, for your downloads, the sound of other episodes in the season.</small></span>
-        <select id="intro-skip" aria-label="Skip opening credits">${[['auto', 'Skip automatically'], ['button', 'Show a Skip button'], ['off', 'Off']].map(([key, label]) => `<option value="${key}"${key === (s.introSkip || 'auto') ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
-        <button class="r setting-action" data-t="autoOnlineSubs" aria-pressed="${s.autoOnlineSubs !== false}"><span class="grow"><b>Automatically select online subtitles</b><small>Try a subtitle from your add-ons in your preferred languages.</small></span><span class="switch ${s.autoOnlineSubs !== false ? 'on' : ''}"></span></button>
-        <button class="r setting-action" data-t="playerFallback" aria-pressed="${s.playerFallback !== false}"><span class="grow"><b>Try another player if one fails</b><small>If a stream or file won’t play, it reopens at the same spot in the next player: Media3, then VLC, as Stremio does.</small></span><span class="switch ${s.playerFallback !== false ? 'on' : ''}"></span></button>
-        <button class="r setting-action" data-t="matchFrameRate" aria-pressed="${s.matchFrameRate !== false}"><span class="grow"><b>Match frame rate</b><small>Switches the TV to the film’s frame rate (24, 25, 50 Hz…) so camera pans don’t judder. The screen may go dark for a second.</small></span><span class="switch ${s.matchFrameRate !== false ? 'on' : ''}"></span></button>
-        <button class="r setting-action" data-t="passthrough" aria-pressed="${!!s.passthrough}"><span class="grow"><b>Audio passthrough</b><small>Sends Dolby Digital, Dolby Digital Plus and DTS untouched to a soundbar or receiver. Turn off if you hear nothing.</small></span><span class="switch ${s.passthrough ? 'on' : ''}"></span></button>
-        <button class="r setting-action" data-t="stremioProgressSync" aria-pressed="${s.stremioProgressSync !== false}"><span class="grow"><b>Sync watch progress with Stremio</b><small>Resume where you stopped in Stremio or on another device, and keep Stremio’s Continue Watching up to date.</small></span><span class="switch ${s.stremioProgressSync !== false ? 'on' : ''}"></span></button>` : ''}
-    </div>
-    </section><section class="settings-section"><h2 class="section-title">Downloads</h2>
-    <div class="set">
-      <button class="r" data-t="smartDownloads"><span class="grow"><b>Smart Downloads</b><small>Finish an episode and the next one downloads automatically.</small></span><span class="switch ${s.smartDownloads ? 'on' : ''}"></span></button>
-      <button class="r" data-t="deleteWatched"><span class="grow"><b>Delete watched episodes</b><small>Free up space once you finish an episode.</small></span><span class="switch ${s.deleteWatched ? 'on' : ''}"></span></button>
-      <button class="r" data-t="preferCompatible"><span class="grow"><b>Prefer compatible files</b><small>Only pick what this device decodes in hardware: avoids AV1, Dolby Vision-only, HDR on an SDR screen and DTS when there is no decoder for them.</small></span><span class="switch ${s.preferCompatible ? 'on' : ''}"></span></button>
-    </div>
-    </section><section class="settings-section"><h2 class="section-title">Download quality</h2><p class="muted" style="margin:0 0 8px">Streaming always uses the best quality this device can show.</p>
-    <div class="set">${q.map(([v, t, d]) => `<button class="r" data-q="${v}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div>
-    </section><section class="settings-section"><h2 class="section-title">Notifications</h2>
-    <div class="set"><button class="r setting-action" data-t="episodeAlerts"><span class="grow"><b>New episode alerts</b><small>Notify me when an episode from a saved series is released.</small></span><span class="switch ${s.episodeAlerts ? 'on' : ''}"></span></button>
-      ${APP && window.Android.canRequestNotifications?.() ? `<button class="r setting-action" data-notifications><span class="grow"><b>Enable download notifications</b><small>See download progress in Android notifications.</small></span>${ICON.chev}</button>` : ''}
-    </div>
-    </section><section class="settings-section"><h2 class="section-title">Sources & subtitles</h2>
-    <div class="set">
-      <a class="r" href="#/sources"><span class="grow"><b>Stremio account & sources</b><small>${s.signedIn ? `Signed in as ${esc(s.stremioEmail)} · addons sync automatically` : s.hasSources ? 'Using manual links · sign in with Stremio to import your addons' : '⚠ Sign in with Stremio to import your addons'}</small></span>${ICON.chev}</a>
-      <a class="r" href="#/ai"><span class="grow"><b>AI subtitles</b><small>Translate on this tablet with your local model, API keys or accounts — no Pi needed</small></span>${ICON.chev}</a>
-    </div>
-    </section><section class="settings-section"><h2 class="section-title">Storage</h2>
-    <div class="set"><div class="r"><span class="grow"><b>Download location</b><small>${esc(LIB.downloadDir)}${LIB.disk ? ` · ${fmt(LIB.disk.free)} free` : ''}</small></span></div></div>
-    </section><section class="settings-section"><h2 class="section-title">Application</h2>
-      <div class="set"><a class="r" href="#/about"><span class="grow"><b>About StremiOffline</b><small>Version, build and release notes</small></span>${ICON.chev}</a>
-      ${APP ? `<button class="r setting-action" id="check-update"><span class="grow"><b>Check for updates</b><small>Download and install the latest release from GitHub.</small></span>${ICON.chev}</button>
-        <label class="r setting-select"><span class="grow"><b>GitHub token for updates</b><small>Only needed while the StremiOffline repository is private: a fine-grained token with read-only access to its contents. Stored on this device only; leave empty to remove.</small></span>
-        <input id="update-token" type="password" autocomplete="off" aria-label="GitHub token for updates" placeholder="${s.hasUpdateToken ? 'Saved' : 'github_pat_…'}"></label>
-        <button class="r setting-action" data-t="autoUpdate" aria-pressed="${s.autoUpdate !== false}"><span class="grow"><b>Tell me about new versions</b><small>Checks GitHub when the app opens and offers the update.</small></span><span class="switch ${s.autoUpdate !== false ? 'on' : ''}"></span></button>` : ''}</div>
-    </section>
-  </div>`;
+  const sw = (k, title, desc, defaultOn) => {
+    const on = defaultOn ? s[k] !== false : !!s[k];
+    return `<button class="r setting-action" data-t="${k}" aria-pressed="${on}"><span class="grow"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span><span class="switch ${on ? 'on' : ''}"></span></button>`;
+  };
+  const sel = (k, title, desc, options, value, numeric = false) => `<label class="r setting-select"><span class="grow"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span>
+    <select data-cfg="${k}"${numeric ? ' data-num="1"' : ''} aria-label="${esc(title)}">${options.map(([v, label]) => `<option value="${esc(String(v))}"${String(v) === String(value) ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select></label>`;
+  const link = (href, title, desc) => `<a class="r" href="${href}"><span class="grow"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span>${ICON.chev}</a>`;
+  const group = (title, rows) => `<section class="settings-section"><h2 class="section-title">${title}</h2><div class="set">${rows.join('')}</div></section>`;
+  const secs = (n) => n === 1 ? t('SECOND') : t('SECONDS', { n });
+  const tabs = [['general', 'SETTINGS_NAV_GENERAL'], ['player', 'SETTINGS_NAV_PLAYER'], ['streaming', 'SETTINGS_NAV_STREAMING'], ['downloads', 'SETTINGS_NAV_OFFLINE'], ['integrations', 'SETTINGS_NAV_INTEGRATIONS'], ['about', 'SETTINGS_ABOUT']];
+  const subPreview = () => {
+    const bg = { none: 'transparent', semi: 'rgba(0,0,0,.6)', solid: '#000' }[s.subBackground || 'semi'];
+    const edge = { none: 'none', shadow: '2px 2px 3px #000', outline: '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000' }[s.subOutline || 'shadow'];
+    const size = [0.85, 1.15, 1.4, 1.7, 2][s.subSize ?? 1];
+    return `<div class="r sub-preview-row"><span class="grow"><b>${t('SETTINGS_SUBTITLES_PREVIEW')}</b><small>${t('SETTINGS_SUBTITLES_ALL_PLAYERS')}</small></span></div>
+      <div class="sub-preview" aria-hidden="true"><span style="color:${esc(s.subColor || '#FFFFFF')};background:${bg};text-shadow:${edge};font-size:${(1.1 * size).toFixed(2)}rem">${esc(t('SETTINGS_SUBTITLES_PREVIEW_TEXT'))}</span></div>`;
+  };
+  const q = [['auto', 'Best for this device', s.deviceCaps ? `Recommended · ${s.deviceCaps}` : 'Recommended · picks the resolution that fills your screen'], ['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
+  let body = '';
+  if (settingsTab === 'general') body = [
+    group(t('SETTINGS_GROUP_LANGUAGE_DISPLAY'), [
+      sel('uiLanguage', t('SETTINGS_INTERFACE_LANGUAGE'), '', Object.entries(UI_LANGUAGE_NAMES), s.uiLanguage || 'en'),
+      sel('uiZoom', t('SETTINGS_UI_ZOOM'), t('SETTINGS_UI_ZOOM_DESC'), [[90, '90%'], [100, '100%'], [115, '115%'], [130, '130%']], s.uiZoom || 100, true),
+      sw('showTitles', t('SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS'), '', false),
+      sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
+    ]),
+    group(t('SETTINGS_ACCOUNT'), [link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? `${esc(s.stremioEmail)}` : s.hasSources ? 'Manual links' : '⚠ Sign in with Stremio to import your addons')]),
+  ].join('');
+  else if (settingsTab === 'player') body = [
+    group(t('SETTINGS_SECTION_SUBTITLES'), [
+      link('#/sources', t('SETTINGS_SUBTITLES_LANGUAGE'), (s.subtitleLangs || []).map((code) => (I18N[UI_LANG][`LANG_${code}`] || I18N.en[`LANG_${code}`] || code)).join(', ')),
+      sw('autoOnlineSubs', t('SETTINGS_SUBTITLES_AUTO_SELECT'), t('SETTINGS_SUBTITLES_AUTO_DESC'), true),
+      sel('subSize', t('SETTINGS_SUBTITLES_SIZE'), '', [[0, t('SIZE_SMALL')], [1, t('SIZE_MEDIUM')], [2, t('SIZE_LARGE')], [3, t('SIZE_XL')], [4, t('SIZE_XXL')]], s.subSize ?? 1, true),
+      sel('subColor', t('SETTINGS_SUBTITLES_COLOR'), '', [['#FFFFFF', t('SETTINGS_SUBTITLES_COLOR_WHITE')], ['#FFFF00', t('SETTINGS_SUBTITLES_COLOR_YELLOW')], ['#00FFFF', t('SETTINGS_SUBTITLES_COLOR_CYAN')], ['#00FF00', t('SETTINGS_SUBTITLES_COLOR_GREEN')], ['#FF00FF', t('SETTINGS_SUBTITLES_COLOR_MAGENTA')]], s.subColor || '#FFFFFF'),
+      sel('subBackground', t('SETTINGS_SUBTITLES_BACKGROUND'), '', [['none', t('BG_NONE')], ['semi', t('BG_SEMI')], ['solid', t('BG_SOLID')]], s.subBackground || 'semi'),
+      sel('subOutline', t('SETTINGS_SUBTITLES_EDGES'), '', [['none', t('EDGE_NONE')], ['shadow', t('SETTINGS_SUBTITLES_EDGES_SHADOW')], ['outline', t('EDGE_OUTLINE')]], s.subOutline || 'shadow'),
+      subPreview(),
+      link('#/ai', t('SETTINGS_AI_SUBS'), t('SETTINGS_AI_SUBS_DESC')),
+    ]),
+    group(t('SETTINGS_SECTION_AUDIO'), [audioLanguageField(s, true), sw('passthrough', t('SETTINGS_AUDIO_PASSTHROUGH'), t('SETTINGS_PASSTHROUGH_DESC'), false)]),
+    group(t('SETTINGS_SECTION_CONTROLS'), [
+      sel('seekSeconds', t('SETTINGS_REWIND_FAST_FORWARD_DURATION'), t('SETTINGS_SEEK_DESC'), [1, 2, 5, 10, 15, 20, 30].map((n) => [n, secs(n)]), s.seekSeconds || 10, true),
+      sw('progressiveSeek', t('SETTINGS_PROGRESSIVE_SEEK'), t('SETTINGS_PROGRESSIVE_DESC'), true),
+    ]),
+    group(t('SETTINGS_SECTION_AUTO_PLAY'), [
+      sw('autoplayNext', t('SETTINGS_BINGE'), t('SETTINGS_BINGE_DESC'), true),
+      sel('nextPopup', t('SETTINGS_NEXT_VIDEO_POPUP_DURATION'), t('SETTINGS_NEXT_POPUP_DESC'), [[0, t('OFF')], [10, secs(10)], [15, secs(15)], [20, secs(20)], [30, secs(30)]], s.nextPopup ?? 15, true),
+      sel('introSkip', t('SETTINGS_INTRO_SKIP'), '', [['auto', t('INTRO_AUTO')], ['button', t('INTRO_BUTTON')], ['off', t('OFF')]], s.introSkip || 'auto'),
+    ]),
+    group(t('SETTINGS_SECTION_ADVANCED'), [
+      sel('player', t('SETTINGS_DEFAULT_PLAYER'), '', [['media3', t('PLAYER_MEDIA3')], ['mpv', t('PLAYER_MPV')], ['vlc', t('PLAYER_VLC')], ['external', t('PLAYER_EXTERNAL')]], s.player || 'media3'),
+      sw('playerFallback', t('SETTINGS_FALLBACK'), t('SETTINGS_FALLBACK_DESC'), true),
+      sw('matchFrameRate', t('SETTINGS_FRAME_RATE'), t('SETTINGS_FRAME_RATE_DESC'), true),
+    ]),
+  ].join('');
+  else if (settingsTab === 'streaming') body = [
+    group(t('SETTINGS_NAV_STREAMING'), [
+      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? 'Addons sync automatically' : 'Sign in with Stremio to import your addons'),
+      sw('stremioProgressSync', t('SETTINGS_SYNC_PROGRESS'), t('SETTINGS_SYNC_PROGRESS_DESC'), true),
+    ]),
+  ].join('');
+  else if (settingsTab === 'downloads') body = [
+    group(t('SETTINGS_NAV_OFFLINE'), [
+      sw('smartDownloads', 'Smart Downloads', 'Finish an episode and the next one downloads automatically.', false),
+      sw('deleteWatched', 'Delete watched episodes', 'Free up space once you finish an episode.', false),
+      sw('preferCompatible', 'Prefer compatible files', 'Only pick what this device decodes in hardware.', false),
+      `<div class="r"><span class="grow"><b>${t('SETTINGS_STORAGE')}</b><small>${esc(LIB.downloadDir)}${LIB.disk ? ` · ${fmt(LIB.disk.free)} free` : ''}</small></span></div>`,
+      APP && window.Android.canRequestNotifications?.() ? `<button class="r setting-action" data-notifications><span class="grow"><b>Enable download notifications</b><small>See download progress in Android notifications.</small></span>${ICON.chev}</button>` : '',
+    ]),
+    `<section class="settings-section"><h2 class="section-title">${t('SETTINGS_DOWNLOAD_QUALITY')}</h2><div class="set">${q.map(([v, ti, d]) => `<button class="r" data-q="${v}"><span class="grow"><b>${ti}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div></section>`,
+  ].join('');
+  else if (settingsTab === 'integrations') body = [
+    group(t('SETTINGS_NAV_INTEGRATIONS'), [sw('episodeAlerts', t('SETTINGS_NEW_EPISODES'), t('SETTINGS_NEW_EPISODES_DESC'), false)]),
+  ].join('');
+  else body = [
+    group(t('SETTINGS_ABOUT'), [
+      link('#/about', t('SETTINGS_ABOUT_APP'), t('SETTINGS_ABOUT_DESC')),
+      APP ? `<button class="r setting-action" id="check-update"><span class="grow"><b>${t('SETTINGS_CHECK_UPDATES')}</b><small>${t('SETTINGS_CHECK_UPDATES_DESC')}</small></span>${ICON.chev}</button>` : '',
+      APP ? `<label class="r setting-select"><span class="grow"><b>GitHub token for updates</b><small>Only needed while the StremiOffline repository is private: a fine-grained token with read-only access to its contents. Stored on this device only; leave empty to remove.</small></span>
+        <input id="update-token" type="password" autocomplete="off" aria-label="GitHub token for updates" placeholder="${s.hasUpdateToken ? 'Saved' : 'github_pat_…'}"></label>` : '',
+      APP ? sw('autoUpdate', t('SETTINGS_AUTO_UPDATE'), t('SETTINGS_AUTO_UPDATE_DESC'), true) : '',
+    ]),
+  ].join('');
+  $('#app').innerHTML = `${pageHeader(t('SETTINGS_LABEL'), { brand: true, detail: APP ? `${t('SETTINGS_VERSION')} ${window.Android.version()}` : '' })}
+    <div class="page settings-page"><nav class="settings-tabs" aria-label="${esc(t('SETTINGS_LABEL'))}">${tabs.map(([k, label]) =>
+      `<button class="settings-tab${k === settingsTab ? ' on' : ''}" data-settings-tab="${k}" aria-current="${k === settingsTab ? 'page' : 'false'}">${t(label)}</button>`).join('')}</nav>
+    <div class="settings-grid">${body}</div></div>`;
   restore();
+  document.querySelectorAll('[data-settings-tab]').forEach((b) => {
+    b.onclick = () => { settingsTab = b.dataset.settingsTab; drawSettings(); $(`[data-settings-tab="${settingsTab}"]`)?.focus(); };
+  });
   bindAudioLanguage(s);
-  const playerSelect = $('#default-player');
-  if (playerSelect) playerSelect.onchange = async () => {
-    playerSelect.disabled = true;
-    try {
-      const saved = await api('/api/config', { player: playerSelect.value });
-      s.player = saved.player;
-      toast('Default player saved');
-    } catch (error) {
-      playerSelect.value = s.player || 'media3';
-      toast(error.message);
-    } finally {
-      playerSelect.disabled = false;
-    }
-  };
-  const seekSelect = $('#seek-interval');
-  if (seekSelect) seekSelect.onchange = async () => {
-    seekSelect.disabled = true;
-    try {
-      const saved = await api('/api/config', { seekSeconds: Number(seekSelect.value) });
-      s.seekSeconds = saved.seekSeconds;
-      toast('Seek interval saved');
-    } catch (error) {
-      seekSelect.value = s.seekSeconds || 10;
-      toast(error.message);
-    } finally {
-      seekSelect.disabled = false;
-    }
-  };
-  const introSelect = $('#intro-skip');
-  if (introSelect) introSelect.onchange = async () => {
-    introSelect.disabled = true;
-    try {
-      const saved = await api('/api/config', { introSkip: introSelect.value });
-      s.introSkip = saved.introSkip;
-      toast('Opening credits setting saved');
-    } catch (error) {
-      introSelect.value = s.introSkip || 'auto';
-      toast(error.message);
-    } finally {
-      introSelect.disabled = false;
-    }
-  };
+  document.querySelectorAll('select[data-cfg]').forEach((select) => {
+    select.onchange = async () => {
+      const key = select.dataset.cfg;
+      const value = select.dataset.num ? Number(select.value) : select.value;
+      select.disabled = true;
+      try {
+        const saved = await api('/api/config', { [key]: value });
+        Object.assign(s, saved);
+        if (['uiLanguage', 'uiZoom', 'subSize', 'subColor', 'subBackground', 'subOutline'].includes(key)) {
+          applyInterface(s);
+          drawSettings();
+          $(`select[data-cfg="${key}"]`)?.focus();
+        }
+        toast(t('TOAST_SAVED'));
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        select.disabled = false;
+      }
+    };
+  });
   const tokenInput = $('#update-token');
   if (tokenInput) tokenInput.onchange = async () => {
     try {
@@ -1290,12 +1317,14 @@ function drawSettings() {
   document.querySelectorAll('[data-t]').forEach((b) => {
     b.onclick = async () => {
       const k = b.dataset.t;
-      const enabled = !LIB.settings[k];
+      const defaultOn = ['autoOnlineSubs', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'stremioProgressSync', 'autoUpdate'].includes(k);
+      const enabled = defaultOn ? LIB.settings[k] === false : !LIB.settings[k];
       try {
         await api('/api/config', { [k]: enabled });
         if (k === 'episodeAlerts' && enabled && APP && window.Android.canRequestNotifications?.()) window.Android.requestNotifications();
         await loadLibrary();
         drawSettings();
+        $(`[data-t="${k}"]`)?.focus();
       } catch (e) { toast(e.message); }
     };
   });
@@ -1587,3 +1616,57 @@ if (APP) setTimeout(async () => {
     }
   } catch { /* offline: try next time */ }
 }, 5000);
+
+// ---------------------------------------------------------------- Direct play (Stremio-style)
+function playDirect(type, id, local) {
+  if (!APP || !id) return false;
+  if (local) { window.Android.play(id); return true; }
+  playOnline(type, id);
+  return true;
+}
+
+document.addEventListener('click', (event) => {
+  const card = event.target.closest('[data-cw-play]');
+  if (!card || !card.dataset.cwPlay || !APP) return;
+  event.preventDefault();
+  playDirect(card.dataset.cwType, card.dataset.cwPlay, card.dataset.cwLocal === '1');
+}, true);
+
+// Touch: a long press on a Continue watching item opens its details.
+document.addEventListener('contextmenu', (event) => {
+  const card = event.target.closest('[data-cw-play]');
+  if (!card) return;
+  event.preventDefault();
+  location.hash = card.getAttribute('href');
+});
+
+let cwHold = null;
+document.addEventListener('keydown', (event) => {
+  const card = document.activeElement?.closest?.('.poster');
+  if (!card) return;
+  const href = card.getAttribute('href') || '';
+  const m = href.match(/^#\/title\/(movie|series)\/(tt\d+)/);
+  if (!m) return;
+  // Continue watching: a short press of OK plays, holding OK (or the Menu key) opens the details page.
+  if (card.dataset.cwPlay && event.key === 'Enter') {
+    event.preventDefault();
+    if (!event.repeat && !cwHold) cwHold = { card, held: false, timer: setTimeout(() => { if (cwHold) { cwHold.held = true; location.hash = href; } }, 600) };
+    return;
+  }
+  if (card.dataset.cwPlay && event.key === 'ContextMenu') { event.preventDefault(); location.hash = href; return; }
+  // The remote's Play button plays straight from any poster (series open their episode list).
+  if (['MediaPlayPause', 'MediaPlay'].includes(event.key)) {
+    event.preventDefault();
+    if (card.dataset.cwPlay) playDirect(card.dataset.cwType, card.dataset.cwPlay, card.dataset.cwLocal === '1');
+    else if (m[1] === 'movie') playDirect('movie', m[2], false);
+    else location.hash = href;
+  }
+});
+document.addEventListener('keyup', (event) => {
+  if (event.key !== 'Enter' || !cwHold) return;
+  const { card, held, timer } = cwHold;
+  clearTimeout(timer);
+  cwHold = null;
+  event.preventDefault();
+  if (!held) playDirect(card.dataset.cwType, card.dataset.cwPlay, card.dataset.cwLocal === '1');
+});

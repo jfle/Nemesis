@@ -258,6 +258,23 @@ class MpvPlayerActivity : AppCompatActivity() {
         })
     }
 
+    /** Settings > Player > Subtitles (size, colour, background, outline), the same in all three players. */
+    private fun applySubtitleStyle() {
+        val c = Core.cfg
+        m.setOptionString("sub-scale", "%.2f".format(Locale.ROOT, 0.6f * Config.SUB_SCALES[c.subSize.coerceIn(0, 4)] / 1.15f))
+        m.setOptionString("sub-color", c.subColor)
+        when (c.subBackground) {
+            "none" -> m.setOptionString("sub-border-style", "outline-and-shadow")
+            else -> { m.setOptionString("sub-border-style", "background-box"); m.setOptionString("sub-back-color", if (c.subBackground == "solid") "#FF000000" else "#99000000") }
+        }
+        m.setOptionString("sub-border-color", "#000000"); m.setOptionString("sub-shadow-color", "#000000")
+        when (c.subOutline) {
+            "none" -> { m.setOptionString("sub-border-size", "0"); m.setOptionString("sub-shadow-offset", "0") }
+            "outline" -> { m.setOptionString("sub-border-size", "3"); m.setOptionString("sub-shadow-offset", "0") }
+            else -> { m.setOptionString("sub-border-size", "1.5"); m.setOptionString("sub-shadow-offset", "2") }
+        }
+    }
+
     private fun initMpv() {
         mpv = MPVLib.create(applicationContext)
         m.setOptionString("vo", "gpu")
@@ -283,7 +300,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         m.setOptionString("alang", AudioLanguages.allowed(Core.cfg.audioLanguage).joinToString(","))
         m.setOptionString("slang", Core.cfg.subtitleLangs.joinToString(","))
         m.setOptionString("sub-auto", "no")
-        m.setOptionString("sub-scale", "0.6")
+        applySubtitleStyle()
         prepareFonts()
         caBundle()?.let { m.setOptionString("tls-ca-file", it.absolutePath) }
         val extra = mutableListOf<String>()
@@ -390,7 +407,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         lastPosition = duration
         save(false)
         val k = onlineKey
-        if (k != null && OnlinePlayback.isEpisode(id)) onlinePlayback.next(id, k, ended = true) else finish()
+        if (k != null && OnlinePlayback.isEpisode(id) && Core.cfg.autoplayNext) onlinePlayback.next(id, k, ended = true) else finish()
     }
 
     private fun trackList(): List<Track> {

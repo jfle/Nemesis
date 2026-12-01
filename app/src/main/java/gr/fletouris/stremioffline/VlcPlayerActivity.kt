@@ -193,7 +193,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         else resume = Resume.startMs(id)
         showTime(0)
         try {
-            val vlc = LibVLC(this)
+            val vlc = LibVLC(this, subtitleStyleOptions())
             engine = vlc
             val controller = MediaPlayer(vlc)
             player = controller
@@ -260,7 +260,7 @@ class VlcPlayerActivity : AppCompatActivity() {
                         if (duration <= 0) duration = controller.length
                         lastPosition = duration
                         save(false)
-                        if (onlineKey != null && OnlinePlayback.isEpisode(id)) onlinePlayback.next(id, onlineKey, ended = true)
+                        if (onlineKey != null && OnlinePlayback.isEpisode(id) && Core.cfg.autoplayNext) onlinePlayback.next(id, onlineKey, ended = true)
                         else finish()
                     }
                     MediaPlayer.Event.EncounteredError -> {
@@ -291,6 +291,21 @@ class VlcPlayerActivity : AppCompatActivity() {
                 finish()
             }
         }
+    }
+
+    /** Settings > Player > Subtitles (size, colour, background, outline), the same in all three players. */
+    private fun subtitleStyleOptions(): ArrayList<String> {
+        val c = Core.cfg
+        val rgb = runCatching { android.graphics.Color.parseColor(c.subColor) and 0xFFFFFF }.getOrDefault(0xFFFFFF)
+        return arrayListOf(
+            "--sub-text-scale=${(100 * Config.SUB_SCALES[c.subSize.coerceIn(0, 4)] / 1.15f).toInt()}",
+            "--freetype-color=$rgb",
+            "--freetype-background-color=0",
+            "--freetype-background-opacity=${when (c.subBackground) { "none" -> 0; "solid" -> 255; else -> 150 }}",
+            "--freetype-outline-color=0",
+            "--freetype-outline-thickness=${when (c.subOutline) { "none" -> 0; "outline" -> 4; else -> 2 }}",
+            "--freetype-shadow-opacity=${if (c.subOutline == "shadow") 160 else 0}",
+        )
     }
 
     private fun bar() = LinearLayout(this).apply {

@@ -22,6 +22,17 @@ class Config(private val ctx: Context) {
     @Volatile var stremioProgressSync = true
     @Volatile var autoUpdate = true
     @Volatile var mpvRetired = false
+    // 4.0 — Stremio-style settings
+    @Volatile var uiLanguage = "en"          // interface language: "en" or "el"
+    @Volatile var uiZoom = 100               // interface zoom, percent
+    @Volatile var showTitles = false         // show title under catalog items
+    @Volatile var blurUnwatched = false      // blur unwatched episodes image
+    @Volatile var autoplayNext = true        // auto-play next episode
+    @Volatile var nextPopup = 15             // seconds the next-episode notice counts down (0 = off)
+    @Volatile var subSize = 1                // 0 small … 4 largest
+    @Volatile var subColor = "#FFFFFF"
+    @Volatile var subBackground = "semi"     // none | semi | solid
+    @Volatile var subOutline = "shadow"      // none | shadow | outline
     @Volatile var updateToken: String? = null   // read-only GitHub token, only needed while the repository is private
     @Volatile var introSkip = "auto"      // opening credits: "auto" (skip with Undo), "button" or "off"
     @Volatile var audioLanguage = "eng"
@@ -75,6 +86,16 @@ class Config(private val ctx: Context) {
         stremioProgressSync = j.optBoolean("stremioProgressSync", true)
         autoUpdate = j.optBoolean("autoUpdate", true)
         updateToken = j.str("updateToken")
+        uiLanguage = j.optString("uiLanguage", "en").takeIf { it in UI_LANGUAGES } ?: "en"
+        uiZoom = j.optInt("uiZoom", 100).takeIf { it in UI_ZOOMS } ?: 100
+        showTitles = j.optBoolean("showTitles", false)
+        blurUnwatched = j.optBoolean("blurUnwatched", false)
+        autoplayNext = j.optBoolean("autoplayNext", true)
+        nextPopup = j.optInt("nextPopup", 15).takeIf { it in NEXT_POPUPS } ?: 15
+        subSize = j.optInt("subSize", 1).coerceIn(0, 4)
+        subColor = j.optString("subColor", "#FFFFFF").takeIf { it in SUB_COLORS } ?: "#FFFFFF"
+        subBackground = j.optString("subBackground", "semi").takeIf { it in SUB_BACKGROUNDS } ?: "semi"
+        subOutline = j.optString("subOutline", "shadow").takeIf { it in SUB_OUTLINES } ?: "shadow"
         introSkip = j.optString("introSkip", "auto").takeIf { it in setOf("auto", "button", "off") } ?: "auto"
         audioLanguage = AudioLanguages.preference(j.optString("audioLanguage"))
         j.optJSONArray("subtitleLangs")?.let { a -> subtitleLangs = MutableList(a.length()) { a.getString(it) } }
@@ -131,7 +152,10 @@ class Config(private val ctx: Context) {
         put("seekSeconds", seekSeconds)
         put("progressiveSeek", progressiveSeek)
         put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough)
-        put("stremioProgressSync", stremioProgressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired); put("updateToken", updateToken ?: JSONObject.NULL)
+        put("stremioProgressSync", stremioProgressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired);
+        put("uiLanguage", uiLanguage); put("uiZoom", uiZoom); put("showTitles", showTitles); put("blurUnwatched", blurUnwatched)
+        put("autoplayNext", autoplayNext); put("nextPopup", nextPopup)
+        put("subSize", subSize); put("subColor", subColor); put("subBackground", subBackground); put("subOutline", subOutline); put("updateToken", updateToken ?: JSONObject.NULL)
         put("introSkip", introSkip)
         put("episodeAlerts", episodeAlerts)
         put("audioLanguage", audioLanguage)
@@ -182,6 +206,16 @@ class Config(private val ctx: Context) {
         if (p.has("autoUpdate")) autoUpdate = p.optBoolean("autoUpdate", autoUpdate)
         if (p.has("updateToken")) updateToken = p.optString("updateToken").trim().takeIf { it.isNotEmpty() && it != "null" }
         if (p.has("introSkip") && p.optString("introSkip") in setOf("auto", "button", "off")) introSkip = p.optString("introSkip")
+        if (p.has("uiLanguage") && p.optString("uiLanguage") in UI_LANGUAGES) uiLanguage = p.optString("uiLanguage")
+        if (p.has("uiZoom") && p.optInt("uiZoom") in UI_ZOOMS) uiZoom = p.optInt("uiZoom")
+        if (p.has("showTitles")) showTitles = p.optBoolean("showTitles", showTitles)
+        if (p.has("blurUnwatched")) blurUnwatched = p.optBoolean("blurUnwatched", blurUnwatched)
+        if (p.has("autoplayNext")) autoplayNext = p.optBoolean("autoplayNext", autoplayNext)
+        if (p.has("nextPopup") && p.optInt("nextPopup") in NEXT_POPUPS) nextPopup = p.optInt("nextPopup")
+        if (p.has("subSize")) subSize = p.optInt("subSize", subSize).coerceIn(0, 4)
+        if (p.has("subColor") && p.optString("subColor") in SUB_COLORS) subColor = p.optString("subColor")
+        if (p.has("subBackground") && p.optString("subBackground") in SUB_BACKGROUNDS) subBackground = p.optString("subBackground")
+        if (p.has("subOutline") && p.optString("subOutline") in SUB_OUTLINES) subOutline = p.optString("subOutline")
         if (p.has("audioLanguage")) audioLanguage = AudioLanguages.preference(p.optString("audioLanguage"))
         if (p.has("subtitleLangs")) subtitleLangs = list(p.get("subtitleLangs")).map { U.normLang(it) }.filter { it != "und" }.distinct().toMutableList().ifEmpty { mutableListOf("ell") }
         if (p.has("maxSubsPerLang")) maxSubsPerLang = p.optInt("maxSubsPerLang", 2).coerceIn(1, 5)
@@ -192,5 +226,16 @@ class Config(private val ctx: Context) {
         if (p.has("episodeAlerts")) episodeAlerts = p.optBoolean("episodeAlerts")
         if (p.has("deleteWatched")) deleteWatched = p.optBoolean("deleteWatched")
         save()
+    }
+
+    companion object {
+        val UI_LANGUAGES = setOf("en", "el")
+        val UI_ZOOMS = setOf(90, 100, 115, 130)
+        val NEXT_POPUPS = setOf(0, 10, 15, 20, 30)
+        val SUB_COLORS = setOf("#FFFFFF", "#FFFF00", "#00FFFF", "#00FF00", "#FF00FF", "#FF0000", "#0000FF", "#000000")
+        val SUB_BACKGROUNDS = setOf("none", "semi", "solid")
+        val SUB_OUTLINES = setOf("none", "shadow", "outline")
+        /** Text size factor per subSize step (Small … Largest), shared by all three players. */
+        val SUB_SCALES = floatArrayOf(.85f, 1.15f, 1.4f, 1.7f, 2f)
     }
 }
