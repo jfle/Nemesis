@@ -1072,6 +1072,13 @@ async function pickStream(type, id, T) {
 }
 
 // ---------------------------------------------------------------- Player
+// Deep link from the Google TV row, Home Assistant or adb: play without opening the title page.
+route(/^\/launch\/(movie|series)\/(tt\d+(?::\d+:\d+)?)$/, async (type, id) => {
+  location.replace('#/home');
+  const lib = await loadLibrary().catch(() => null);
+  const local = !!lib?.library?.some((t) => t.id === id || (t.episodes || []).some((e) => e.id === id));
+  playDirect(type, id, local);
+});
 route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
   if (APP) { window.Android.play(id); if (history.length > 1) history.back(); else location.replace('#/downloads'); return; }
   await loadLibrary();
@@ -1579,7 +1586,8 @@ window.appResume = () => { if (/^#\/(downloads|settings)$|^#\/title\//.test(loca
 // ---------------------------------------------------------------- boot
 if (APP) document.body.classList.add('app');
 if (!APP && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-render();
+// Apply the interface language and zoom from Settings before the first page is drawn.
+loadLibrary().catch(() => {}).finally(render);
 
 if (APP && window.Android.isTelevision?.()) document.body.classList.add('tv');
 

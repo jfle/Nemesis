@@ -72,13 +72,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openStart(intent: Intent) {
-        val entry = if (intent.getBooleanExtra("calendar", false)) "calendar" else "home"
+        val entry = playLink(intent) ?: if (intent.getBooleanExtra("calendar", false)) "calendar" else "home"
         web.loadUrl("http://127.0.0.1:${Core.PORT}/#/$entry")
+    }
+
+    /** stremioffline://play/<movie|series>/<id> (Google TV row, Home Assistant, adb): start playback straight away. */
+    private fun playLink(intent: Intent): String? {
+        val data = intent.data ?: return null
+        if (data.scheme != "stremioffline" || data.host != "play") return null
+        val id = data.lastPathSegment ?: return null
+        if (!Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) return null
+        val type = data.pathSegments.firstOrNull()?.takeIf { it == "movie" || it == "series" } ?: if (':' in id) "series" else "movie"
+        return "launch/$type/$id"
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("calendar", false)) openStart(intent)
+        setIntent(intent)
+        val link = playLink(intent)
+        if (link != null) web.evaluateJavascript("location.hash = '#/$link'", null)
+        else if (intent.getBooleanExtra("calendar", false)) openStart(intent)
     }
 
     override fun onResume() {

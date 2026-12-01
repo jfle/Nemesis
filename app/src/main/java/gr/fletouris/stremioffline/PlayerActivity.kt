@@ -25,6 +25,8 @@ import androidx.media3.common.text.Cue as MCue
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageButton
+import android.widget.SeekBar
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -58,7 +60,11 @@ class PlayerActivity : AppCompatActivity() {
     private var streamKey: String? = null
     private var nextId: String? = null
     private val onlinePlayback by lazy { OnlinePlayback(this, "media3") }
-    private lateinit var toolbar: LinearLayout
+    private lateinit var ui: StremioChrome
+    private lateinit var play: ImageButton
+    private lateinit var nextIcon: ImageButton
+    private lateinit var progress: SeekBar
+    private var seeking = false
     private lateinit var castControls: LinearLayout
     private var inPip = false
     private var pipRequested = false
@@ -128,47 +134,57 @@ class PlayerActivity : AppCompatActivity() {
             setShowSubtitleButton(false)
             setShowNextButton(false); setShowPreviousButton(false)
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            setControllerAutoShow(true)
-            controllerShowTimeoutMs = 3500
+            useController = false
         }
         root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        toolbar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            setBackgroundColor(0xEE171420.toInt())
+        ui = StremioChrome(this) { finish() }
+        ui.setPlayer("Media3")
+        titleView = ui.title
+        castControls = ui.extras
+        ui.left.addView(ui.icon(R.drawable.ic_player_rewind, "−${Core.cfg.seekSeconds}s") { seekBy(-SeekControls.stepMs) })
+        play = ui.icon(R.drawable.ic_player_pause, tr("Pause", "Παύση"), big = true) { togglePause() }
+        ui.left.addView(play)
+        ui.left.addView(ui.icon(R.drawable.ic_player_forward, "+${Core.cfg.seekSeconds}s") { seekBy(SeekControls.stepMs) })
+        nextIcon = ui.icon(R.drawable.ic_player_next, tr("Next episode", "Επόμενο επεισόδιο")) { playNext() }.apply { visibility = View.GONE }
+        ui.left.addView(nextIcon)
+        progress = SeekBar(this).apply {
+            // Remote: Left/Right seek while the bar is hidden; when it is shown they move between the buttons.
+            isFocusable = false
+            max = 1000
+            contentDescription = tr("Playback position", "Θέση αναπαραγωγής")
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: SeekBar) { seeking = true }
+                override fun onStopTrackingTouch(bar: SeekBar) { seeking = false; player?.let { p -> if (p.duration > 0) p.seekTo(p.duration * bar.progress / 1000) } }
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val p = player ?: return
+                    if (p.duration <= 0) return
+                    if (seeking) ui.setTime(p.duration * value / 1000, p.duration) else p.seekTo(p.duration * value / 1000)
+                }
+            })
         }
-        toolbar.addView(playerButton("Back") { finish() })
-        titleView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.DEFAULT_BOLD
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(8), 0, dp(8), 0)
-        }
-        toolbar.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        toolbar.addView(playerButton("Audio") { audioDialog() })
-        toolbar.addView(playerButton("Subtitles") { subtitleDialog() })
-        toolbar.addView(playerButton("Playback") { playbackDialog() })
-        if (canPip()) toolbar.addView(playerButton("PiP") { enterPip() })
-        castControls = LinearLayout(this)
-        toolbar.addView(castControls)
-        root.addView(toolbar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
-        nextBtn = playerButton("▶  Next episode") { playNext() }.apply {
+        ui.attachSeekBar(progress)
+        ui.right.addView(ui.icon(R.drawable.ic_player_subtitles, tr("Subtitles", "Υπότιτλοι")) { subtitleDialog() })
+        ui.right.addView(ui.icon(R.drawable.ic_player_audio, tr("Audio", "Ήχος")) { audioDialog() })
+        ui.right.addView(ui.icon(R.drawable.ic_player_settings, tr("Playback", "Αναπαραγωγή")) { playbackDialog() })
+        if (canPip()) ui.right.addView(ui.icon(R.drawable.ic_player_pip, tr("Picture in picture", "Εικόνα σε εικόνα")) { enterPip() })
+        ui.addTo(root)
+        ui.onVisibility = { shown -> view.subtitleView?.setBottomPaddingFraction(if (shown) 0.24f else SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION) }
+        root.setOnClickListener { if (ui.visible) { handler.removeCallbacks(hideChrome); currentFocus?.clearFocus(); ui.visible = false } else showChrome() }
+        nextBtn = playerButton(tr("Next episode", "Επόμενο επεισόδιο")) { playNext() }.apply {
             visibility = android.view.View.GONE
         }
-        root.addView(nextBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 64, 220) })
-        introBtn = playerButton("Skip intro") { introAction?.invoke() }.apply { visibility = android.view.View.GONE }
-        root.addView(introBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(64, 0, 0, 220) })
+        root.addView(nextBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(24), dp(150)) })
+        introBtn = playerButton(tr("Skip intro", "Παράλειψη εισαγωγής")) { introAction?.invoke() }.apply { visibility = android.view.View.GONE }
+        root.addView(introBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(24), 0, 0, dp(150)) })
         remoteSeek = RemoteSeek(this, root, { player?.currentPosition ?: 0L }, { player?.duration?.takeIf { it > 0 } ?: 0L }) { player?.seekTo(it) }
         introCtl = IntroController({ player?.currentPosition ?: 0L }, { player?.duration?.takeIf { it > 0 } ?: 0L }, { player?.seekTo(it) },
             { label, focus, action -> introAction = action; introBtn.text = label; introBtn.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introBtn.requestFocus() },
             { introBtn.visibility = android.view.View.GONE },
             { if (Core.cfg.introSkip == "off") null else introTap.snapshot() })
         setContentView(root)
-        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { toolbar.visibility = it })
-        view.findViewById<androidx.media3.ui.DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.setKeyTimeIncrement(SeekControls.stepMs)
+        handler.post(uiTick)
+        handler.postDelayed(hideChrome, 6000)
         applyCaptionStyle()
         applyPlaybackPreferences()
         start(intent)
@@ -305,16 +321,17 @@ class PlayerActivity : AppCompatActivity() {
         val p = U.parseId(id)
         val title = Core.library.title(p.imdbId)
         val ep = if (p.isEpisode) title?.episodes?.get("${p.season}:${p.episode}") else null
-        titleView.text = buildString {
-            append(title?.info?.optString("name") ?: if (p.isEpisode) U.epCode(p.season!!, p.episode!!) else "Online playback")
-            if (ep != null) { append(" · ${U.epCode(ep.season, ep.episode)}"); if (ep.title.isNotEmpty()) append(" · ${ep.title}") }
-        }
+        ui.setTitles(title?.info?.optString("name")?.takeIf { it.isNotBlank() } ?: if (p.isEpisode) U.epCode(p.season!!, p.episode!!) else tr("Online playback", "Online αναπαραγωγή"),
+            if (ep != null) listOf(U.epCode(ep.season, ep.episode), ep.title).filter { it.isNotEmpty() }.joinToString(" · ")
+            else if (p.isEpisode) U.epCode(p.season!!, p.episode!!) else "")
         nextId = if (p.isEpisode && title != null) {
             val eps = title.episodes.values.sortedWith(compareBy({ it.season }, { it.episode }))
             val i = eps.indexOfFirst { it.season == p.season && it.episode == p.episode }
             eps.getOrNull(i + 1)?.let { "${p.imdbId}:${it.season}:${it.episode}" }
         } else null
 
+        if (title == null) ui.loadOnlineTitles(id)
+        nextIcon.visibility = if (nextId != null || candidate != null && OnlinePlayback.isEpisode(id)) View.VISIBLE else View.GONE
         this.local = local
         onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) }
         addonSubtitle = null
@@ -488,16 +505,59 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        val pl = player
-        val offset = SeekControls.offset(event, ::view.isInitialized && !view.isControllerFullyVisible)
-        if (pl != null && offset != null && pl.isCurrentMediaItemSeekable) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
-                val end = pl.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-                remoteSeek.press(offset)
-            }
-            return true
-        }
+        if (::ui.isInitialized && ui.handleKey(event, player?.isCurrentMediaItemSeekable == true, remoteSeek, ::togglePause, ::showChrome) {
+                handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000)
+            }) return true
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun togglePause() {
+        val p = player ?: return
+        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+        p.playWhenReady = !p.playWhenReady
+        ui.setPlaying(play, p.playWhenReady)
+        if (!p.playWhenReady) showChrome()
+    }
+
+    private fun seekBy(delta: Long) {
+        val p = player ?: return
+        if (!p.isCurrentMediaItemSeekable) return
+        val end = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        p.seekTo((p.currentPosition + delta).coerceIn(0, end))
+    }
+
+    private val hideChrome = Runnable {
+        if (!::ui.isInitialized || player?.playWhenReady == false) return@Runnable
+        currentFocus?.clearFocus(); ui.visible = false
+    }
+
+    private fun showChrome() {
+        if (inPip) return
+        ui.visible = true
+        refreshChrome()
+        play.requestFocus()
+        handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000)
+    }
+
+    private fun refreshChrome() {
+        val p = player ?: return
+        val duration = p.duration.takeIf { it > 0 } ?: 0L
+        if (!seeking) {
+            ui.setTime(p.currentPosition, duration)
+            if (duration > 0) {
+                progress.progress = (p.currentPosition * 1000 / duration).toInt().coerceIn(0, 1000)
+                progress.secondaryProgress = (p.bufferedPosition * 1000 / duration).toInt().coerceIn(0, 1000)
+            }
+        }
+        progress.isEnabled = duration > 0 && p.isCurrentMediaItemSeekable
+        ui.setPlaying(play, p.playWhenReady)
+    }
+
+    private val uiTick = object : Runnable {
+        override fun run() {
+            if (::ui.isInitialized && ui.visible) refreshChrome()
+            handler.postDelayed(this, 500)
+        }
     }
 
     private fun applyChoice(choice: String?) {
@@ -672,9 +732,8 @@ class PlayerActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
         pipRequested = false
-        view.useController = !isInPictureInPictureMode
-        if (isInPictureInPictureMode) { toolbar.visibility = android.view.View.GONE; introBtn.visibility = android.view.View.GONE }
-        else view.showController()
+        if (isInPictureInPictureMode) { ui.visible = false; introBtn.visibility = android.view.View.GONE }
+        else showChrome()
     }
 
     /** The PiP window was dismissed (its X button): stop playback and close. */
@@ -691,5 +750,5 @@ class PlayerActivity : AppCompatActivity() {
         if (pos.toDouble() / dur > 0.92) return // finished → markWatched handles it
         Thread { runCatching { Core.history.reportPosition(cur, pos, dur) } }.start()
     }
-    override fun onDestroy() { save(); release(); super.onDestroy() }
+    override fun onDestroy() { handler.removeCallbacks(uiTick); handler.removeCallbacks(hideChrome); save(); release(); super.onDestroy() }
 }

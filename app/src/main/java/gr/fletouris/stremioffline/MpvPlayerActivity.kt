@@ -11,6 +11,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -48,7 +49,8 @@ class MpvPlayerActivity : AppCompatActivity() {
     private var casting: CastPlayback? = null
     private var selectedAddonSubtitle: File? = null
     private var selectedAddonLanguage: String? = null
-    private lateinit var play: Button
+    private lateinit var play: ImageButton
+    private lateinit var ui: StremioChrome
     private lateinit var progress: SeekBar
     private lateinit var elapsed: TextView
     private lateinit var chrome: LinearLayout
@@ -88,7 +90,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         override fun eventProperty(property: String, value: Boolean) {
             handler.post {
                 when (property) {
-                    "pause" -> { paused = value; if (::play.isInitialized) play.text = if (value) "Play" else "Pause" }
+                    "pause" -> { paused = value; if (::play.isInitialized) ui.setPlaying(play, !value) }
                     "seekable" -> seekable = value
                 }
             }
@@ -152,31 +154,27 @@ class MpvPlayerActivity : AppCompatActivity() {
         val parsed = U.parseId(id)
         val title = Core.library.title(parsed.imdbId)?.info?.optString("name").orEmpty()
         val episode = if (parsed.isEpisode) U.epCode(parsed.season!!, parsed.episode!!) else ""
-        header = bar()
-        header.addView(button("Back") { finish() })
-        header.addView(TextView(this).apply {
-            text = listOf(title.ifBlank { "Online playback" }, episode).filter { it.isNotBlank() }.joinToString(" · ")
-            setTextColor(Color.WHITE)
-            setPadding(dp(8), 0, dp(8), 0)
-            textSize = 16f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(TextView(this).apply { text = "mpv"; setTextColor(0xFFCDB5FF.toInt()); setPadding(dp(8), 0, dp(10), 0) })
-        val castControls = LinearLayout(this)
-        header.addView(castControls)
+        val episodeInfo = if (parsed.isEpisode) Core.library.title(parsed.imdbId)?.episodes?.get("${parsed.season}:${parsed.episode}") else null
+        ui = StremioChrome(this) { finish() }
+        ui.setTitles(title.ifBlank { tr("Online playback", "Online αναπαραγωγή") }, listOf(episode, episodeInfo?.title.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
+        ui.setPlayer("mpv")
+        header = ui.header
+        if (title.isBlank()) ui.loadOnlineTitles(id)
+        val castControls = ui.extras
         val url = online?.str("url")?.takeIf { PlaybackLauncher.headers(online).isEmpty() }
         casting = CastPlayback(this, url, local?.video, { title.ifBlank { "StremiOffline" } }, { lastPosition }, {
             selectedAddonSubtitle?.let { CastPlayback.Caption(it, selectedAddonLanguage ?: "und", subDelayMs) }
                 ?: local?.subs?.firstOrNull()?.let { CastPlayback.Caption(it.file, it.lang) }
         }, { setPause(true) }).also { it.attach(castControls, ::button) }
-        root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
-        chrome = bar()
-        chrome.addView(button("−${Core.cfg.seekSeconds}s") { seek(lastPosition - SeekControls.stepMs) })
-        play = button("Pause") { togglePause() }
-        chrome.addView(play)
-        chrome.addView(button("+${Core.cfg.seekSeconds}s") { seek(lastPosition + SeekControls.stepMs) })
+        chrome = ui.bottom
+        ui.left.addView(ui.icon(R.drawable.ic_player_rewind, "−${Core.cfg.seekSeconds}s") { seek(lastPosition - SeekControls.stepMs) })
+        play = ui.icon(R.drawable.ic_player_pause, tr("Pause", "Παύση"), big = true) { togglePause() }
+        ui.left.addView(play)
+        ui.left.addView(ui.icon(R.drawable.ic_player_forward, "+${Core.cfg.seekSeconds}s") { seek(lastPosition + SeekControls.stepMs) })
+        if (onlineKey != null && OnlinePlayback.isEpisode(id)) ui.left.addView(ui.icon(R.drawable.ic_player_next, tr("Next episode", "Επόμενο επεισόδιο")) {
+            save(false); onlinePlayback.next(id, onlineKey!!, ended = false)
+        })
         progress = SeekBar(this).apply {
             // Remote: Left/Right seek while the bar is hidden; when it is shown they move between the buttons.
             isFocusable = false
@@ -191,26 +189,25 @@ class MpvPlayerActivity : AppCompatActivity() {
                 }
             })
         }
-        chrome.addView(progress, LinearLayout.LayoutParams(0, -2, 1f))
-        elapsed = TextView(this).apply { setTextColor(Color.WHITE); setPadding(dp(4), 0, dp(4), 0) }
-        chrome.addView(elapsed)
-        chrome.addView(button("Audio") { tracks(true) })
-        chrome.addView(button("Subtitles") { tracks(false) })
-        chrome.addView(button("Playback") { playbackMenu() })
-        if (packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) chrome.addView(button("PiP") { enterPip() })
-        root.addView(chrome, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        ui.attachSeekBar(progress)
+        elapsed = ui.elapsed
+        ui.right.addView(ui.icon(R.drawable.ic_player_subtitles, tr("Subtitles", "Υπότιτλοι")) { tracks(false) })
+        ui.right.addView(ui.icon(R.drawable.ic_player_audio, tr("Audio", "Ήχος")) { tracks(true) })
+        ui.right.addView(ui.icon(R.drawable.ic_player_settings, tr("Playback", "Αναπαραγωγή")) { playbackMenu() })
+        if (packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) ui.right.addView(ui.icon(R.drawable.ic_player_pip, tr("Picture in picture", "Εικόνα σε εικόνα")) { enterPip() })
+        ui.addTo(root)
         if (onlineKey != null && OnlinePlayback.isEpisode(id)) {
-            nextButton = button("Next episode") {
+            nextButton = button(tr("Next episode", "Επόμενο επεισόδιο")) {
                 save(false)
                 onlinePlayback.next(id, onlineKey!!, ended = false)
             }.also { next ->
                 next.visibility = android.view.View.GONE
-                root.addView(next, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(64); marginEnd = dp(8) })
+                root.addView(next, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(150); marginEnd = dp(8) })
             }
         }
-        introButton = button("Skip intro") { introAction?.invoke() }.also { b ->
+        introButton = button(tr("Skip intro", "Παράλειψη εισαγωγής")) { introAction?.invoke() }.also { b ->
             b.visibility = android.view.View.GONE
-            root.addView(b, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(64); marginStart = dp(8) })
+            root.addView(b, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(150); marginStart = dp(8) })
         }
         introCtl = IntroController({ lastPosition }, { duration }, { target -> seek(target) },
             { label, focus, action -> introAction = action; introButton?.text = label; introButton?.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introButton?.requestFocus() },
@@ -439,7 +436,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         if (!mpvReady || destroyed) return
         m.setPropertyBoolean("pause", value)
         paused = value
-        if (::play.isInitialized) play.text = if (value) "Play" else "Pause"
+        if (::play.isInitialized) ui.setPlaying(play, !value)
     }
 
     // Read mpv's live state so a missed property event can never make a key press do nothing.
@@ -460,7 +457,7 @@ class MpvPlayerActivity : AppCompatActivity() {
             val seconds = time / 1000
             return "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60)
         }
-        elapsed.text = if (duration > 0) "${clock(position)} / ${clock(duration)}" else clock(position)
+        ui.setTime(position, duration)
     }
 
     private fun tracks(audio: Boolean) {
@@ -504,11 +501,15 @@ class MpvPlayerActivity : AppCompatActivity() {
         if (manual) Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
     }
 
-    private val hideChrome = Runnable { if (::chrome.isInitialized) { currentFocus?.clearFocus(); chrome.visibility = android.view.View.GONE; header.visibility = android.view.View.GONE } }
+    private val hideChrome = Runnable { if (::chrome.isInitialized) { currentFocus?.clearFocus(); chrome.visibility = android.view.View.GONE; header.visibility = android.view.View.GONE; liftSubtitles(false) } }
+
+    /** Like Stremio, subtitles move up while the controls are on screen. */
+    private fun liftSubtitles(up: Boolean) { if (mpvReady) runCatching { m.setPropertyString("sub-pos", if (up) "80" else "100") } }
     private lateinit var remoteSeek: RemoteSeek
 
     private fun showChrome() {
         chrome.visibility = android.view.View.VISIBLE; header.visibility = android.view.View.VISIBLE
+        liftSubtitles(true)
         play.requestFocus()
         handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000)
     }
@@ -516,7 +517,7 @@ class MpvPlayerActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val hidden = ::chrome.isInitialized && chrome.visibility != android.view.View.VISIBLE
         // A button left focused inside the hidden bar must not swallow remote keys.
-        val focusShown = currentFocus.let { it != null && it.isShown && (it is Button || it is SeekBar) }
+        val focusShown = currentFocus.let { it != null && it.isShown && (it is Button || it is ImageButton || it is SeekBar) }
         val offset = SeekControls.offset(event, hidden || !focusShown || currentFocus is SeekBar)
         if (offset != null && seekable) {
             if (event.action == android.view.KeyEvent.ACTION_DOWN) { remoteSeek.press(offset); if (!hidden) { handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000) } }
@@ -621,7 +622,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
         pipRequested = false
-        chrome.visibility = if (isInPictureInPictureMode) android.view.View.GONE else android.view.View.VISIBLE
+        ui.visible = !isInPictureInPictureMode
         if (isInPictureInPictureMode) introButton?.visibility = android.view.View.GONE
     }
 
