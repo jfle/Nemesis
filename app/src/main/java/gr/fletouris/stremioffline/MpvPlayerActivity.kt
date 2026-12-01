@@ -263,22 +263,23 @@ class MpvPlayerActivity : AppCompatActivity() {
         m.setOptionString("vo", "gpu")
         m.setOptionString("gpu-context", "android")
         m.setOptionString("opengl-es", "yes")
-        m.setOptionString("hwdec", "mediacodec-copy")
+        // Same as Stremio's embedded mpv (mpv-android defaults): direct MediaCodec first — frames go to the GPU with
+        // no copy (AImageReader) — then the copying path, then software.
+        m.setOptionString("hwdec", "mediacodec,mediacodec-copy,no")
+        m.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
+        m.setOptionString("profile", "fast")
         m.setOptionString("ao", "audiotrack,opensles")
-        // Larger audio buffer and the light 'fast' rendering profile keep weak TV boxes from stuttering.
-        m.setOptionString("audio-buffer", "0.8")
+        m.setOptionString("audio-buffer", "0.5")
         if (Core.cfg.passthrough) m.setOptionString("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
-        for ((k, v) in listOf("scale" to "bilinear", "dscale" to "bilinear", "dither-depth" to "no", "correct-downscaling" to "no", "linear-downscaling" to "no", "sigmoid-upscaling" to "no", "deband" to "no", "hdr-compute-peak" to "no", "video-sync" to "audio")) m.setOptionString(k, v)
         m.setOptionString("keep-open", "yes")
         m.setOptionString("cache", "yes")
-        // Low-memory TV boxes (2 GB, swapping): smaller cache and the simplest GPU path, so mpv leaves room for the system.
+        // Low-memory TV boxes (2 GB, swapping): a smaller cache leaves room for the system.
         val lowEnd = (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).let { am ->
             val info = android.app.ActivityManager.MemoryInfo().also(am::getMemoryInfo)
             am.isLowRamDevice || info.totalMem < 3_500_000_000L
         }
         m.setOptionString("demuxer-max-bytes", if (lowEnd) "32MiB" else "64MiB")
         m.setOptionString("demuxer-max-back-bytes", if (lowEnd) "16MiB" else "32MiB")
-        if (lowEnd) { m.setOptionString("gpu-dumb-mode", "yes"); m.setOptionString("opengl-pbo", "yes") }
         m.setOptionString("alang", AudioLanguages.allowed(Core.cfg.audioLanguage).joinToString(","))
         m.setOptionString("slang", Core.cfg.subtitleLangs.joinToString(","))
         m.setOptionString("sub-auto", "no")

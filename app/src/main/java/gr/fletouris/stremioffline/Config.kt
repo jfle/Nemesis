@@ -66,9 +66,6 @@ class Config(private val ctx: Context) {
         j.optJSONArray("sourceAddons")?.let { a -> sourceAddons = MutableList(a.length()) { a.getString(it) } }
         j.optJSONArray("subtitleAddons")?.let { a -> subtitleAddons = MutableList(a.length()) { a.getString(it) } }
         player = PlaybackLauncher.preference(j.optString("player"))
-        // 3.5.1: mpv stutters on TV boxes; a device left on mpv goes back once to Media3 (Stremio's own player).
-        if (player == "mpv" && !j.optBoolean("mpvRetired")) player = "media3"
-        mpvRetired = true
         autoOnlineSubs = j.optBoolean("autoOnlineSubs", true)
         seekSeconds = j.optInt("seekSeconds", 10).takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) } ?: 10
         progressiveSeek = j.optBoolean("progressiveSeek", true)

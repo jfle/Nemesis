@@ -10,7 +10,7 @@ import androidx.core.content.FileProvider
 import org.json.JSONObject
 
 internal object PlaybackLauncher {
-    private val players = linkedMapOf("media3" to "Media3 (ExoPlayer, Stremio's player)", "vlc" to "VLC", "mpv" to "mpv (heavy on TV boxes)", "external" to "External player")
+    private val players = linkedMapOf("media3" to "Media3 (ExoPlayer, Stremio's player)", "vlc" to "VLC", "mpv" to "mpv (as in Stremio)", "external" to "External player")
 
     private fun secondary(a: AppCompatActivity) = a is VlcPlayerActivity || a is MpvPlayerActivity
 
