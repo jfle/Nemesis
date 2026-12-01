@@ -80,7 +80,7 @@ internal class CastPlayback(
             CastButtonFactory.setUpMediaRouteButton(activity, chooser)
             val size = (44 * activity.resources.displayMetrics.density).toInt()
             parent.addView(chooser, LinearLayout.LayoutParams(size, size))
-            playOnTv = button("Play on TV") {
+            playOnTv = button(el("Play on TV")) {
                 val remote = manager?.currentCastSession?.remoteMediaClient
                 when {
                     currentURL != null -> reset(true)

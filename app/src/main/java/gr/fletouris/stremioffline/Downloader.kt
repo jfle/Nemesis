@@ -59,6 +59,7 @@ class Progress(dir: File, private val onFinished: (String) -> Unit) {
         data.put(id, r)
         U.writeAtomic(file, data.toString())
         if (finishedNow) onFinished(id)
+        WatchNext.report(id, (pos * 1000).toLong(), (d * 1000).toLong(), r.optBoolean("finished"))
         return r
     }
     @Synchronized fun clear(id: String) { data.remove(id); U.writeAtomic(file, data.toString()) }
@@ -82,7 +83,7 @@ class Job(var j: JSONObject) {
     fun pub(): JSONObject = JSONObject().put("id", id).put("stremioId", stremioId).put("type", j.optString("type"))
         .put("name", j.optString("name")).put("source", j.optString("sourceName")).put("label", j.optString("label"))
         .put("status", status).put("bytes", bytes).put("total", total).put("speed", speed)
-        .put("error", j.opt("error") ?: JSONObject.NULL).put("subs", j.optJSONObject("subs") ?: JSONObject())
+        .put("error", j.opt("error") ?: JSONObject.NULL).put("subs", j.optJSONObject("subs") ?: JSONObject()).put("waiting", j.opt("waiting") ?: JSONObject.NULL)
         .put("createdAt", j.optLong("createdAt")).put("finishedAt", j.opt("finishedAt") ?: JSONObject.NULL)
 }
 
@@ -121,6 +122,19 @@ class Downloader(
                 synchronized(lock) {
                     for (jb in jobs) if (jb.status == "downloading") { jb.speed = if (jb.lastBytes >= 0) maxOf(0, jb.bytes - jb.lastBytes) else 0; jb.lastBytes = jb.bytes }
                 }
+            }
+        }
+        // Travel rules: Wi-Fi only, night window and storage limit. Checked every 15 s; downloads pause and resume on their own.
+        scope.launch {
+            while (isActive) {
+                delay(15_000)
+                val reason = waitReason()
+                if (reason != null) {
+                    val stopped = synchronized(lock) { jobs.filter { it.status == "downloading" }.onEach { it.status = "queued"; it.j.put("waiting", reason) } }
+                    stopped.forEach { it.call?.cancel() }
+                    synchronized(lock) { jobs.filter { it.status == "queued" }.forEach { it.j.put("waiting", reason) } }
+                    if (stopped.isNotEmpty()) save()
+                } else pump()
             }
         }
         scope.launch { delay(500); pump(); synchronized(lock) { jobs.filter { it.status == "done" && it.j.optJSONObject("subs")?.optString("status") == "pending" } }.forEach { runSubs(it) } }
@@ -170,7 +184,38 @@ class Downloader(
         return null
     }
 
+    @Volatile private var usedCache = 0L to 0L
+    private fun usedBytes(): Long {
+        val now = System.currentTimeMillis()
+        if (now - usedCache.first < 60_000) return usedCache.second
+        val used = runCatching { cfg.downloadDir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }.getOrDefault(0L)
+        usedCache = now to used
+        return used
+    }
+
+    /** Why queued downloads must wait right now, or null when they may run. */
+    fun waitReason(): String? {
+        if (cfg.wifiOnly) {
+            val cm = Core.app.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            if (caps == null || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return "Waiting for Wi-Fi"
+        }
+        if (cfg.nightOnly) {
+            val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            val inside = if (cfg.nightStart <= cfg.nightEnd) h in cfg.nightStart until cfg.nightEnd else h >= cfg.nightStart || h < cfg.nightEnd
+            if (!inside) return "Waiting for the night window (%02d:00–%02d:00)".format(cfg.nightStart, cfg.nightEnd)
+        }
+        if (cfg.storageLimitGb > 0 && usedBytes() >= cfg.storageLimitGb * 1_000_000_000L) return "Storage limit reached (${cfg.storageLimitGb} GB)"
+        return null
+    }
+
     fun pump() {
+        val reason = runCatching { waitReason() }.getOrNull()
+        if (reason != null) {
+            synchronized(lock) { jobs.filter { it.status == "queued" }.forEach { it.j.put("waiting", reason) } }
+            return
+        }
+        synchronized(lock) { jobs.forEach { it.j.remove("waiting") } }
         val toStart = synchronized(lock) {
             var running = jobs.count { it.status == "downloading" }
             val l = mutableListOf<Job>()

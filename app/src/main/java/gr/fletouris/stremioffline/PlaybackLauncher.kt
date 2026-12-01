@@ -30,10 +30,10 @@ internal object PlaybackLauncher {
 
     fun choose(activity: AppCompatActivity, id: String, key: String? = null, current: String? = null) {
         val modes = players.filterKeys { it != current }
-        AlertDialog.Builder(activity).setTitle("Open with")
-            .setItems(modes.values.toTypedArray()) { _, which ->
+        AlertDialog.Builder(activity).setTitle(el("Open with"))
+            .setItems(elAll(modes.values.toTypedArray())) { _, which ->
                 if (launch(activity, modes.keys.elementAt(which), id, key) && current != null) activity.finish()
-            }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton(el("Cancel"), null).show()
     }
 
     fun replace(activity: AppCompatActivity, mode: String, id: String, key: String?, position: Long?, renewed: Boolean) {
@@ -77,18 +77,18 @@ internal object PlaybackLauncher {
         }
         if (mode == "external") {
             if (headers(online).isNotEmpty()) {
-                AlertDialog.Builder(activity).setTitle("This stream needs the built-in player")
-                    .setMessage("The source requires request headers that external players may not support.")
-                    .setPositiveButton("Use Media3") { _, _ ->
+                AlertDialog.Builder(activity).setTitle(el("This stream needs the built-in player"))
+                    .setMessage(el("The source requires request headers that external players may not support."))
+                    .setPositiveButton(el("Use Media3")) { _, _ ->
                         if (launch(activity, "media3", id, key) && secondary(activity)) activity.finish()
-                    }.setNegativeButton("Cancel", null).show()
+                    }.setNegativeButton(el("Cancel"), null).show()
                 return false
             }
             if (online != null) {
                 val stream = Uri.parse(online.getString("url"))
                 val picker = OnlineSubtitlePicker(activity, online)
-                AlertDialog.Builder(activity).setTitle("External player")
-                    .setItems(arrayOf("Choose add-on subtitles", "Play without an add-on subtitle")) { _, choice ->
+                AlertDialog.Builder(activity).setTitle(el("External player"))
+                    .setItems(elAll(arrayOf("Choose add-on subtitles", "Play without an add-on subtitle"))) { _, choice ->
                         if (choice == 0) picker.show { file, _ ->
                             if (launchExternal(activity, stream, file, false)) {
                                 picker.keepForExternalPlayback(file)
@@ -99,7 +99,7 @@ internal object PlaybackLauncher {
                             picker.close()
                             if (launchExternal(activity, stream, null, false)) OnlinePlayback.remember(online)
                         }
-                    }.setNegativeButton("Cancel") { _, _ -> picker.close() }
+                    }.setNegativeButton(el("Cancel")) { _, _ -> picker.close() }
                     .setOnCancelListener { picker.close() }.show()
                 return false
             }

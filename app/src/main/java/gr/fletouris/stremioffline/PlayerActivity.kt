@@ -116,7 +116,11 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private val introTick = object : Runnable {
-        override fun run() { introCtl.tick(player?.playbackState == Player.STATE_READY); handler.postDelayed(this, 500) }
+        override fun run() {
+            introCtl.tick(player?.playbackState == Player.STATE_READY)
+            player?.let { if (nextBtn.visibility == android.view.View.VISIBLE && it.duration > 0) nextBtn.text = nextLabel(it.duration - it.currentPosition) }
+            handler.postDelayed(this, 500)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -179,7 +183,7 @@ class PlayerActivity : AppCompatActivity() {
         root.addView(introBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(24), 0, 0, dp(150)) })
         remoteSeek = RemoteSeek(this, root, { player?.currentPosition ?: 0L }, { player?.duration?.takeIf { it > 0 } ?: 0L }) { player?.seekTo(it) }
         introCtl = IntroController({ player?.currentPosition ?: 0L }, { player?.duration?.takeIf { it > 0 } ?: 0L }, { player?.seekTo(it) },
-            { label, focus, action -> introAction = action; introBtn.text = label; introBtn.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introBtn.requestFocus() },
+            { label, focus, action -> introAction = action; introBtn.text = el(label); introBtn.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introBtn.requestFocus() },
             { introBtn.visibility = android.view.View.GONE },
             { if (Core.cfg.introSkip == "off") null else introTap.snapshot() })
         setContentView(root)
@@ -198,15 +202,15 @@ class PlayerActivity : AppCompatActivity() {
         playerPrefs.getInt(key, fallback).coerceIn(0, count - 1)
 
     private fun choose(title: String, labels: Array<String>, selected: Int, change: (Int) -> Unit) {
-        AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(labels, selected) { dialog, index ->
+        AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(elAll(labels), selected) { dialog, index ->
             change(index)
             dialog.dismiss()
-        }.setNegativeButton("Cancel", null).show()
+        }.setNegativeButton(el("Cancel"), null).show()
     }
 
     private fun captionAppearance() {
         val labels = arrayOf("Size", "Text color", "Background", "Outline", "Reset appearance")
-        AlertDialog.Builder(this).setTitle("Subtitle appearance").setItems(labels) { _, which ->
+        AlertDialog.Builder(this).setTitle(el("Subtitle appearance")).setItems(elAll(labels)) { _, which ->
             when (which) {
                 0 -> captionChoice("Size", "subSize", arrayOf("Small", "Medium", "Large", "Extra large", "Largest"), (0..4).map { it }, Core.cfg.subSize)
                 1 -> captionChoice("Text color", "subColor", arrayOf("White", "Yellow", "Cyan", "Green", "Magenta"),
@@ -218,7 +222,7 @@ class PlayerActivity : AppCompatActivity() {
                     applyCaptionStyle()
                 }
             }
-        }.setNegativeButton("Close", null).show()
+        }.setNegativeButton(el("Close"), null).show()
     }
 
     /** Subtitle style lives in the shared settings (Settings > Player > Subtitles), so all three players match. */
@@ -254,7 +258,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun playbackDialog() {
         val options = listOf("Playback speed", "Picture fit", "Switch player") +
             if (streamKey != null) listOf("Choose another stream") else emptyList()
-        AlertDialog.Builder(this).setTitle("Playback").setItems(options.toTypedArray()) { _, which ->
+        AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, which ->
             if (which == 3) {
                 streamKey?.let { onlinePlayback.recover(id, it, player?.currentPosition, automatic = false) }
                 return@setItems
@@ -269,7 +273,7 @@ class PlayerActivity : AppCompatActivity() {
                 playerPrefs.edit().putInt(key, it).apply()
                 applyPlaybackPreferences()
             }
-        }.setNegativeButton("Close", null).show()
+        }.setNegativeButton(el("Close"), null).show()
     }
 
     private fun applyPlaybackPreferences() {
@@ -282,7 +286,7 @@ class PlayerActivity : AppCompatActivity() {
         val tracks = current.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
             .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
         if (tracks.isEmpty()) {
-            Toast.makeText(this, "No playable audio tracks found", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, el("No playable audio tracks found"), Toast.LENGTH_SHORT).show()
             return
         }
         val labels = tracks.mapIndexed { index, (group, i) ->
@@ -317,7 +321,7 @@ class PlayerActivity : AppCompatActivity() {
         nextBtn.visibility = View.GONE
         val online = PlaybackLauncher.candidate(id, candidate)
         val local = if (candidate == null) Core.library.find(id) else null
-        if (local == null && online == null) { Toast.makeText(this, "Not downloaded", Toast.LENGTH_SHORT).show(); finish(); return }
+        if (local == null && online == null) { Toast.makeText(this, el("Not downloaded"), Toast.LENGTH_SHORT).show(); finish(); return }
         val p = U.parseId(id)
         val title = Core.library.title(p.imdbId)
         val ep = if (p.isEpisode) title?.episodes?.get("${p.season}:${p.episode}") else null
@@ -331,6 +335,8 @@ class PlayerActivity : AppCompatActivity() {
         } else null
 
         if (title == null) ui.loadOnlineTitles(id)
+        ui.mediaId = id
+        ui.isPaused = { player?.playWhenReady != true }
         nextIcon.visibility = if (nextId != null || candidate != null && OnlinePlayback.isEpisode(id)) View.VISIBLE else View.GONE
         this.local = local
         onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) }
@@ -414,11 +420,12 @@ class PlayerActivity : AppCompatActivity() {
                         pl.pause()
                         onlinePlayback.failed(id, candidate, resumePosition(pl, resumed), "No matching audio on this stream", wrongAudio = true)
                     } else if (candidate == null) {
-                        Toast.makeText(this@PlayerActivity, "No preferred or English audio in this download. Tap Audio to check tracks.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@PlayerActivity, el("No preferred or English audio in this download. Tap Audio to check tracks."), Toast.LENGTH_LONG).show()
                     }
                 }
 
                 override fun onPlaybackStateChanged(state: Int) {
+                    ui.loading(state == Player.STATE_BUFFERING)
                     if (state == Player.STATE_READY && online != null && !rememberedSource && !rejectedAudio) {
                         rememberedSource = true; android.util.Log.i("StremiTiming", "online ready ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
                         OnlinePlayback.remember(online)
@@ -618,15 +625,15 @@ class PlayerActivity : AppCompatActivity() {
         group.setOnCheckedChangeListener { _, checked -> ids[checked]?.let { applyChoice(it) } }
         val picker = onlineSubtitles
         val scroll = ScrollView(this).apply { addView(box) }
-        val dialog = AlertDialog.Builder(this).setTitle("Subtitles").setView(scroll)
-            .setNeutralButton("Appearance") { _, _ -> captionAppearance() }
-            .setPositiveButton("Done", null).create()
+        val dialog = AlertDialog.Builder(this).setTitle(el("Subtitles")).setView(scroll)
+            .setNeutralButton(el("Appearance")) { _, _ -> captionAppearance() }
+            .setPositiveButton(el("Done"), null).create()
         box.addView(playerButton("Sync with the audio (listens ~90 s)") { dialog.dismiss(); listenAndSync() })
         if (picker != null) box.addView(playerButton("My add-ons") {
             dialog.dismiss()
             picker.show { file, track ->
                 selectAddonSubtitle(file, track)
-                Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
             }
         }, 0)
         dialog.show()
@@ -635,25 +642,25 @@ class PlayerActivity : AppCompatActivity() {
     /** Manual "sync with the audio": listen to about 90 s of what is playing, compare the speech with the subtitle, set the delay. */
     private fun listenAndSync(auto: Boolean = false) {
         val p = player ?: return
-        if (cues.size < 20 || subChoice == "off" || subChoice == "builtin") { if (!auto) Toast.makeText(this, "Choose a subtitle file first", Toast.LENGTH_LONG).show(); return }
-        if (!p.isPlaying) { if (!auto) Toast.makeText(this, "Start playing first, in a part with dialogue", Toast.LENGTH_LONG).show(); return }
+        if (cues.size < 20 || subChoice == "off" || subChoice == "builtin") { if (!auto) Toast.makeText(this, el("Choose a subtitle file first"), Toast.LENGTH_LONG).show(); return }
+        if (!p.isPlaying) { if (!auto) Toast.makeText(this, el("Start playing first, in a part with dialogue"), Toast.LENGTH_LONG).show(); return }
         speechTap.begin(90_000)
-        if (!auto) Toast.makeText(this, "Listening for about 90 s — keep watching, don't skip", Toast.LENGTH_LONG).show()
+        if (!auto) Toast.makeText(this, el("Listening for about 90 s — keep watching, don't skip"), Toast.LENGTH_LONG).show()
         listening?.let { handler.removeCallbacks(it) }
         val check = object : Runnable {
             override fun run() {
                 when {
-                    speechTap.aborted -> { if (!auto) Toast.makeText(this@PlayerActivity, "Sync cancelled (you skipped). Try again.", Toast.LENGTH_LONG).show(); listening = null }
-                    speechTap.unsupported -> { if (!auto) Toast.makeText(this@PlayerActivity, "This audio format can't be listened to", Toast.LENGTH_LONG).show(); listening = null }
+                    speechTap.aborted -> { if (!auto) Toast.makeText(this@PlayerActivity, el("Sync cancelled (you skipped). Try again."), Toast.LENGTH_LONG).show(); listening = null }
+                    speechTap.unsupported -> { if (!auto) Toast.makeText(this@PlayerActivity, el("This audio format can't be listened to"), Toast.LENGTH_LONG).show(); listening = null }
                     speechTap.finished -> {
                         listening = null
                         val win = speechTap.result()
                         val m = win?.let { AudioSpeech.matchWindow(cues, it) }
-                        if (m == null) { if (!auto) Toast.makeText(this@PlayerActivity, "Couldn't match the subtitle to the speech. Try again in a talkative scene.", Toast.LENGTH_LONG).show() }
+                        if (m == null) { if (!auto) Toast.makeText(this@PlayerActivity, el("Couldn't match the subtitle to the speech. Try again in a talkative scene."), Toast.LENGTH_LONG).show() }
                         else {
                             autoDone = true; val shift = -m.first + 400  // the audio sink runs ~0.4 s ahead of what is heard (calibrated on an in-sync title)
-                            if (Math.abs(shift) < 300) { subOffset = 0; Toast.makeText(this@PlayerActivity, "Subtitles are already in time", Toast.LENGTH_LONG).show() }
-                            else { subOffset = shift; Toast.makeText(this@PlayerActivity, "Subtitles shifted " + "%+.1f s".format(shift / 1000.0).replace("-", "−"), Toast.LENGTH_LONG).show() }
+                            if (Math.abs(shift) < 300) { subOffset = 0; Toast.makeText(this@PlayerActivity, el("Subtitles are already in time"), Toast.LENGTH_LONG).show() }
+                            else { subOffset = shift; Toast.makeText(this@PlayerActivity, el("Subtitles shifted ") + "%+.1f s".format(shift / 1000.0).replace("-", "−"), Toast.LENGTH_LONG).show() }
                             shownKey = "-"; renderCues(); savePref()
                         }
                     }

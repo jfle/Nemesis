@@ -92,6 +92,7 @@ class MpvPlayerActivity : AppCompatActivity() {
                 when (property) {
                     "pause" -> { paused = value; if (::play.isInitialized) ui.setPlaying(play, !value) }
                     "seekable" -> seekable = value
+                    "paused-for-cache" -> if (::ui.isInitialized) ui.loading(value)
                 }
             }
         }
@@ -99,8 +100,13 @@ class MpvPlayerActivity : AppCompatActivity() {
             handler.post {
                 if (destroyed) return@post
                 when (eventId) {
-                    MPVLib.MpvEvent.MPV_EVENT_START_FILE -> loaded = false
-                    MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> onLoaded()
+                    MPVLib.MpvEvent.MPV_EVENT_START_FILE -> { loaded = false; if (::ui.isInitialized) ui.loading(true); timing("start-file") }
+                    MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> { timing("file-loaded"); onLoaded() }
+                    MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                        timing("playing"); if (::ui.isInitialized) ui.loading(false)
+                        // After the first frame, seeks with the remote are exact again.
+                        if (mpvReady) runCatching { m.setPropertyString("hr-seek", "default") }
+                    }
                     MPVLib.MpvEvent.MPV_EVENT_END_FILE -> onEnd()
                 }
             }
@@ -119,10 +125,14 @@ class MpvPlayerActivity : AppCompatActivity() {
             showTime(lastPosition)
             introCtl.tick(duration > 0 && loaded && !paused)
             nextButton?.visibility = if (duration > 0 && ((duration - lastPosition) in 0..40_000 || introCtl.creditsStart().let { it > 0 && lastPosition >= it })) android.view.View.VISIBLE else android.view.View.GONE
+            nextButton?.text = nextLabel(duration - lastPosition)
             if (loaded && !paused && android.os.SystemClock.elapsedRealtime() - savedAt >= 5000) save(false)
             handler.postDelayed(this, 500)
         }
     }
+
+    private val createdAt = android.os.SystemClock.elapsedRealtime()
+    private fun timing(stage: String) = android.util.Log.i("StremiTiming", "mpv $stage ${android.os.SystemClock.elapsedRealtime() - createdAt} ms")
 
     private fun num(name: String): Double? = try { m.getPropertyDouble(name) } catch (_: Throwable) { null }
 
@@ -136,7 +146,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         renewed = intent.getBooleanExtra("renewed", false)
         local = if (key == null) Core.library.find(id) else null
         if (local == null && online == null) {
-            Toast.makeText(this, "This video is unavailable.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, el("This video is unavailable."), Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -156,6 +166,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         val episode = if (parsed.isEpisode) U.epCode(parsed.season!!, parsed.episode!!) else ""
         val episodeInfo = if (parsed.isEpisode) Core.library.title(parsed.imdbId)?.episodes?.get("${parsed.season}:${parsed.episode}") else null
         ui = StremioChrome(this) { finish() }
+        ui.mediaId = id
         ui.setTitles(title.ifBlank { tr("Online playback", "Online αναπαραγωγή") }, listOf(episode, episodeInfo?.title.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
         ui.setPlayer("mpv")
         header = ui.header
@@ -210,7 +221,7 @@ class MpvPlayerActivity : AppCompatActivity() {
             root.addView(b, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(150); marginStart = dp(8) })
         }
         introCtl = IntroController({ lastPosition }, { duration }, { target -> seek(target) },
-            { label, focus, action -> introAction = action; introButton?.text = label; introButton?.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introButton?.requestFocus() },
+            { label, focus, action -> introAction = action; introButton?.text = el(label); introButton?.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introButton?.requestFocus() },
             { introButton?.visibility = android.view.View.GONE })
         remoteSeek = RemoteSeek(this, root, { lastPosition }, { duration }) { seek(it) }
         surface.setOnClickListener {
@@ -230,7 +241,7 @@ class MpvPlayerActivity : AppCompatActivity() {
             initMpv()
         } catch (_: Throwable) {
             if (!PlaybackLauncher.fallback(this, "mpv", id, key, resume)) {
-                Toast.makeText(this, "mpv is unavailable on this device. Try Media3.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, el("mpv is unavailable on this device. Try Media3."), Toast.LENGTH_LONG).show()
                 finish()
             }
             return
@@ -258,6 +269,8 @@ class MpvPlayerActivity : AppCompatActivity() {
     /** Settings > Player > Subtitles (size, colour, background, outline), the same in all three players. */
     private fun applySubtitleStyle() {
         val c = Core.cfg
+        // Before start these are options; while playing they are properties, so a change shows at once.
+        val m = object { fun setOptionString(k: String, v: String) { if (mpvReady) runCatching { this@MpvPlayerActivity.m.setPropertyString(k, v) } else this@MpvPlayerActivity.m.setOptionString(k, v) } }
         m.setOptionString("sub-scale", "%.2f".format(Locale.ROOT, 0.6f * Config.SUB_SCALES[c.subSize.coerceIn(0, 4)] / 1.15f))
         m.setOptionString("sub-color", c.subColor)
         when (c.subBackground) {
@@ -309,11 +322,19 @@ class MpvPlayerActivity : AppCompatActivity() {
             }
         }
         if (extra.isNotEmpty()) m.setOptionString("http-header-fields", extra.joinToString(","))
-        if (resume > 0) m.setOptionString("start", "%.3f".format(Locale.ROOT, resume / 1000.0))
+        if (resume > 0) {
+            m.setOptionString("start", "%.3f".format(Locale.ROOT, resume / 1000.0))
+            // Resume at the nearest keyframe: an exact seek decodes several seconds of video before the first frame.
+            m.setOptionString("hr-seek", "no")
+        }
+        // Open streams faster: probe less before starting (the stream info comes from the container anyway).
+        m.setOptionString("demuxer-lavf-analyzeduration", "1")
+        m.setOptionString("demuxer-lavf-probesize", "1000000")
         m.init()
         m.addObserver(observer)
         m.observeProperty("pause", 3)    // MPV_FORMAT_FLAG
         m.observeProperty("seekable", 3)
+        m.observeProperty("paused-for-cache", 3)
         mpvReady = true
     }
 
@@ -391,9 +412,9 @@ class MpvPlayerActivity : AppCompatActivity() {
             val position = lastPosition.takeIf { it > 0 } ?: resume.takeIf { it > 0 }
             val k = onlineKey
             if (k == null && PlaybackLauncher.fallback(this, "mpv", id, null, position)) return
-            if (k == null) AlertDialog.Builder(this).setTitle("mpv couldn't play this video")
-                .setPositiveButton("Switch player") { _, _ -> choosePlayer() }
-                .setNegativeButton("Close") { _, _ -> finish() }.show()
+            if (k == null) AlertDialog.Builder(this).setTitle(el("mpv couldn't play this video"))
+                .setPositiveButton(el("Switch player")) { _, _ -> choosePlayer() }
+                .setNegativeButton(el("Close")) { _, _ -> finish() }.show()
             else if (!renewed) onlinePlayback.recover(id, k, position, automatic = true)
             else onlinePlayback.failed(id, k, position, "mpv couldn't play this stream")
             return
@@ -471,7 +492,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         val labels = (choices.map { it.label } + if (!audio) listOf("Off") else emptyList()).toTypedArray()
         val checked = choices.indexOfFirst { it.selected }.let { if (it < 0 && !audio) choices.size else it }
         val dialog = AlertDialog.Builder(this).setTitle(if (audio) "Audio tracks" else "Subtitles")
-            .setSingleChoiceItems(labels, checked) { d, index ->
+            .setSingleChoiceItems(elAll(labels), checked) { d, index ->
                 if (audio) m.setPropertyInt("aid", choices[index].id)
                 else {
                     onlineSubtitles?.cancelAutomatic()
@@ -481,8 +502,8 @@ class MpvPlayerActivity : AppCompatActivity() {
                     selectedAddonLanguage = null
                 }
                 d.dismiss()
-            }.setNegativeButton("Close", null)
-        if (picker != null) dialog.setNeutralButton("My add-ons") { _, _ ->
+            }.setNegativeButton(el("Close"), null)
+        if (picker != null) dialog.setNeutralButton(el("My add-ons")) { _, _ ->
             pendingSubtitle = null
             picker.show { file, track -> attachSubtitle(file, track, true) }
         }
@@ -498,7 +519,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         selectedAddonSubtitle = file
         selectedAddonLanguage = track.lang
         subSync.watch(file)
-        if (manual) Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
+        if (manual) Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
     }
 
     private val hideChrome = Runnable { if (::chrome.isInitialized) { currentFocus?.clearFocus(); chrome.visibility = android.view.View.GONE; header.visibility = android.view.View.GONE; liftSubtitles(false) } }
@@ -525,6 +546,9 @@ class MpvPlayerActivity : AppCompatActivity() {
         }
         if (event.action == android.view.KeyEvent.ACTION_DOWN && ::chrome.isInitialized) {
             if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) { togglePause(); return true }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY) { if (paused) togglePause(); return true }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PAUSE) { if (!paused) togglePause(); return true }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_STOP) { finish(); return true }
             if (!focusShown) when (event.keyCode) {
                 android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { togglePause(); return true }
                 android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent.KEYCODE_INFO -> { showChrome(); return true }
@@ -534,33 +558,46 @@ class MpvPlayerActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
     private fun playbackMenu() {
-        val options = listOf("Playback speed", "Picture fit", "Switch player", "Subtitle timing") +
+        val options = listOf("Playback speed", "Picture fit", "Subtitle size", "Subtitle timing", "Switch player") +
             (if (key != null) listOf("Choose another stream") else emptyList()) + StreamSubSync.MENU_LABEL
-        AlertDialog.Builder(this).setTitle("Playback").setItems(options.toTypedArray()) { _, index ->
-            if (options[index] == StreamSubSync.MENU_LABEL) { subSync.now(); return@setItems }
-            when (index) {
-                4 -> { key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }; return@setItems }
-                2 -> { choosePlayer(); return@setItems }
-                3 -> { subtitleTiming(); return@setItems }
+        AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, picked ->
+            when (options[picked]) {
+                StreamSubSync.MENU_LABEL -> { subSync.now(); return@setItems }
+                "Choose another stream" -> { key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }; return@setItems }
+                "Switch player" -> { choosePlayer(); return@setItems }
+                "Subtitle timing" -> { subtitleTiming(); return@setItems }
+                "Subtitle size" -> { subtitleSize(); return@setItems }
             }
+            val index = picked
             val setting = if (index == 0) "speed" else "pictureFit"
             val choices = if (index == 0) arrayOf("0.75×", "Normal", "1.25×", "1.5×", "2×") else arrayOf("Fit screen", "Zoom to fill")
             val preset = preferences.getInt(setting, if (index == 0) 1 else 0).coerceIn(choices.indices)
             AlertDialog.Builder(this).setTitle(if (index == 0) "Playback speed" else "Picture fit")
-                .setSingleChoiceItems(choices, preset) { d, value ->
+                .setSingleChoiceItems(elAll(choices), preset) { d, value ->
                     preferences.edit().putInt(setting, value).apply()
                     applyPlayback()
                     d.dismiss()
-                }.setNegativeButton("Cancel", null).show()
-        }.setNegativeButton("Close", null).show()
+                }.setNegativeButton(el("Cancel"), null).show()
+        }.setNegativeButton(el("Close"), null).show()
+    }
+
+    /** Subtitle size, saved to Settings > Player and shown at once. */
+    private fun subtitleSize() {
+        val sizes = arrayOf("Small", "Medium", "Large", "Extra large", "Largest")
+        AlertDialog.Builder(this).setTitle(el("Subtitle size"))
+            .setSingleChoiceItems(elAll(sizes), Core.cfg.subSize.coerceIn(0, 4)) { d, value ->
+                Core.cfg.update(org.json.JSONObject().put("subSize", value))
+                applySubtitleStyle()
+                d.dismiss()
+            }.setNegativeButton(el("Cancel"), null).show()
     }
 
     private fun subtitleTiming() {
         fun label() = "Subtitle delay: %+.1f s".format(Locale.ROOT, subDelayMs / 1000.0)
         val dialog = AlertDialog.Builder(this).setTitle(label())
-            .setPositiveButton("Later +0.5 s", null)
-            .setNegativeButton("Earlier −0.5 s", null)
-            .setNeutralButton("Done", null).create()
+            .setPositiveButton(el("Later +0.5 s"), null)
+            .setNegativeButton(el("Earlier −0.5 s"), null)
+            .setNeutralButton(el("Done"), null).create()
         dialog.setOnShowListener {
             fun change(delta: Long) {
                 subDelayMs += delta

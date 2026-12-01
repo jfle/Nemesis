@@ -79,6 +79,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             showTime(lastPosition)
             introCtl.tick(duration > 0 && current.isPlaying)
             nextButton?.visibility = if (duration > 0 && ((duration - lastPosition) in 0..40_000 || introCtl.creditsStart().let { it > 0 && lastPosition >= it })) android.view.View.VISIBLE else android.view.View.GONE
+            nextButton?.text = nextLabel(duration - lastPosition)
             if (current.isPlaying && android.os.SystemClock.elapsedRealtime() - savedAt >= 5000) save(false)
             handler.postDelayed(this, 500)
         }
@@ -94,7 +95,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         val renewed = intent.getBooleanExtra("renewed", false)
         val local = if (key == null) Core.library.find(id) else null
         if (local == null && online == null) {
-            Toast.makeText(this, "This video is unavailable.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, el("This video is unavailable."), Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -115,6 +116,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         val episode = if (parsed.isEpisode) U.epCode(parsed.season!!, parsed.episode!!) else ""
         val episodeInfo = if (parsed.isEpisode) Core.library.title(parsed.imdbId)?.episodes?.get("${parsed.season}:${parsed.episode}") else null
         ui = StremioChrome(this) { finish() }
+        ui.mediaId = id
         ui.setTitles(title.ifBlank { tr("Online playback", "Online αναπαραγωγή") }, listOf(episode, episodeInfo?.title.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
         ui.setPlayer("VLC")
         header = ui.header
@@ -172,7 +174,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             root.addView(b, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(150); marginStart = dp(8) })
         }
         introCtl = IntroController({ lastPosition }, { duration }, { target -> seek(target) },
-            { label, focus, action -> introAction = action; introButton?.text = label; introButton?.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introButton?.requestFocus() },
+            { label, focus, action -> introAction = action; introButton?.text = el(label); introButton?.visibility = if (inPip) android.view.View.GONE else android.view.View.VISIBLE; if (focus) introButton?.requestFocus() },
             { introButton?.visibility = android.view.View.GONE })
         remoteSeek = RemoteSeek(this, root, { lastPosition }, { duration }) { seek(it) }
         video.setOnClickListener {
@@ -217,7 +219,9 @@ class VlcPlayerActivity : AppCompatActivity() {
             }
             controller.setEventListener { event ->
                 when (event.type) {
+                    MediaPlayer.Event.Buffering -> ui.loading(event.buffering < 100f)
                     MediaPlayer.Event.Playing -> {
+                        ui.loading(false)
                         if (!playbackReady && online != null && onlineKey != null) {
                             val media = controller.media
                             val audio = try {
@@ -261,9 +265,9 @@ class VlcPlayerActivity : AppCompatActivity() {
                     MediaPlayer.Event.EncounteredError -> {
                         val position = lastPosition.takeIf { it > 0 } ?: resume.takeIf { it > 0 }
                         if (onlineKey == null && PlaybackLauncher.fallback(this, "vlc", id, null, position)) Unit
-                        else if (onlineKey == null) AlertDialog.Builder(this).setTitle("VLC couldn't play this video")
-                            .setPositiveButton("Switch player") { _, _ -> choosePlayer() }
-                            .setNegativeButton("Close") { _, _ -> finish() }.show()
+                        else if (onlineKey == null) AlertDialog.Builder(this).setTitle(el("VLC couldn't play this video"))
+                            .setPositiveButton(el("Switch player")) { _, _ -> choosePlayer() }
+                            .setNegativeButton(el("Close")) { _, _ -> finish() }.show()
                         else if (!renewed) onlinePlayback.recover(id, onlineKey, position, automatic = true)
                         else onlinePlayback.failed(id, onlineKey, position, "VLC couldn't play this stream")
                     }
@@ -277,12 +281,12 @@ class VlcPlayerActivity : AppCompatActivity() {
             introCtl.load(id)
         } catch (_: RuntimeException) {
             if (!PlaybackLauncher.fallback(this, "vlc", id, key, resume)) {
-                Toast.makeText(this, "VLC could not start. Try Media3.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, el("VLC could not start. Try Media3."), Toast.LENGTH_LONG).show()
                 finish()
             }
         } catch (_: LinkageError) {
             if (!PlaybackLauncher.fallback(this, "vlc", id, key, resume)) {
-                Toast.makeText(this, "VLC is unavailable on this device. Try Media3.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, el("VLC is unavailable on this device. Try Media3."), Toast.LENGTH_LONG).show()
                 finish()
             }
         }
@@ -338,7 +342,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         }
         val selected = if (audio) current.audioTrack else current.spuTrack
         val dialog = AlertDialog.Builder(this).setTitle(if (audio) "Audio tracks" else "Subtitles")
-            .setSingleChoiceItems(choices.map { it.name }.toTypedArray(), choices.indexOfFirst { it.id == selected }) { dialog, index ->
+            .setSingleChoiceItems(elAll(choices.map { it.name }.toTypedArray()), choices.indexOfFirst { it.id == selected }) { dialog, index ->
                 if (audio) current.setAudioTrack(choices[index].id)
                 else {
                     onlineSubtitles?.cancelAutomatic()
@@ -348,12 +352,12 @@ class VlcPlayerActivity : AppCompatActivity() {
                     selectedAddonLanguage = null
                 }
                 dialog.dismiss()
-            }.setNegativeButton("Close", null)
-        if (picker != null) dialog.setNeutralButton("My add-ons") { _, _ ->
+            }.setNegativeButton(el("Close"), null)
+        if (picker != null) dialog.setNeutralButton(el("My add-ons")) { _, _ ->
             pendingSubtitle = null
             picker.show { file, track -> attachSubtitle(current, file, track, true) }
         }
-        if (choices.isEmpty() && picker != null) dialog.setMessage("No embedded subtitles. Choose a track from your add-ons.")
+        if (choices.isEmpty() && picker != null) dialog.setMessage(el("No embedded subtitles. Choose a track from your add-ons."))
         dialog.show()
     }
 
@@ -369,9 +373,9 @@ class VlcPlayerActivity : AppCompatActivity() {
             selectedAddonSubtitle = file
             selectedAddonLanguage = track.lang
             subSync.watch(file)
-            if (manual) Toast.makeText(this, "Subtitle selected", Toast.LENGTH_SHORT).show()
+            if (manual) Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
         } else if (manual) {
-            Toast.makeText(this, "VLC couldn’t load that subtitle.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, el("VLC couldn’t load that subtitle."), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -395,6 +399,9 @@ class VlcPlayerActivity : AppCompatActivity() {
         }
         if (event.action == android.view.KeyEvent.ACTION_DOWN && ::chrome.isInitialized) {
             if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) { player?.let { if (it.isPlaying) it.pause() else it.play() }; return true }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY) { player?.play(); return true }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PAUSE) { player?.pause(); return true }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_STOP) { finish(); return true }
             if (!focusShown) when (event.keyCode) {
                 android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { player?.let { if (it.isPlaying) it.pause() else it.play() }; return true }
                 android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent.KEYCODE_INFO -> { showChrome(); return true }
@@ -406,7 +413,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     private fun playbackMenu() {
         val options = listOf("Playback speed", "Picture fit", "Switch player", "Subtitle timing") +
             (if (key != null) listOf("Choose another stream") else emptyList()) + StreamSubSync.MENU_LABEL
-        AlertDialog.Builder(this).setTitle("Playback").setItems(options.toTypedArray()) { _, index ->
+        AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, index ->
             if (options[index] == StreamSubSync.MENU_LABEL) { subSync.now(); return@setItems }
             if (index == 3) { subtitleTiming(); return@setItems }
             if (index == 4) {
@@ -418,12 +425,12 @@ class VlcPlayerActivity : AppCompatActivity() {
             val options = if (index == 0) arrayOf("0.75×", "Normal", "1.25×", "1.5×", "2×") else arrayOf("Fit screen", "Zoom to fill")
             val preset = preferences.getInt(setting, if (index == 0) 1 else 0).coerceIn(options.indices)
             AlertDialog.Builder(this).setTitle(if (index == 0) "Playback speed" else "Picture fit")
-                .setSingleChoiceItems(options, preset) { dialog, value ->
+                .setSingleChoiceItems(elAll(options), preset) { dialog, value ->
                     preferences.edit().putInt(setting, value).apply()
                     applyPlayback()
                     dialog.dismiss()
-                }.setNegativeButton("Cancel", null).show()
-        }.setNegativeButton("Close", null).show()
+                }.setNegativeButton(el("Cancel"), null).show()
+        }.setNegativeButton(el("Close"), null).show()
     }
 
     private var subDelayMs = 0L
@@ -431,9 +438,9 @@ class VlcPlayerActivity : AppCompatActivity() {
     private fun subtitleTiming() {
         fun label() = "Subtitle delay: %+.1f s".format(Locale.ROOT, subDelayMs / 1000.0)
         val dialog = AlertDialog.Builder(this).setTitle(label())
-            .setPositiveButton("Later +0.5 s", null)
-            .setNegativeButton("Earlier −0.5 s", null)
-            .setNeutralButton("Done", null).create()
+            .setPositiveButton(el("Later +0.5 s"), null)
+            .setNegativeButton(el("Earlier −0.5 s"), null)
+            .setNeutralButton(el("Done"), null).create()
         dialog.setOnShowListener {
             fun change(delta: Long) {
                 subDelayMs += delta

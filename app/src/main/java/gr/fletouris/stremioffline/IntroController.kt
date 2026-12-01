@@ -115,7 +115,7 @@ class IntroController(
         if (mode == "auto") {
             done += kind; seek(s.end); state = 2; shown = kind; undoUntil = now + 7000
             android.util.Log.d("IntroSkip", "$id: auto-skip $kind ${pos / 1000}s -> ${s.end / 1000}s (${s.src})")
-            show("Skipped $kind · Undo", false) { seek(s.start); reset() }
+            show(if (Core.cfg.uiLanguage == "el") "Παραλείφθηκε · Αναίρεση" else "Skipped $kind · Undo", false) { seek(s.start); reset() }
         } else if (state != 1 || shown != kind) {
             state = 1; shown = kind
             show(if (kind == "recap") "Skip recap" else "Skip intro", true) { done += kind; seek(s.end); reset() }

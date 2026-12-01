@@ -16,6 +16,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import android.app.SearchManager
+import android.speech.RecognizerIntent
+import org.json.JSONObject
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -24,6 +28,29 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private val surfaceColor = Color.rgb(17, 16, 28)
+    private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (!text.isNullOrEmpty()) web.evaluateJavascript("window.voiceSearchResult && window.voiceSearchResult(${JSONObject.quote(text)})", null)
+    }
+
+    /** Voice search with the remote's microphone or the tablet's, in the interface language. */
+    private fun startVoiceSearch() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (Core.cfg.uiLanguage == "el") "el-GR" else "en-US")
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, tr("Say a movie or series", "Πείτε μια ταινία ή σειρά"))
+        runCatching { speech.launch(intent) }.onFailure {
+            android.widget.Toast.makeText(this, tr("Voice search isn't available on this device", "Η φωνητική αναζήτηση δεν είναι διαθέσιμη σε αυτή τη συσκευή"), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_SEARCH || event.keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) {
+            if (event.action == android.view.KeyEvent.ACTION_UP) startVoiceSearch()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +105,17 @@ class MainActivity : AppCompatActivity() {
 
     /** stremioffline://play/<movie|series>/<id> (Google TV row, Home Assistant, adb): start playback straight away. */
     private fun playLink(intent: Intent): String? {
+        // "Search for … on StremiOffline" from Google Assistant or the system search.
+        if (intent.action == Intent.ACTION_SEARCH || intent.action == "com.google.android.gms.actions.SEARCH_ACTION") {
+            val q = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty().take(100)
+            return if (q.isEmpty()) "search" else "search/${Uri.encode(q)}"
+        }
         val data = intent.data ?: return null
+        if (data.scheme == "stremioffline" && data.host == "open") {
+            // stremioffline://open/title/series/tt123 opens a page (Home Assistant, tests).
+            val path = data.path.orEmpty()
+            return if (Regex("^/[a-z]+(/[A-Za-z0-9:._-]+){0,3}$").matches(path)) path.removePrefix("/") else null
+        }
         if (data.scheme != "stremioffline" || data.host != "play") return null
         val id = data.lastPathSegment ?: return null
         if (!Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) return null
@@ -99,6 +136,7 @@ class MainActivity : AppCompatActivity() {
         Core.startServer()
         Core.cfg.refreshDir(); Core.library.invalidate()
         web.evaluateJavascript("window.appResume && window.appResume()", null)
+        HomeChannel.refresh(this)
     }
 
     private fun openStorageSettings() {
@@ -137,5 +175,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         @JavascriptInterface fun version(): String = BuildConfig.VERSION_NAME
+        @JavascriptInterface fun voiceSearch() = runOnUiThread { startVoiceSearch() }
     }
 }

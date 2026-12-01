@@ -125,3 +125,193 @@ function applyInterface(settings) {
   const guide = document.querySelector('.nav-guide'); if (guide) guide.innerHTML = t('NAV_GUIDE');
 }
 applyInterface(null);
+
+// Title page, library and pages redesigned for 4.0.
+Object.assign(I18N.en, {
+  BACK: 'Back', LOADING: 'Loading…', OFFLINE: 'Offline', WATCHED: 'Watched', PCT_WATCHED: '{{n}}% watched', N_WATCHED: '{{n}} watched',
+  IN_LIBRARY: 'In Library', ADD_TO_LIBRARY: 'Add to Library', TRAILER: 'Trailer', MARK_WATCHED: 'Mark as watched', MARK_UNWATCHED: 'Mark as unwatched',
+  DISMISS: 'Dismiss', PLAY: 'Play', DOWNLOADED: 'Downloaded', WAITING_DOWNLOAD: 'Waiting to download…', PAUSED: 'Paused', DOWNLOADING: 'Downloading…',
+  CHOOSE_QUALITY: 'Choose quality', NO_EPISODES: 'No episodes found.', SPECIALS: 'Specials', SEASON: 'Season', SEASON_N: 'Season {{n}}',
+  PREVIOUS_SEASON: 'Previous season', NEXT_SEASON: 'Next season', MARK_SEASON_WATCHED: 'Mark season watched', MARK_SEASON_UNWATCHED: 'Mark season unwatched',
+  DOWNLOAD_SEASON: 'Download season ({{n}})', DOWNLOAD_UNWATCHED: 'Download unwatched ({{n}})', UP_NEXT: 'Up next', COMING_ON: 'Coming {{date}}',
+  DOWNLOAD_OPTIONS_FOR: 'Download options for {{name}}', DIRECTOR: 'Director', WRITERS: 'Writers', CAST: 'Cast',
+});
+Object.assign(I18N.el, {
+  BACK: 'Πίσω', LOADING: 'Φόρτωση…', OFFLINE: 'Εκτός σύνδεσης', WATCHED: 'Προβλήθηκε', PCT_WATCHED: '{{n}}% προβλήθηκε', N_WATCHED: '{{n}} προβλήθηκαν',
+  IN_LIBRARY: 'Στη βιβλιοθήκη', ADD_TO_LIBRARY: 'Εισαγωγή στη βιβλιοθήκη', TRAILER: 'Τρέιλερ', MARK_WATCHED: 'Σήμανση ως προβεβλημένο', MARK_UNWATCHED: 'Σήμανση ως μη προβεβλημένο',
+  DISMISS: 'Απόρριψη', PLAY: 'Αναπαραγωγή', DOWNLOADED: 'Έχει ληφθεί', WAITING_DOWNLOAD: 'Αναμονή για λήψη…', PAUSED: 'Σε παύση', DOWNLOADING: 'Λήψη…',
+  CHOOSE_QUALITY: 'Επιλογή ποιότητας', NO_EPISODES: 'Δεν βρέθηκαν επεισόδια.', SPECIALS: 'Ειδικά', SEASON: 'Κύκλος', SEASON_N: 'Κύκλος {{n}}',
+  PREVIOUS_SEASON: 'Προηγούμενος κύκλος', NEXT_SEASON: 'Επόμενος κύκλος', MARK_SEASON_WATCHED: 'Σήμανση κύκλου ως προβεβλημένου', MARK_SEASON_UNWATCHED: 'Σήμανση κύκλου ως μη προβεβλημένου',
+  DOWNLOAD_SEASON: 'Λήψη κύκλου ({{n}})', DOWNLOAD_UNWATCHED: 'Λήψη όσων δεν προβλήθηκαν ({{n}})', UP_NEXT: 'Επόμενο', COMING_ON: 'Έρχεται {{date}}',
+  DOWNLOAD_OPTIONS_FOR: 'Επιλογές λήψης για {{name}}', DIRECTOR: 'Σκηνοθεσία', WRITERS: 'Σενάριο', CAST: 'Ηθοποιοί',
+});
+
+// Greek for every other page. Pages are drawn in English; when Greek is chosen, text and labels are swapped as they
+// appear on screen, so new pages, sheets and messages are covered without each one calling t().
+const EL_TEXT = new Map(Object.entries({
+  // Home, Discover, Search, Calendar
+  'Calendar': 'Ημερολόγιο', 'Release calendar': 'Ημερολόγιο κυκλοφοριών', 'Discover': 'Ανακάλυψη', 'Explore catalogs': 'Εξερεύνηση καταλόγων',
+  'Popular series': 'Δημοφιλείς σειρές', 'Popular movies': 'Δημοφιλείς ταινίες', 'Top rated series': 'Κορυφαίες σειρές', 'Top rated movies': 'Κορυφαίες ταινίες',
+  'View series': 'Προβολή σειράς', 'View movie': 'Προβολή ταινίας', 'Connect your Stremio account': 'Σύνδεση λογαριασμού Stremio',
+  'Loading titles…': 'Φόρτωση τίτλων…', 'Loading catalogs…': 'Φόρτωση καταλόγων…', 'Loading…': 'Φόρτωση…', 'Loading streams…': 'Φόρτωση ροών…',
+  'No discovery titles are available right now.': 'Δεν υπάρχουν τίτλοι αυτή τη στιγμή.',
+  'Discovery needs internet. Your saved files are under Downloads.': 'Η ανακάλυψη χρειάζεται internet. Τα αρχεία σας είναι στις Λήψεις.',
+  'Streaming services': 'Υπηρεσίες streaming', 'US catalogs': 'Κατάλογοι ΗΠΑ', 'Type': 'Τύπος', 'Catalog': 'Κατάλογος', 'Genre': 'Είδος', 'Years': 'Χρονιές',
+  'Year': 'Έτος', 'Rating': 'Βαθμολογία', 'Sort': 'Ταξινόμηση', 'Sort by': 'Ταξινόμηση', 'Movies': 'Ταινίες', 'Series': 'Σειρές', 'Channels': 'Κανάλια',
+  'Live TV': 'Live TV', 'Other': 'Άλλο', 'All': 'Όλα', 'Any': 'Όλα', 'Popular': 'Δημοφιλή', 'Top rated': 'Κορυφαία', 'Newest first': 'Νεότερα πρώτα',
+  'Oldest first': 'Παλαιότερα πρώτα', 'Catalog order': 'Σειρά καταλόγου', 'All genres': 'Όλα τα είδη', 'Any year': 'Οποιοδήποτε έτος',
+  'Any rating': 'Οποιαδήποτε βαθμολογία', 'Before 1980': 'Πριν το 1980', 'Load more': 'Περισσότερα', 'Clear filters': 'Καθαρισμός φίλτρων',
+  'No titles found': 'Δεν βρέθηκαν τίτλοι', 'Try a different catalog or filter.': 'Δοκιμάστε άλλο κατάλογο ή φίλτρο.',
+  'No movie or series catalogs are available.': 'Δεν υπάρχουν κατάλογοι ταινιών ή σειρών.', 'Discover catalog': 'Κατάλογος ανακάλυψης',
+  'Search': 'Αναζήτηση', 'Search movies and series': 'Αναζήτηση ταινιών και σειρών', 'Search needs internet. Your downloads are ready to watch.': 'Η αναζήτηση χρειάζεται internet. Οι λήψεις σας είναι έτοιμες.',
+  "You're offline": 'Δεν υπάρχει σύνδεση', 'Titles': 'Τίτλοι', 'Movie details': 'Λεπτομέρειες ταινίας',
+  'Connect your Stremio account to see upcoming episodes from saved series.': 'Συνδέστε τον λογαριασμό Stremio για να βλέπετε τα επόμενα επεισόδια των σειρών σας.',
+  'No scheduled releases found for your saved series.': 'Δεν βρέθηκαν προγραμματισμένες κυκλοφορίες για τις σειρές σας.', 'Checking saved series…': 'Έλεγχος σειρών…',
+  // Library
+  'My Library': 'Η βιβλιοθήκη μου', 'Refresh library': 'Ανανέωση βιβλιοθήκης', 'Refreshing from Stremio…': 'Ανανέωση από το Stremio…', 'Saved titles': 'Αποθηκευμένοι τίτλοι',
+  'Recent': 'Πρόσφατα', 'Last watched': 'Τελευταία προβολή', 'A–Z': 'Α–Ω', 'Z–A': 'Ω–Α', 'Most watched': 'Περισσότερες προβολές', 'Watched first': 'Προβεβλημένα πρώτα',
+  'Unwatched first': 'Μη προβεβλημένα πρώτα', 'Library filters': 'Φίλτρα βιβλιοθήκης', 'In progress': 'Σε εξέλιξη', 'Not watched': 'Δεν προβλήθηκε',
+  'Not watched yet': 'Δεν προβλήθηκε ακόμη', 'Unwatched': 'Μη προβεβλημένα', 'Watched': 'Προβλήθηκε', 'All caught up': 'Είστε ενημερωμένοι',
+  'No matching titles': 'Κανένας τίτλος', 'Choose a different filter to see more titles.': 'Επιλέξτε άλλο φίλτρο για περισσότερους τίτλους.',
+  'Your library is empty': 'Η βιβλιοθήκη σας είναι άδεια', 'Add titles to My Library in Stremio, then refresh here.': 'Προσθέστε τίτλους στη βιβλιοθήκη του Stremio και ανανεώστε εδώ.',
+  'Your movies and series': 'Οι ταινίες και οι σειρές σας', 'Get started': 'Ξεκινήστε', 'View downloads': 'Προβολή λήψεων', 'Loading library': 'Φόρτωση βιβλιοθήκης',
+  'Connect your Stremio account to see your library, resume shows, and find the next episode.': 'Συνδέστε τον λογαριασμό Stremio για να βλέπετε τη βιβλιοθήκη σας, να συνεχίζετε σειρές και να βρίσκετε το επόμενο επεισόδιο.',
+  "Couldn't load your Stremio library": 'Δεν ήταν δυνατή η φόρτωση της βιβλιοθήκης Stremio',
+  'Add to My Library': 'Εισαγωγή στη βιβλιοθήκη', 'Remove from My Library': 'Αφαίρεση από τη βιβλιοθήκη', 'Added to My Library': 'Προστέθηκε στη βιβλιοθήκη',
+  'Removed from My Library': 'Αφαιρέθηκε από τη βιβλιοθήκη', 'Dismiss from Continue Watching': 'Αφαίρεση από τη Συνέχιση παρακολούθησης',
+  'Removed from Continue Watching': 'Αφαιρέθηκε από τη Συνέχιση παρακολούθησης', 'Marked watched': 'Σημειώθηκε ως προβεβλημένο', 'Marked unwatched': 'Σημειώθηκε ως μη προβεβλημένο',
+  'Season marked watched': 'Ο κύκλος σημειώθηκε ως προβεβλημένος', 'Season marked unwatched': 'Ο κύκλος σημειώθηκε ως μη προβεβλημένος', 'Choose an episode': 'Επιλέξτε επεισόδιο',
+  'Next episode': 'Επόμενο επεισόδιο', 'Download next': 'Λήψη επόμενου', 'Download all': 'Λήψη όλων', 'Options': 'Επιλογές', 'View': 'Προβολή', 'Mark': 'Σήμανση',
+  // Title page, streams, playing
+  'Play': 'Αναπαραγωγή', 'Play now': 'Αναπαραγωγή', 'Choose a stream': 'Επιλογή ροής', 'Choose another stream': 'Επιλογή άλλης ροής', 'Choose quality': 'Επιλογή ποιότητας',
+  'Choose quality…': 'Επιλογή ποιότητας…', 'Finding online streams…': 'Αναζήτηση online ροών…', 'Finding the best stream…': 'Αναζήτηση της καλύτερης ροής…',
+  'No playable streams': 'Δεν υπάρχουν ροές για αναπαραγωγή', 'No downloadable streams': 'Δεν υπάρχουν ροές για λήψη', 'Couldn’t load streams': 'Δεν φορτώθηκαν οι ροές',
+  'No streams match these filters.': 'Καμία ροή δεν ταιριάζει με τα φίλτρα.', 'Your sources returned no direct links for this title.': 'Οι πηγές σας δεν έδωσαν απευθείας συνδέσμους για αυτόν τον τίτλο.',
+  'Your sources returned no compatible links.': 'Οι πηγές σας δεν έδωσαν συμβατούς συνδέσμους.', 'Resolution': 'Ανάλυση', 'Dynamic range': 'Δυναμικό εύρος',
+  'Audio': 'Ήχος', 'Subtitles': 'Υπότιτλοι', 'Unknown resolution': 'Άγνωστη ανάλυση', 'No HDR label': 'Χωρίς HDR', 'Audio unlabeled': 'Ήχος χωρίς ετικέτα', 'Unlabeled': 'Χωρίς ετικέτα',
+  'RECOMMENDED': 'ΠΡΟΤΕΙΝΕΤΑΙ', 'Best': 'Καλύτερη', 'Higher': 'Υψηλότερη', "Can't play here": 'Δεν παίζει εδώ', 'Open with…': 'Άνοιγμα με…', 'Open in VLC': 'Άνοιγμα στο VLC',
+  'Get VLC (free)': 'Λήψη VLC (δωρεάν)', 'VLC plays every format and loads the Greek subtitles.': 'Το VLC παίζει κάθε μορφή και φορτώνει τους ελληνικούς υπότιτλους.',
+  'Open StremiOffline on Android to play provider streams.': 'Ανοίξτε το StremiOffline στο Android για αναπαραγωγή ροών.', 'Not downloaded': 'Δεν έχει ληφθεί', 'Back to title': 'Πίσω στον τίτλο',
+  // Downloads
+  'Downloads': 'Λήψεις', 'Download': 'Λήψη', 'Downloaded': 'Έχει ληφθεί', 'Downloading': 'Λήψη', 'Downloading…': 'Λήψη…', 'Queued': 'Σε αναμονή', 'Paused': 'Σε παύση',
+  'Failed': 'Απέτυχε', 'Complete': 'Ολοκληρώθηκε', 'Completed': 'Ολοκληρώθηκαν', 'Active': 'Ενεργές', 'Waiting…': 'Αναμονή…', 'Download progress': 'Πρόοδος λήψης',
+  'Download activity': 'Δραστηριότητα λήψεων', 'Back to Downloads': 'Πίσω στις Λήψεις', 'Go to Downloads': 'Μετάβαση στις Λήψεις', 'On this device': 'Σε αυτή τη συσκευή',
+  'Smart Downloads': 'Έξυπνες λήψεις', 'Download started': 'Η λήψη ξεκίνησε', 'Download deleted': 'Η λήψη διαγράφηκε', 'Deleted': 'Διαγράφηκε', 'Delete': 'Διαγραφή',
+  'Delete download': 'Διαγραφή λήψης', 'Delete watched': 'Διαγραφή προβεβλημένων', 'Delete watched downloads': 'Διαγραφή προβεβλημένων λήψεων',
+  'Delete watched downloads?': 'Διαγραφή προβεβλημένων λήψεων;', 'Delete watched episodes': 'Διαγραφή προβεβλημένων επεισοδίων', 'No watched downloads': 'Δεν υπάρχουν προβεβλημένες λήψεις',
+  'Checking watch history…': 'Έλεγχος ιστορικού προβολής…', 'Couldn’t check watch history': 'Δεν ελέγχθηκε το ιστορικό προβολής',
+  'Finished movies and episodes appear here when their watch status is known.': 'Οι ταινίες και τα επεισόδια που τελειώσατε εμφανίζονται εδώ.',
+  'This removes offline files from this device. Your watch history stays saved.': 'Διαγράφονται τα αρχεία από τη συσκευή. Το ιστορικό προβολής μένει.',
+  'Pause download': 'Παύση λήψης', 'Resume download': 'Συνέχιση λήψης', 'Cancel download': 'Ακύρωση λήψης', 'Remove': 'Αφαίρεση', 'Try again': 'Δοκιμάστε ξανά',
+  'Start download': 'Έναρξη λήψης', 'Download to this device?': 'Λήψη σε αυτή τη συσκευή;', "Couldn't start the download": 'Η λήψη δεν ξεκίνησε',
+  'Already downloaded': 'Έχει ήδη ληφθεί', 'Already downloading': 'Γίνεται ήδη λήψη', 'Nothing new to download': 'Τίποτα νέο για λήψη',
+  'Best match for your quality setting': 'Η καλύτερη για τη ρύθμιση ποιότητας', 'Best quality for your settings, Greek subtitles': 'Καλύτερη ποιότητα για τις ρυθμίσεις σας, ελληνικοί υπότιτλοι',
+  'See every stream your sources returned': 'Δείτε όλες τις ροές από τις πηγές σας', 'No active downloads.': 'Δεν υπάρχουν ενεργές λήψεις.',
+  'Completed downloads will appear here.': 'Οι ολοκληρωμένες λήψεις θα εμφανίζονται εδώ.', 'Movies and series you download appear here.': 'Οι ταινίες και οι σειρές που κατεβάζετε εμφανίζονται εδώ.',
+  'Find something to download': 'Βρείτε κάτι για λήψη', 'Find more to download': 'Βρείτε περισσότερα για λήψη', 'Set up downloads': 'Ρύθμιση λήψεων',
+  'Download with Greek subtitles and watch without internet.': 'Κατεβάστε με ελληνικούς υπότιτλους και δείτε χωρίς internet.',
+  'Downloads one after another': 'Λήψεις η μία μετά την άλλη', 'Available storage could not be read': 'Δεν διαβάστηκε ο διαθέσιμος χώρος', 'available for downloads': 'διαθέσιμα για λήψεις',
+  'Use a shared download folder': 'Κοινόχρηστος φάκελος λήψεων', 'Optional. Android’s file access setting lets you see downloads in My Files.': 'Προαιρετικό. Με την πρόσβαση αρχείων του Android βλέπετε τις λήψεις στα Αρχεία μου.',
+  'Enable download notifications': 'Ενεργοποίηση ειδοποιήσεων λήψης', 'See download progress in Android notifications.': 'Δείτε την πρόοδο στις ειδοποιήσεις του Android.',
+  'Finish an episode and the next one downloads automatically.': 'Τελειώστε ένα επεισόδιο και το επόμενο κατεβαίνει αυτόματα.', 'Free up space once you finish an episode.': 'Ελευθερώστε χώρο όταν τελειώνετε ένα επεισόδιο.',
+  'Turn on to download the next episode automatically.': 'Ενεργοποιήστε για αυτόματη λήψη του επόμενου επεισοδίου.', 'Check subtitles': 'Έλεγχος υποτίτλων',
+  'Sync subtitles with the audio': 'Συγχρονισμός υποτίτλων με τον ήχο', 'Listens to the speech and fixes the timing': 'Ακούει την ομιλία και διορθώνει τον χρονισμό',
+  'Checking subtitles — this takes a minute': 'Έλεγχος υποτίτλων — διαρκεί ένα λεπτό', 'Listening to the audio — this takes a few minutes': 'Ακρόαση του ήχου — διαρκεί λίγα λεπτά',
+  'Generate AI subtitles': 'Δημιουργία υποτίτλων με AI', 'AI subtitles': 'Υπότιτλοι AI', 'No subtitles yet — search again': 'Δεν υπάρχουν υπότιτλοι — νέα αναζήτηση',
+  'Translate the English subtitle on this tablet': 'Μετάφραση του αγγλικού υπότιτλου σε αυτό το tablet',
+  'Translating on this tablet — you will get a notice when it is done': 'Μετάφραση σε αυτό το tablet — θα ειδοποιηθείτε όταν τελειώσει',
+  'Maximum size': 'Μέγιστο μέγεθος', 'Prefer compatible files': 'Προτίμηση συμβατών αρχείων', 'Only pick what this device decodes in hardware.': 'Μόνο ό,τι αποκωδικοποιεί η συσκευή με υλικό.',
+  'Best for this device': 'Η καλύτερη για αυτή τη συσκευή', 'Standard': 'Κανονική', 'Downloads faster, uses less storage': 'Πιο γρήγορη λήψη, λιγότερος χώρος',
+  'Full HD, uses more storage': 'Full HD, περισσότερος χώρος', 'Recommended · picks the resolution that fills your screen': 'Προτείνεται · επιλέγει την ανάλυση της οθόνης σας',
+  // Settings, account, sources, updates
+  'Save': 'Αποθήκευση', 'Saved': 'Αποθηκεύτηκε', 'Cancel': 'Άκυρο', 'Close dialog': 'Κλείσιμο', 'Back': 'Πίσω', 'Version': 'Έκδοση', 'Build number': 'Αριθμός έκδοσης',
+  'Build type': 'Τύπος έκδοσης', 'Build details': 'Στοιχεία έκδοσης', 'Build information': 'Πληροφορίες έκδοσης', 'Installed build': 'Εγκατεστημένη έκδοση', 'Release notes': 'Σημειώσεις έκδοσης',
+  'About StremiOffline': 'Σχετικά με το StremiOffline', 'The installed version and Android build number are available here.': 'Εδώ θα βρείτε την έκδοση και τον αριθμό έκδοσης Android.',
+  'Download and install': 'Λήψη και εγκατάσταση', 'Update failed': 'Η ενημέρωση απέτυχε', 'Confirm the installation on screen': 'Επιβεβαιώστε την εγκατάσταση στην οθόνη',
+  'Allow “Install unknown apps” for StremiOffline, come back and press again': 'Επιτρέψτε την «Εγκατάσταση άγνωστων εφαρμογών» για το StremiOffline και πατήστε ξανά',
+  'GitHub token for updates': 'Token GitHub για ενημερώσεις', 'GitHub token saved': 'Το token GitHub αποθηκεύτηκε', 'GitHub token removed': 'Το token GitHub αφαιρέθηκε',
+  'Audio language': 'Γλώσσα ήχου', 'Audio language saved': 'Η γλώσσα ήχου αποθηκεύτηκε', 'Subtitle languages': 'Γλώσσες υποτίτλων', 'Subtitle sources': 'Πηγές υποτίτλων',
+  'Download sources': 'Πηγές λήψεων', 'Download source': 'Πηγή λήψης', 'Manage sources': 'Διαχείριση πηγών', 'Stremio account': 'Λογαριασμός Stremio',
+  'Connect Stremio account': 'Σύνδεση λογαριασμού Stremio', 'Connect account': 'Σύνδεση λογαριασμού', 'Stremio email': 'Email Stremio', 'Password': 'Κωδικός',
+  'Show password': 'Εμφάνιση κωδικού', 'Hide password': 'Απόκρυψη κωδικού', 'Sign out': 'Αποσύνδεση', 'Finish sign-in': 'Ολοκλήρωση σύνδεσης', 'Connecting…': 'Σύνδεση…',
+  'Sync now': 'Συγχρονισμός τώρα', 'Syncing…': 'Συγχρονισμός…', 'Addons sync automatically': 'Τα πρόσθετα συγχρονίζονται αυτόματα', 'Test links': 'Έλεγχος συνδέσμων', 'Test': 'Δοκιμή',
+  'Testing…': 'Δοκιμή…', 'Manual links': 'Χειροκίνητοι σύνδεσμοι', 'Addons not in your Stremio account, one manifest link per line.': 'Πρόσθετα εκτός λογαριασμού Stremio, ένας σύνδεσμος manifest ανά γραμμή.',
+  'Your password goes to Stremio. This app keeps your sign-in token.': 'Ο κωδικός πηγαίνει στο Stremio. Η εφαρμογή κρατά μόνο το token σύνδεσης.',
+  'Sign in with Stremio to import your addons': 'Συνδεθείτε στο Stremio για εισαγωγή των πρόσθετων', 'Sign out of Stremio? Imported addons will be removed (downloads stay).': 'Αποσύνδεση από το Stremio; Τα πρόσθετα θα αφαιρεθούν (οι λήψεις μένουν).',
+  'No stream or subtitle addons found in this account.': 'Δεν βρέθηκαν πρόσθετα ροών ή υποτίτλων σε αυτόν τον λογαριασμό.', 'Connect your account and check for download sources.': 'Συνδέστε τον λογαριασμό και ελέγξτε τις πηγές λήψεων.',
+  'Account connected. Retry source sync in Account & sources.': 'Ο λογαριασμός συνδέθηκε. Ξαναδοκιμάστε τον συγχρονισμό στο Λογαριασμός & πηγές.',
+  'Sign-in timed out. Try again.': 'Η σύνδεση έληξε. Δοκιμάστε ξανά.', 'Include keywords': 'Λέξεις που περιλαμβάνονται', 'Exclude keywords': 'Λέξεις που εξαιρούνται',
+  'Keyboard navigation': 'Πλοήγηση με πλήκτρα', 'Use the arrows to move between controls. Press Left at the edge of a row for the main menu, Enter to open, and Escape to close.': 'Τα βέλη μετακινούν την επιλογή. Αριστερά στην άκρη ανοίγει το μενού, Enter ανοίγει, Escape κλείνει.',
+  'Episode notification settings': 'Ρυθμίσεις ειδοποιήσεων επεισοδίων', 'Android media library and player': 'Βιβλιοθήκη πολυμέσων και πρόγραμμα αναπαραγωγής Android',
+  'For formats the built-in player can\'t play': 'Για μορφές που δεν παίζει το ενσωματωμένο πρόγραμμα', 'Automatic': 'Αυτόματα', 'English': 'Αγγλικά', 'Greek': 'Ελληνικά',
+  'Off': 'Ανενεργό', 'Experimental': 'Πειραματικό', 'Development': 'Ανάπτυξη', 'Unavailable': 'Μη διαθέσιμο', 'Not checked': 'Δεν ελέγχθηκε', 'Unable to load page': 'Η σελίδα δεν φορτώθηκε',
+  'When to translate': 'Πότε γίνεται μετάφραση', 'Only when I ask': 'Μόνο όταν το ζητώ', 'Never translate on this tablet.': 'Ποτέ μετάφραση σε αυτό το tablet.',
+  'After a download, if the Pi has no Greek subtitle (or is off), translate here.': 'Μετά από λήψη, αν το Pi δεν έχει ελληνικό υπότιτλο (ή είναι κλειστό), μετάφραση εδώ.',
+  'Add a provider': 'Προσθήκη παρόχου', 'Add to list': 'Προσθήκη στη λίστα', 'API key': 'Κλειδί API', 'Model name': 'Όνομα μοντέλου', 'Test local model': 'Δοκιμή τοπικού μοντέλου',
+  'Local model (always first)': 'Τοπικό μοντέλο (πάντα πρώτο)', 'Own server': 'Δικός σας server', 'Sign in with a plan (no key)': 'Σύνδεση με συνδρομή (χωρίς κλειδί)',
+  'Enter an API key first.': 'Βάλτε πρώτα κλειδί API.', 'Sign in with ChatGPT': 'Σύνδεση με ChatGPT', 'Sign in with Grok': 'Σύνδεση με Grok',
+  'Sign in with ChatGPT first.': 'Συνδεθείτε πρώτα με ChatGPT.', 'Sign in with Grok first.': 'Συνδεθείτε πρώτα με Grok.', '✓ Signed in': '✓ Συνδέθηκε',
+  'Model is chosen automatically; leave it empty.': 'Το μοντέλο επιλέγεται αυτόματα· αφήστε το κενό.',
+  'Approve in the browser tab that opened, then return to this app…': 'Εγκρίνετε στην καρτέλα που άνοιξε και επιστρέψτε στην εφαρμογή…',
+  'Discover includes US movie and series catalogs from eight streaming services.': 'Η Ανακάλυψη περιλαμβάνει καταλόγους ΗΠΑ από οκτώ υπηρεσίες streaming.',
+  // Player choices and menu
+  'Travel': 'Ταξίδι', 'Prepare for trip': 'Προετοιμασία για ταξίδι', "Downloads the next 3 episodes of every series you're watching, and movies in progress.": 'Κατεβάζει τα επόμενα 3 επεισόδια κάθε σειράς που βλέπετε και τις ταινίες σε εξέλιξη.',
+  'Download on Wi-Fi only': 'Λήψη μόνο μέσω Wi-Fi', 'Downloads wait while you are on mobile data or a hotspot.': 'Οι λήψεις περιμένουν όσο είστε σε δεδομένα κινητής ή hotspot.',
+  'Download overnight': 'Λήψη τη νύχτα', 'Queued downloads start only during the night hours below.': 'Οι λήψεις ξεκινούν μόνο τις νυχτερινές ώρες παρακάτω.',
+  'Night starts': 'Έναρξη νύχτας', 'Night ends': 'Λήξη νύχτας', 'Storage limit': 'Όριο χώρου', 'No limit': 'Χωρίς όριο',
+  'Downloads wait once StremiOffline uses this much space.': 'Οι λήψεις περιμένουν όταν το StremiOffline φτάσει αυτόν τον χώρο.', 'Waiting for Wi-Fi': 'Αναμονή για Wi-Fi',
+  'Server address': 'Διεύθυνση server', 'Access token': 'Token πρόσβασης', 'Device name': 'Όνομα συσκευής', 'Send a test event': 'Αποστολή δοκιμαστικού συμβάντος',
+  'Home Assistant received the test event': 'Το Home Assistant έλαβε το δοκιμαστικό συμβάν', 'For example http://192.168.1.128:8123': 'Για παράδειγμα http://192.168.1.128:8123',
+  'Shown in the events, e.g. Living Room TV': 'Εμφανίζεται στα συμβάντα, π.χ. TV σαλονιού',
+  'A long-lived access token from your Home Assistant profile. Stored on this device only; leave empty to remove.': 'Token μακράς διάρκειας από το προφίλ σας στο Home Assistant. Αποθηκεύεται μόνο σε αυτή τη συσκευή· αφήστε κενό για αφαίρεση.',
+  'Voice search': 'Φωνητική αναζήτηση', 'Menu': 'Μενού', 'Close': 'Κλείσιμο', 'ON': 'ΕΝΕΡΓΟ', 'OFF': 'ΑΝΕΝΕΡΓΟ',
+}));
+const EL_RULES = [
+  [/^Downloading… (\d+)%$/, 'Λήψη… $1%'], [/^Paused · (\d+)%$/, 'Σε παύση · $1%'], [/^Next: (S\d+E\d+)$/, 'Επόμενο: $1'], [/^(\d+)% watched$/, '$1% προβλήθηκε'],
+  [/^Play (S\d+E\d+)$/, 'Αναπαραγωγή $1'], [/^Resume (S\d+E\d+)$/, 'Συνέχεια $1'], [/^No results for “(.*)”$/, 'Κανένα αποτέλεσμα για «$1»'],
+  [/^(\d+) titles?$/, '$1 τίτλοι'], [/^Download season \((\d+)\)$/, 'Λήψη κύκλου ($1)'], [/^Download unwatched \((\d+)\)$/, 'Λήψη όσων δεν προβλήθηκαν ($1)'],
+  [/^Downloading (\d+) episodes?$/, 'Λήψη $1 επεισοδίων'], [/^Delete (\d+) watched downloads? · (.+)$/, 'Διαγραφή $1 προβεβλημένων λήψεων · $2'],
+  [/^Used · (.+)$/, 'Σε χρήση · $1'], [/^Free · (.+)$/, 'Ελεύθερα · $1'], [/^Recommended · (.+)$/, 'Προτείνεται · $1'], [/^Signed in as (.+)$/, 'Συνδεδεμένος ως $1'],
+  [/^You have the latest version \((.+)\)$/, 'Έχετε την τελευταία έκδοση ($1)'], [/^StremiOffline (.+) is available$/, 'Διαθέσιμο το StremiOffline $1'],
+  [/^Synced: (\d+) download, (\d+) subtitle source\(s\)$/, 'Συγχρονίστηκαν: $1 πηγές λήψεων, $2 πηγές υποτίτλων'], [/^(\d+) min ago$/, 'πριν $1 λεπτά'], [/^(\d+) h ago$/, 'πριν $1 ώρες'],
+  [/^Downloading in (.+)$/, 'Λήψη σε $1'], [/^Downloading$/, 'Λήψη'], [/^Coming (.+)$/, 'Έρχεται $1'], [/^Season (\d+)$/, 'Κύκλος $1'],
+  [/^Waiting for the night window \((.+)\)$/, 'Αναμονή για τις νυχτερινές ώρες ($1)'], [/^Storage limit reached \((.+)\)$/, 'Συμπληρώθηκε το όριο χώρου ($1)'],
+  [/^Preparing for the trip: (\d+) downloads queued$/, 'Προετοιμασία ταξιδιού: $1 λήψεις σε αναμονή'],
+];
+function translateText(value) {
+  const key = value.trim();
+  if (!key || !/[A-Za-z]/.test(key)) return null;
+  let out = EL_TEXT.get(key);
+  if (out === undefined) for (const [re, rep] of EL_RULES) { if (re.test(key)) { out = key.replace(re, rep); break; } }
+  if (out === undefined && key.includes(' · ')) {
+    // "Popular series · 2026": translate each part on its own.
+    const parts = key.split(' · '); const done = parts.map((p) => EL_TEXT.get(p) ?? p);
+    if (done.some((p, i) => p !== parts[i])) out = done.join(' · ');
+  }
+  return out === undefined || out === key ? null : value.replace(key, out);
+}
+function translateNode(node) {
+  if (UI_LANG !== 'el' || !node) return;
+  if (node.nodeType === 3) {
+    const v = translateText(node.nodeValue); if (v !== null) node.nodeValue = v; return;
+  }
+  if (node.nodeType !== 1 || /^(SCRIPT|STYLE|TEXTAREA)$/.test(node.tagName)) return;
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let n = node; n; n = walker.nextNode()) {
+    if (n.nodeType === 3) {
+      if (n.parentElement && /^(SCRIPT|STYLE|TEXTAREA)$/.test(n.parentElement.tagName)) continue;
+      const v = translateText(n.nodeValue); if (v !== null) n.nodeValue = v;
+    } else for (const a of ['aria-label', 'title', 'placeholder']) {
+      const val = n.getAttribute(a); if (!val) continue;
+      const v = translateText(val); if (v !== null) n.setAttribute(a, v);
+    }
+  }
+}
+new MutationObserver((changes) => {
+  if (UI_LANG !== 'el') return;
+  for (const c of changes) {
+    if (c.type === 'characterData') translateNode(c.target);
+    else if (c.type === 'attributes') { const val = c.target.getAttribute(c.attributeName); const v = val && translateText(val); if (v) c.target.setAttribute(c.attributeName, v); }
+    else c.addedNodes.forEach(translateNode);
+  }
+}).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-label', 'title', 'placeholder'] });

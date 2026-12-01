@@ -39,6 +39,15 @@ class Config(private val ctx: Context) {
     var subtitleLangs = mutableListOf("ell")
     var maxSubsPerLang = 2
     var maxConcurrent = 1
+    // Travel-friendly downloads
+    @Volatile var wifiOnly = false            // only download on Wi-Fi / unmetered networks
+    @Volatile var nightOnly = false           // only download between nightStart and nightEnd (local time)
+    @Volatile var nightStart = 1
+    @Volatile var nightEnd = 7
+    @Volatile var storageLimitGb = 0          // 0 = no limit
+    @Volatile var homeAssistantUrl: String? = null   // e.g. http://192.168.1.128:8123
+    @Volatile var homeAssistantToken: String? = null // long-lived access token (kept on the device only)
+    @Volatile var homeAssistantDevice = ""    // name used in Home Assistant events
     var metaUrl = "https://v3-cinemeta.strem.io"
     var quality = "auto"  // 3.0: best for this device (1080p on an 11-inch tablet)
     var preferCompatible = true
@@ -101,6 +110,10 @@ class Config(private val ctx: Context) {
         j.optJSONArray("subtitleLangs")?.let { a -> subtitleLangs = MutableList(a.length()) { a.getString(it) } }
         maxSubsPerLang = j.optInt("maxSubsPerLang", maxSubsPerLang)
         maxConcurrent = j.optInt("maxConcurrent", maxConcurrent)
+        wifiOnly = j.optBoolean("wifiOnly", false); nightOnly = j.optBoolean("nightOnly", false)
+        nightStart = j.optInt("nightStart", 1).coerceIn(0, 23); nightEnd = j.optInt("nightEnd", 7).coerceIn(0, 23)
+        storageLimitGb = j.optInt("storageLimitGb", 0).coerceIn(0, 4000)
+        homeAssistantUrl = j.str("homeAssistantUrl"); homeAssistantToken = j.str("homeAssistantToken"); homeAssistantDevice = j.optString("homeAssistantDevice", "")
         metaUrl = j.optString("metaUrl", metaUrl)
         quality = j.optString("quality", quality)
         // 3.0: the old default (1080p) becomes "best for this device"; a choice made on purpose (720p / 4K) stays
@@ -161,6 +174,8 @@ class Config(private val ctx: Context) {
         put("audioLanguage", audioLanguage)
         put("subtitleLangs", JSONArray(subtitleLangs))
         put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
+        put("wifiOnly", wifiOnly); put("nightOnly", nightOnly); put("nightStart", nightStart); put("nightEnd", nightEnd); put("storageLimitGb", storageLimitGb)
+        put("homeAssistantUrl", homeAssistantUrl ?: JSONObject.NULL); put("homeAssistantToken", homeAssistantToken ?: JSONObject.NULL); put("homeAssistantDevice", homeAssistantDevice)
         put("metaUrl", metaUrl); put("quality", quality); put("v3", true)
         put("preferCompatible", preferCompatible); put("smartDownloads", smartDownloads); put("deleteWatched", deleteWatched)
         put("stremioAuthKey", stremioAuthKey ?: JSONObject.NULL); put("stremioEmail", stremioEmail ?: JSONObject.NULL); put("lastSync", lastSync)
@@ -169,7 +184,7 @@ class Config(private val ctx: Context) {
     }
 
     /** What the UI may see (no auth token). */
-    @Synchronized fun publicJson(): JSONObject = toJson().apply { remove("stremioAuthKey"); remove("updateToken"); put("hasUpdateToken", updateToken != null); put("signedIn", stremioAuthKey != null); put("audioOptions", JSONObject(AudioLanguages.options)) }
+    @Synchronized fun publicJson(): JSONObject = toJson().apply { remove("stremioAuthKey"); remove("updateToken"); remove("homeAssistantToken"); put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null); put("signedIn", stremioAuthKey != null); put("audioOptions", JSONObject(AudioLanguages.options)) }
 
     @Synchronized fun save() = U.writeAtomic(file, toJson().toString(2))
 
@@ -220,6 +235,14 @@ class Config(private val ctx: Context) {
         if (p.has("subtitleLangs")) subtitleLangs = list(p.get("subtitleLangs")).map { U.normLang(it) }.filter { it != "und" }.distinct().toMutableList().ifEmpty { mutableListOf("ell") }
         if (p.has("maxSubsPerLang")) maxSubsPerLang = p.optInt("maxSubsPerLang", 2).coerceIn(1, 5)
         if (p.has("maxConcurrent")) maxConcurrent = p.optInt("maxConcurrent", 1).coerceIn(1, 4)
+        if (p.has("wifiOnly")) wifiOnly = p.optBoolean("wifiOnly")
+        if (p.has("nightOnly")) nightOnly = p.optBoolean("nightOnly")
+        if (p.has("nightStart")) nightStart = p.optInt("nightStart", 1).coerceIn(0, 23)
+        if (p.has("nightEnd")) nightEnd = p.optInt("nightEnd", 7).coerceIn(0, 23)
+        if (p.has("storageLimitGb")) storageLimitGb = p.optInt("storageLimitGb", 0).coerceIn(0, 4000)
+        if (p.has("homeAssistantUrl")) homeAssistantUrl = p.optString("homeAssistantUrl").trim().trimEnd('/').takeIf { Regex("^https?://[^\\s]+$").matches(it) }
+        if (p.has("homeAssistantToken")) homeAssistantToken = p.optString("homeAssistantToken").trim().takeIf { it.isNotEmpty() && it != "null" }
+        if (p.has("homeAssistantDevice")) homeAssistantDevice = p.optString("homeAssistantDevice").trim().take(40)
         if (p.has("quality") && p.optString("quality") in U.RES) quality = p.optString("quality")
         if (p.has("preferCompatible")) preferCompatible = p.optBoolean("preferCompatible")
         if (p.has("smartDownloads")) smartDownloads = p.optBoolean("smartDownloads")

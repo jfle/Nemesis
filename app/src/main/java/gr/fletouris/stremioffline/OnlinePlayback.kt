@@ -56,10 +56,10 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
                             it.str("title")?.lineSequence()?.firstOrNull()?.take(100))
                             .joinToString(" · ")
                     }
-                    dialog = AlertDialog.Builder(activity).setTitle("Choose a stream")
-                        .setItems(labels.toTypedArray()) { _, index ->
+                    dialog = AlertDialog.Builder(activity).setTitle(el("Choose a stream"))
+                        .setItems(elAll(labels.toTypedArray())) { _, index ->
                             switch(id, options[index].getString("cid"), position, false)
-                        }.setNegativeButton("Cancel", null).show()
+                        }.setNegativeButton(el("Cancel"), null).show()
                 }
             }
         }
@@ -69,11 +69,12 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
         if (dialog?.isShowing == true || activity.isFinishing || activity.isDestroyed) return
         // A playback failure that isn't about the audio language may be the player, not the stream.
         if (!wrongAudio && PlaybackLauncher.fallback(activity, mode, id, key, position)) return
+        if (!wrongAudio) PlaybackLauncher.candidate(id, key)?.let { StreamStats.failed(it) }
         dialog = AlertDialog.Builder(activity).setTitle(title)
-            .setPositiveButton("Choose another stream") { d, _ ->
+            .setPositiveButton(el("Choose another stream")) { d, _ ->
                 d.dismiss()
                 recover(id, key, position, automatic = false, wrongAudio = wrongAudio)
-            }.setNegativeButton("Close", null).show()
+            }.setNegativeButton(el("Close"), null).show()
     }
 
     fun close() {
@@ -88,8 +89,8 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
     private fun <T> resolve(title: String, work: () -> T, done: (T) -> Unit) {
         if (activity.isFinishing || activity.isDestroyed) return
         val pending = AlertDialog.Builder(activity).setTitle(title)
-            .setMessage("Contacting your configured sources.")
-            .setNegativeButton("Cancel", null).show()
+            .setMessage(el("Contacting your configured sources."))
+            .setNegativeButton(el("Cancel"), null).show()
         dialog = pending
         Thread {
             val result = runCatching(work)
@@ -120,6 +121,7 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
             preferences().getString(preferenceKey(type, id), null)
 
         fun remember(candidate: JSONObject) {
+            StreamStats.ready(candidate)
             val manifest = candidate.str("sourceManifest") ?: return
             val key = preferenceKey(candidate.getString("type"), candidate.getString("stremioId"))
             preferences().edit().putString(key, sourceKey(manifest)).apply()

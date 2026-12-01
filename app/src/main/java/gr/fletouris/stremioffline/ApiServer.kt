@@ -156,6 +156,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     json(JSONObject().put("ok", true).put("already", Core.dl.enqueue(c) ?: JSONObject.NULL))
                 } else json(Core.browse.downloadAuto(type, id))
             }
+            "/api/ha/test" -> return json(HomeAssistant.test())
+            "/api/trip" -> return json(Core.browse.prepareTrip(b.optInt("episodes", 3).coerceIn(1, 10), b.optInt("titles", 10)))
             "/api/get-next" -> return json(Core.browse.downloadNext(b.optString("imdbId"), b.optInt("count", 1)))
             "/api/get-season" -> return json(Core.browse.downloadSeason(b.optString("imdbId"), b.optInt("season"), b.optBoolean("unwatchedOnly", true)))
             "/api/progress" -> return json(Core.progress.set(b.optString("id"), b.optDouble("pos", 0.0), b.optDouble("dur", 0.0)))

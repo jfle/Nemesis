@@ -380,6 +380,27 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         return JSONObject().put("queued", todo.size)
     }
 
+    /**
+     * Prepare for a trip: the next [episodes] episodes of every series in Continue watching, and movies in progress,
+     * limited to the [titles] most recently watched.
+     */
+    fun prepareTrip(episodes: Int, titles: Int): JSONObject {
+        val items = continueWatching()
+        var series = 0; var movies = 0; var queued = 0
+        for (i in 0 until minOf(items.length(), titles.coerceIn(1, 30))) {
+            val m = items.optJSONObject(i) ?: continue
+            when (m.optString("type")) {
+                "series" -> { series++; queued += runCatching { downloadNext(m.optString("id"), episodes).optInt("queued") }.getOrDefault(0) }
+                "movie" -> if (m.optJSONObject("download")?.optString("state") in setOf(null, "none", "error")) {
+                    movies++; queued++
+                    val id = m.optString("id")
+                    Thread { runCatching { downloadAuto("movie", id) }.onFailure { dl.notice("${m.optString("name")}: ${it.message}") } }.start()
+                }
+            }
+        }
+        return JSONObject().put("queued", queued).put("series", series).put("movies", movies)
+    }
+
     /** "Continue watching": movies in progress and series with an unwatched next episode, most recent first. */
     fun continueWatching(): JSONArray {
         val h = history ?: return JSONArray()
@@ -543,6 +564,14 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         }
         val preferred = if (online) OnlinePlayback.preferredSource(type, sid) else null
         val options = out.distinctBy { it.getString("cid") }
+        // Learned on this device: sources that start fast and don't stall move up, ones that failed move down.
+        if (online) for (o in options) {
+            val (bonus, why) = StreamStats.adjustment(cands.get(o.getString("cid")))
+            if (bonus != 0.0) {
+                o.put("score", o.getDouble("score") + bonus)
+                why?.let { o.getJSONArray("why").put(it) }
+            }
+        }
         val ranked = options.sortedWith(compareByDescending<JSONObject> { it.optInt("audioRank") }
             .thenByDescending { preferred != null && candidateSource(it) == preferred }
             .thenByDescending { it.getDouble("score") })

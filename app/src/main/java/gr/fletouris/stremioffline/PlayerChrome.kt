@@ -104,6 +104,7 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
     }
 
     init {
+        StreamStats.launchedAt = android.os.SystemClock.elapsedRealtime()
         header.addView(icon(R.drawable.ic_player_back, tr("Back", "Πίσω")) { onBack() })
         val titles = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -123,7 +124,11 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
         bottom.addView(controls, LinearLayout.LayoutParams(-1, -2))
         header.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) { handler.removeCallbacks(clockTick); clockTick.run() }
-            override fun onViewDetachedFromWindow(v: View) { handler.removeCallbacks(clockTick) }
+            override fun onViewDetachedFromWindow(v: View) {
+                handler.removeCallbacks(clockTick)
+                StreamStats.end()
+                if (mediaId.isNotEmpty()) HomeAssistant.playback("stopped", mediaId, title.text.toString(), episodeLine())
+            }
         })
     }
 
@@ -145,13 +150,27 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
         timeline.addView(total)
     }
 
+    /** Stremio's loading circle while the stream opens or buffers. */
+    private val spinner = android.widget.ProgressBar(activity).apply {
+        isIndeterminate = true
+        indeterminateTintList = ColorStateList.valueOf(STREMIO_ACCENT)
+        visibility = View.GONE
+    }
+    fun loading(on: Boolean) {
+        spinner.visibility = if (on) View.VISIBLE else View.GONE
+        if (on) StreamStats.buffering()
+    }
+
     fun addTo(root: FrameLayout) {
+        root.addView(spinner, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
         root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
     }
 
     /** Called when the controls appear or hide, so players can lift subtitles above them like Stremio. */
     var onVisibility: ((Boolean) -> Unit)? = null
+    /** Lets separate Play and Pause keys know the current state. */
+    var isPaused: (() -> Boolean)? = null
 
     var visible: Boolean
         get() = bottom.visibility == View.VISIBLE
@@ -210,7 +229,12 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
         }
     }
 
+    /** The episode or movie on screen, for Home Assistant events. */
+    var mediaId = ""
+    private fun episodeLine() = subtitle.text?.toString().orEmpty()
+
     fun setPlaying(button: ImageButton, playing: Boolean) {
+        if (mediaId.isNotEmpty()) HomeAssistant.playback(if (playing) "playing" else "paused", mediaId, title.text.toString(), episodeLine())
         button.setImageResource(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play)
         button.contentDescription = if (playing) tr("Pause", "Παύση") else tr("Play", "Αναπαραγωγή")
     }
@@ -242,6 +266,10 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
         if (event.action != KeyEvent.ACTION_DOWN) return false
         when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePause(); return true }
+            // Home Assistant's Android TV integration and some remotes send separate Play, Pause and Stop keys.
+            KeyEvent.KEYCODE_MEDIA_PLAY -> { if (isPaused?.invoke() == true) togglePause(); return true }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (isPaused?.invoke() == false) togglePause(); return true }
+            KeyEvent.KEYCODE_MEDIA_STOP -> { activity.finish(); return true }
         }
         if (!focusShown) when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { togglePause(); if (!hidden) keepAlive(); return true }
@@ -259,3 +287,39 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
         }
     }
 }
+
+/** Greek for the players' menus, buttons and messages; unknown text (track names, titles) passes through. */
+private val EL_PLAYER = mapOf(
+    "Close" to "Κλείσιμο", "Cancel" to "Άκυρο", "Done" to "Τέλος", "Try again" to "Δοκιμάστε ξανά", "Playback" to "Αναπαραγωγή",
+    "Playback speed" to "Ταχύτητα αναπαραγωγής", "Picture fit" to "Προσαρμογή εικόνας", "Switch player" to "Αλλαγή προγράμματος αναπαραγωγής",
+    "Subtitle timing" to "Χρονισμός υποτίτλων", "Choose another stream" to "Επιλογή άλλης ροής", "Choose a stream" to "Επιλογή ροής",
+    "Subtitles" to "Υπότιτλοι", "Audio" to "Ήχος", "Off" to "Ανενεργοί", "Subtitle appearance" to "Εμφάνιση υποτίτλων", "Appearance" to "Εμφάνιση",
+    "Size" to "Μέγεθος", "Subtitle size" to "Μέγεθος υποτίτλων", "Text color" to "Χρώμα κειμένου", "Background" to "Φόντο", "Outline" to "Περίγραμμα", "Reset appearance" to "Επαναφορά εμφάνισης",
+    "Small" to "Μικρό", "Medium" to "Μεσαίο", "Large" to "Μεγάλο", "Extra large" to "Πολύ μεγάλο", "Largest" to "Μέγιστο",
+    "White" to "Λευκό", "Yellow" to "Κίτρινο", "Cyan" to "Κυανό", "Green" to "Πράσινο", "Magenta" to "Ματζέντα", "None" to "Κανένα",
+    "Semi-transparent" to "Ημιδιαφανές", "Black" to "Μαύρο", "Shadow" to "Σκιά", "Later +0.5 s" to "Αργότερα +0,5 δ", "Earlier −0.5 s" to "Νωρίτερα −0,5 δ",
+    "My add-ons" to "Τα πρόσθετά μου", "Subtitles from your add-ons" to "Υπότιτλοι από τα πρόσθετά σας", "Add-on subtitles" to "Υπότιτλοι πρόσθετων",
+    "No add-on subtitles" to "Δεν υπάρχουν υπότιτλοι πρόσθετων", "Subtitle selected" to "Επιλέχθηκε υπότιτλος", "Open with" to "Άνοιγμα με",
+    "External player" to "Εξωτερικό πρόγραμμα", "Use Media3" to "Χρήση Media3", "Fit" to "Προσαρμογή", "Fill" to "Γέμισμα", "Zoom" to "Μεγέθυνση", "Stretch" to "Τέντωμα",
+    "Sync subtitles with the sound" to "Συγχρονισμός υποτίτλων με τον ήχο", "Choose add-on subtitles" to "Επιλογή υποτίτλων πρόσθετων",
+    "Play without an add-on subtitle" to "Αναπαραγωγή χωρίς υπότιτλο πρόσθετου", "Not downloaded" to "Δεν έχει ληφθεί",
+    "This video is unavailable." to "Το βίντεο δεν είναι διαθέσιμο.", "No playable audio tracks found" to "Δεν βρέθηκαν κομμάτια ήχου",
+    "Choose a subtitle file first" to "Επιλέξτε πρώτα αρχείο υποτίτλων", "Start playing first, in a part with dialogue" to "Ξεκινήστε την αναπαραγωγή σε σημείο με διάλογο",
+    "Listening for about 90 s — keep watching, don't skip" to "Ακρόαση για περίπου 90 δ — συνεχίστε, μην προχωράτε",
+    "Subtitles are already in time" to "Οι υπότιτλοι είναι ήδη συγχρονισμένοι", "Skip intro" to "Παράλειψη εισαγωγής", "Skip recap" to "Παράλειψη ανακεφαλαίωσης",
+    "Skip credits" to "Παράλειψη τίτλων τέλους", "Next episode" to "Επόμενο επεισόδιο", "Play on TV" to "Αναπαραγωγή στην TV",
+    "mpv couldn't play this video" to "Το mpv δεν μπόρεσε να παίξει το βίντεο", "VLC couldn't play this video" to "Το VLC δεν μπόρεσε να παίξει το βίντεο",
+    "This stream needs the built-in player" to "Αυτή η ροή χρειάζεται το ενσωματωμένο πρόγραμμα",
+    "mpv is unavailable on this device. Try Media3." to "Το mpv δεν είναι διαθέσιμο σε αυτή τη συσκευή. Δοκιμάστε Media3.",
+    "VLC is unavailable on this device. Try Media3." to "Το VLC δεν είναι διαθέσιμο σε αυτή τη συσκευή. Δοκιμάστε Media3.",
+)
+
+/** "Next episode", with a countdown in the last seconds when Auto-Play is on (Settings → Player → next episode popup). */
+internal fun nextLabel(leftMs: Long): String {
+    val popup = Core.cfg.nextPopup
+    val s = ((leftMs + 999) / 1000).toInt()
+    return if (Core.cfg.autoplayNext && popup > 0 && leftMs in 0..popup * 1000L) tr("Next episode in $s s", "Επόμενο επεισόδιο σε $s δ") else el("Next episode")
+}
+
+internal fun el(en: String): String = if (Core.cfg.uiLanguage == "el") EL_PLAYER[en] ?: en else en
+internal fun elAll(items: Array<out CharSequence>): Array<CharSequence> = Array(items.size) { el(items[it].toString()) }

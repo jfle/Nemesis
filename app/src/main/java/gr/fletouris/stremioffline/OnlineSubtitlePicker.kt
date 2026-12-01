@@ -58,9 +58,9 @@ internal class OnlineSubtitlePicker(
             if (found == null || found.tracks.isEmpty()) {
                 val body = if (found == null || found.failed > 0) "Some add-ons didn’t respond. You can try again."
                     else "Your configured add-ons returned no subtitles for this video."
-                dialog = AlertDialog.Builder(activity).setTitle("No add-on subtitles").setMessage(body)
-                    .setPositiveButton("Try again") { _, _ -> show(select) }
-                    .setNegativeButton("Close", null).show()
+                dialog = AlertDialog.Builder(activity).setTitle(el("No add-on subtitles")).setMessage(body)
+                    .setPositiveButton(el("Try again")) { _, _ -> show(select) }
+                    .setNegativeButton(el("Close"), null).show()
             } else {
                 result = found
                 showChoices(found, select)
@@ -79,9 +79,9 @@ internal class OnlineSubtitlePicker(
             duplicates[key] = index
             "${AudioLanguages.display(it.lang)} · ${it.source}" + if (index > 1) " · $index" else ""
         }.toTypedArray()
-        dialog = AlertDialog.Builder(activity).setTitle("Subtitles from your add-ons")
-            .setItems(labels) { _, index -> load(tracks[index], select) }
-            .setNegativeButton("Close", null).show()
+        dialog = AlertDialog.Builder(activity).setTitle(el("Subtitles from your add-ons"))
+            .setItems(elAll(labels)) { _, index -> load(tracks[index], select) }
+            .setNegativeButton(el("Close"), null).show()
     }
 
     private fun load(track: Subtitles.OnlineTrack, select: (File, Subtitles.OnlineTrack) -> Unit) {
@@ -117,8 +117,8 @@ internal class OnlineSubtitlePicker(
         file
     }
 
-    private fun busy(message: String): AlertDialog = AlertDialog.Builder(activity).setTitle("Add-on subtitles")
-        .setMessage(message).setNegativeButton("Cancel", null).show().also { dialog = it }
+    private fun busy(message: String): AlertDialog = AlertDialog.Builder(activity).setTitle(el("Add-on subtitles"))
+        .setMessage(message).setNegativeButton(el("Cancel"), null).show().also { dialog = it }
 
     fun close() {
         scope.cancel()

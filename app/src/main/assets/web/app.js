@@ -37,6 +37,10 @@ const ICON = {
   spark: '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
   hd: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9v6M7 12h3M10 9v6M14 9v6h1.5a3 3 0 000-6z"/></svg>',
+  mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  film: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
   vlc: '<svg viewBox="0 0 24 24"><path d="M12 3l7 17H5z"/><path d="M8 13h8"/></svg>',
 };
 
@@ -188,7 +192,7 @@ function drawDownloads() {
     for (const j of active) {
       const pct = j.total ? Math.floor((j.bytes / j.total) * 100) : 0;
       const st = j.status === 'error' ? `<span style="color:var(--error)">${esc(j.error || 'Failed')}</span>`
-        : j.status === 'queued' ? 'Waiting…' : j.status === 'paused' ? `Paused · ${pct}%`
+        : j.status === 'queued' ? (j.waiting || 'Waiting…') : j.status === 'paused' ? `Paused · ${pct}%`
           : `${pct}% · ${fmt(j.bytes)} of ${fmt(j.total)}${j.speed ? ` · ${fmt(j.speed)}/s` : ''}`;
       html += `<button class="item job-action" data-job="${esc(j.id)}" data-status="${j.status}"><div class="info"><div class="name">${esc(j.name)}</div><div class="muted small">${st}</div>${j.status !== 'error' ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>${dlIcon({ state: j.status === 'error' ? 'error' : j.status, pct, error: j.error })}</button>`;
     }
@@ -709,12 +713,20 @@ function filterSelect(id, label, options, value) {
 
 // ---------------------------------------------------------------- Search tab
 let lastQuery = '';
+// Voice search and "Search for … on StremiOffline" from Google Assistant.
+route(/^\/search\/(.+)$/, async (q) => { lastQuery = q.slice(0, 100); location.replace('#/search'); });
+window.voiceSearchResult = (q) => {
+  lastQuery = String(q).slice(0, 100);
+  if (location.hash === '#/search' && $('#q')) { $('#q').value = lastQuery; runSearch(lastQuery); } else location.hash = '#/search';
+};
 route(/^\/search$/, async () => {
   window.titleSource = 'search';
+  const mic = APP && window.Android.voiceSearch ? `<button class="mic" id="mic" aria-label="Voice search" title="Voice search">${ICON.mic}</button>` : '';
   $('#app').innerHTML = `${pageHeader('Search', { brand: true })}<div class="page">
-    <label class="searchbox">${ICON.search}<input id="q" type="search" placeholder="Search movies and series" autocomplete="off" value="${esc(lastQuery)}"></label>
+    <div class="searchrow"><label class="searchbox">${ICON.search}<input id="q" type="search" placeholder="Search movies and series" autocomplete="off" value="${esc(lastQuery)}"></label>${mic}</div>
     <div id="results"></div></div>`;
   const input = $('#q');
+  if ($('#mic')) $('#mic').onclick = () => window.Android.voiceSearch();
   let t;
   input.oninput = () => { clearTimeout(t); t = setTimeout(() => runSearch(input.value), 350); };
   if (!lastQuery && !$('#app').inert) input.focus();
@@ -874,7 +886,7 @@ route(/^\/library$/, async () => {
 // ---------------------------------------------------------------- Title page
 let titleSeason = {};
 route(/^\/title\/(movie|series)\/(tt\d+)$/, async (type, id) => {
-  $('#app').innerHTML = `<div class="hero"></div><div class="tpage"><p class="muted">Loading…</p></div>`;
+  $('#app').innerHTML = `<div class="mdetails"><div class="mtop"></div><p class="muted" style="padding:0 40px">${t('LOADING')}</p></div>`;
   await loadLibrary().catch(() => {});
   let T = await api(`/api/title/${type}/${id}`);
   if (location.hash !== `#/title/${type}/${id}`) return;
@@ -888,11 +900,10 @@ route(/^\/title\/(movie|series)\/(tt\d+)$/, async (type, id) => {
 
 function creditsHtml(T) {
   const names = (label, list) => (list && list.length ? `<div class="credit"><b>${label}</b><span>${list.map((p) => esc(p.name)).join(', ')}</span></div>` : '');
-  let h = T.trailer ? `<div class="row-actions"><button class="btn grey" data-trailer="${esc(T.trailer)}">${ICON.play} Trailer</button></div>` : '';
-  h += names('Director', T.director) + names('Writers', T.writers);
+  let h = names(t('DIRECTOR'), T.director) + names(t('WRITERS'), T.writers);
   const cast = T.cast || [];
   if (cast.length) {
-    h += `<section class="cast"><h3>Cast</h3><div class="scroller">${cast.map((p) => `<div class="person"><div class="avatar">${esc(p.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join(''))}</div>${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<b>${esc(p.name)}</b>${p.role ? `<span>${esc(p.role)}</span>` : ''}</div>`).join('')}</div></section>`;
+    h += `<section class="cast"><h3>${t('CAST')}</h3><div class="scroller">${cast.map((p) => `<div class="person"><div class="avatar">${esc(p.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join(''))}</div>${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<b>${esc(p.name)}</b>${p.role ? `<span>${esc(p.role)}</span>` : ''}</div>`).join('')}</div></section>`;
   }
   return h;
 }
@@ -900,71 +911,110 @@ function creditsHtml(T) {
 function drawTitle(T) {
   const scrollY = window.scrollY;
   const bg = T.background || T.poster || '';
-  let html = `<div class="hero">${bg ? `<img class="heroimg" src="${esc(bg)}" alt="" onerror="this.src!=='${esc(T.poster || '')}'&&'${esc(T.poster || '')}'?this.src='${esc(T.poster || '')}':this.remove()">` : ''}<button class="back" aria-label="Go back" onclick="history.length>1?history.back():location.hash='#/search'">${ICON.back}</button>${T.logo ? `<img class="logo" src="${esc(T.logo)}" alt="" onerror="this.remove()">` : ''}</div><div class="tpage">`;
-  html += `<h1>${esc(T.name)}</h1><div class="metaline">${T.rating ? `<span class="match">★ ${esc(T.rating)}</span>` : ''}${T.year ? `<span>${esc(T.year)}</span>` : ''}${T.runtime ? `<span>${esc(T.runtime)}</span>` : ''}${(T.genres || []).slice(0, 3).map((g) => `<span>${esc(g)}</span>`).join(' · ')}${T.online ? '' : '<span class="pill">Offline</span>'}${T.watch && T.watch.status === 'watched' ? `<span class="pill seen">${ICON.ok} Watched</span>` : T.watch && T.watch.status === 'progress' ? `<span class="pill">${T.watch.pct}% watched</span>` : ''}${T.type === 'series' && T.watchedCount ? `<span class="pill seen">${T.watchedCount} watched</span>` : ''}</div>`;
+  const watchedMovie = T.watch?.status === 'watched';
+  // Stremio-style details: full-screen artwork behind, details on the left, seasons and episodes on the right.
+  let html = `<div class="mbg">${bg ? `<img src="${esc(bg)}" alt="" onerror="this.src!=='${esc(T.poster || '')}'&&'${esc(T.poster || '')}'?this.src='${esc(T.poster || '')}':this.remove()">` : ''}</div>
+    <div class="mdetails${T.type === 'series' ? ' has-episodes' : ''}"><div class="mtop"><button class="back" aria-label="${t('BACK')}" onclick="history.length>1?history.back():location.hash='#/search'">${ICON.back}</button></div><div class="mcols"><section class="mleft tpage">`;
+  html += `<h1 class="mtitle">${T.logo ? `<img class="mlogo" src="${esc(T.logo)}" alt="${esc(T.name)}" onerror="this.replaceWith(document.createTextNode(this.alt))">` : esc(T.name)}</h1>`;
+  html += `<div class="metaline">${T.runtime ? `<span>${esc(T.runtime)}</span>` : ''}${T.year ? `<span>${esc(T.year)}</span>` : ''}${T.rating ? `<span class="imdb"><b>IMDb</b>${esc(T.rating)}</span>` : ''}${T.online ? '' : `<span class="pill">${t('OFFLINE')}</span>`}${watchedMovie ? `<span class="pill seen">${ICON.ok} ${t('WATCHED')}</span>` : T.watch && T.watch.status === 'progress' ? `<span class="pill">${t('PCT_WATCHED', { n: T.watch.pct })}</span>` : ''}${T.type === 'series' && T.watchedCount ? `<span class="pill seen">${t('N_WATCHED', { n: T.watchedCount })}</span>` : ''}</div>`;
+  if ((T.genres || []).length) html += `<div class="mgenres">${T.genres.slice(0, 4).map((g) => `<span>${esc(g)}</span>`).join('')}</div>`;
+  html += `<p class="desc">${esc(T.description)}</p>`;
 
-  if (LIB?.disk && T.online) html += storageAvailable(LIB.disk);
+  // Round actions, as in Stremio: Library, Trailer, Watched, Dismiss.
+  const acts = [];
   if (LIB?.settings.signedIn) {
-    html += `<div class="row-actions"><button class="btn grey" data-library-action="${T.saved ? 'remove' : 'add'}">${T.saved ? 'Remove from My Library' : 'Add to My Library'}</button>
-      ${T.type === 'movie' ? `<button class="btn grey" data-library-action="${T.watch?.status === 'watched' ? 'unwatched' : 'watched'}">Mark ${T.watch?.status === 'watched' ? 'unwatched' : 'watched'}</button>` : ''}
-      ${T.canDismiss ? '<button class="btn grey" data-library-action="dismiss">Dismiss from Continue Watching</button>' : ''}</div>`;
+    acts.push(`<button class="mact${T.saved ? ' on' : ''}" data-library-action="${T.saved ? 'remove' : 'add'}">${T.saved ? ICON.ok : ICON.plus}<span>${T.saved ? t('IN_LIBRARY') : t('ADD_TO_LIBRARY')}</span></button>`);
   }
-  if (APP && T.online && T.type === 'movie') html += `<button class="btn blue" data-play-online="${T.id}">${ICON.play} ${t('PLAY_NOW')}</button><button class="btn grey" data-choose-online="${T.id}">${t('CHOOSE_STREAM')}</button>`;
-
+  if (T.trailer) acts.push(`<button class="mact" data-trailer="${esc(T.trailer)}">${ICON.film}<span>${t('TRAILER')}</span></button>`);
+  if (LIB?.settings.signedIn && T.type === 'movie') acts.push(`<button class="mact${watchedMovie ? ' on' : ''}" data-library-action="${watchedMovie ? 'unwatched' : 'watched'}">${ICON.eye}<span>${watchedMovie ? t('MARK_UNWATCHED') : t('MARK_WATCHED')}</span></button>`);
+  if (LIB?.settings.signedIn && T.canDismiss) acts.push(`<button class="mact" data-library-action="dismiss">${ICON.x}<span>${t('DISMISS')}</span></button>`);
 
   if (T.type === 'movie') {
     const d = T.download;
+    html += '<div class="mplay">';
     if (d.state === 'downloaded') {
       const p = progressOf(T.id);
       const resume = p && p.dur && !p.finished && p.pos > 30;
-      html += `<a class="btn white" href="#/play/${T.id}">${ICON.play}${resume ? 'Resume' : 'Play'}</a>
-        <div class="row-actions"><button class="btn grey" data-local="${T.id}">${ICON.check} Downloaded · ${fmt(d.size)}</button></div>`;
-    } else if (['downloading', 'queued', 'paused'].includes(d.state)) {
-      html += `<button class="btn grey" data-job="${d.jobId}" data-status="${d.state}">${ring(d.pct, d.state)} ${d.state === 'queued' ? 'Waiting to download…' : d.state === 'paused' ? `Paused · ${d.pct}%` : `Downloading… ${d.pct}%`}</button>`;
-    } else {
-      html += `<button class="btn grey" data-get="${T.id}" data-type="movie">${ICON.down} Download</button>
-        ${d.state === 'error' ? `<p class="small" style="color:#ff6b6b">${esc(d.error)}</p>` : ''}
-        <button class="linkbtn" data-pick="${T.id}" data-type="movie">Choose quality</button>`;
+      html += `<a class="btn primary" href="#/play/${T.id}">${ICON.play}${resume ? t('RESUME') : t('PLAY')}</a>`;
+    } else if (APP && T.online) {
+      html += `<button class="btn primary" data-play-online="${T.id}">${ICON.play} ${t('PLAY_NOW')}</button><button class="btn grey" data-choose-online="${T.id}">${t('CHOOSE_STREAM')}</button>`;
     }
-    html += `<p class="desc">${esc(T.description)}</p>`;
-      html += creditsHtml(T);
+    html += '</div>';
+    if (acts.length) html += `<div class="macts">${acts.join('')}</div>`;
+    html += '<div class="mdownload">';
+    if (d.state === 'downloaded') {
+      html += `<button class="btn grey" data-local="${T.id}">${ICON.check} ${t('DOWNLOADED')} · ${fmt(d.size)}</button>`;
+    } else if (['downloading', 'queued', 'paused'].includes(d.state)) {
+      html += `<button class="btn grey" data-job="${d.jobId}" data-status="${d.state}">${ring(d.pct, d.state)} ${d.state === 'queued' ? t('WAITING_DOWNLOAD') : d.state === 'paused' ? `${t('PAUSED')} · ${d.pct}%` : `${t('DOWNLOADING')} ${d.pct}%`}</button>`;
+    } else if (T.online) {
+      html += `<button class="btn grey" data-get="${T.id}" data-type="movie">${ICON.down} ${t('DOWNLOAD')}</button><button class="btn grey" data-pick="${T.id}" data-type="movie">${ICON.hd} ${t('CHOOSE_QUALITY')}</button>
+        ${d.state === 'error' ? `<p class="small" style="color:#ff6b6b">${esc(d.error)}</p>` : ''}`;
+    }
+    html += '</div>';
+    if (LIB?.disk && T.online && d.state !== 'downloaded') html += storageAvailable(LIB.disk);
+    html += creditsHtml(T);
+    html += '</section>';
   } else {
-    html += `<p class="desc">${esc(T.description)}</p>`;
-      html += creditsHtml(T);
+    // One button for the next episode, so a series starts without scrolling through the list.
+    const nextId = T.upNext || (T.seasons || []).flatMap((s) => s.episodes).find((e) => !e.upcoming && e.season > 0)?.id;
+    if (nextId) {
+      const [, ns, ne] = nextId.split(':');
+      const nextLocal = findLocal(nextId) && findLocal(nextId).item;
+      const np = progressOf(nextId);
+      const label = `${np && np.dur && !np.finished && np.pos > 30 ? t('RESUME') : t('PLAY')} ${code(ns, ne)}`;
+      if (nextLocal) html += `<div class="mplay"><a class="btn primary" href="#/play/${nextId}">${ICON.play} ${label}</a></div>`;
+      else if (APP && T.online) html += `<div class="mplay"><button class="btn primary" data-play-online="${nextId}">${ICON.play} ${label}</button><button class="btn grey" data-choose-online="${nextId}">${t('CHOOSE_STREAM')}</button></div>`;
+    }
+    if (acts.length) html += `<div class="macts">${acts.join('')}</div>`;
+    html += creditsHtml(T);
+    html += '</section><aside class="mright">';
     const seasons = T.seasons || [];
-    if (!seasons.length) html += `<p class="muted">No episodes found.</p>`;
+    if (!seasons.length) html += `<p class="muted">${t('NO_EPISODES')}</p>`;
     else {
       const upS = T.upNext ? +T.upNext.split(':')[1] : null;
       const cur = titleSeason[T.id] ?? (upS && seasons.some((s) => s.season === upS) ? upS : (seasons.find((s) => s.season > 0) || seasons[0]).season);
       const S = seasons.find((s) => s.season === cur) || seasons[0];
+      const idx = seasons.indexOf(S);
       const todo = S.episodes.filter((e) => !e.upcoming && e.download.state === 'none' && !e.watched).length;
       const seen = S.episodes.filter((e) => e.watched).length;
       const airedEps = S.episodes.filter((e) => !e.upcoming); const seasonSeen = airedEps.length > 0 && airedEps.every((e) => e.watched);
-      html += `<div class="season-bar"><select id="season" aria-label="Season">${seasons.map((s) => `<option value="${s.season}" ${s.season === S.season ? 'selected' : ''}>${s.season === 0 ? 'Specials' : `Season ${s.season}`}</option>`).join('')}</select><span class="grow"></span>${LIB?.settings.signedIn && airedEps.length ? `<button class="btn grey" style="width:auto;padding:10px 14px;font-size:14px" data-season-watch="${S.season}" data-all="${seasonSeen}">${ICON.check} ${seasonSeen ? 'Mark season unwatched' : 'Mark season watched'}</button>` : ''}
-        ${T.online && todo ? `<button class="btn grey" style="width:auto;padding:10px 14px;font-size:14px" data-season="${S.season}">${ICON.down} ${seen ? `Download unwatched (${todo})` : `Download season (${todo})`}</button>` : ''}</div>`;
+      const seasonName = (s) => (s.season === 0 ? t('SPECIALS') : t('SEASON_N', { n: s.season }));
+      html += `<div class="season-bar"><button class="season-step" data-season-step="-1" aria-label="${t('PREVIOUS_SEASON')}" ${idx <= 0 ? 'disabled' : ''}>${ICON.back}</button>
+        <select id="season" aria-label="${t('SEASON')}">${seasons.map((s) => `<option value="${s.season}" ${s.season === S.season ? 'selected' : ''}>${seasonName(s)}</option>`).join('')}</select>
+        <button class="season-step" data-season-step="1" aria-label="${t('NEXT_SEASON')}" ${idx >= seasons.length - 1 ? 'disabled' : ''}>${ICON.chev}</button></div>
+        <div class="season-tools">${LIB?.settings.signedIn && airedEps.length ? `<button class="chip" data-season-watch="${S.season}" data-all="${seasonSeen}">${ICON.eye} ${seasonSeen ? t('MARK_SEASON_UNWATCHED') : t('MARK_SEASON_WATCHED')}</button>` : ''}
+        ${T.online && todo ? `<button class="chip" data-season="${S.season}">${ICON.down} ${seen ? t('DOWNLOAD_UNWATCHED', { n: todo }) : t('DOWNLOAD_SEASON', { n: todo })}</button>` : ''}</div><div class="eplist">`;
       for (const e of S.episodes) {
         const local = findLocal(e.id);
         const p = progressOf(e.id);
         const thumb = local && local.item.thumb ? mediaUrl(local.item.thumb) : e.thumbnail;
         const playable = e.download.state === 'downloaded';
+        const onlinePlay = !playable && !e.upcoming && APP && T.online;
+        const open = playable ? `a href="#/play/${e.id}"` : onlinePlay ? `button data-play-online="${e.id}" aria-label="${t('PLAY_NOW')}: ${esc(e.title)}"` : 'div';
+        const close = playable ? 'a' : onlinePlay ? 'button' : 'div';
         html += `<div class="ep${e.upcoming ? ' upcoming' : ''}${e.watched ? ' seen' : ''}${T.upNext === e.id ? ' upnext' : ''}">
-          <${playable ? `a href="#/play/${e.id}"` : 'div'} class="thumb">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ''}${playable ? `<div class="play"><span>${ICON.play}</span></div>` : ''}${p && p.dur ? `<div class="prog"><i style="width:${Math.min(100, (p.pos / p.dur) * 100)}%"></i></div>` : ''}</${playable ? 'a' : 'div'}>
-          <div class="t"><b>${e.episode}. ${esc(e.title)}</b><span class="muted small">${T.upNext === e.id ? '<span class="tag next">UP NEXT</span> ' : ''}${e.watched ? `<span class="tag seen">${ICON.ok} Watched</span> ` : e.pct ? `<span class="tag">${e.pct}% watched</span> ` : ''}${e.upcoming ? `Coming ${esc((e.released || '').slice(0, 10))}` : playable ? fmt(e.download.size) : ''}</span><div class="o">${esc(e.overview)}</div></div>
+          <${open} class="thumb">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.remove()">` : ''}${playable || onlinePlay ? `<div class="play"><span>${ICON.play}</span></div>` : ''}${p && p.dur ? `<div class="prog"><i style="width:${Math.min(100, (p.pos / p.dur) * 100)}%"></i></div>` : ''}</${close}>
+          <div class="t"><b>${e.episode}. ${esc(e.title)}</b><span class="muted small">${T.upNext === e.id ? `<span class="tag next">${t('UP_NEXT')}</span> ` : ''}${e.watched ? `<span class="tag seen">${ICON.ok} ${t('WATCHED')}</span> ` : e.pct ? `<span class="tag">${t('PCT_WATCHED', { n: e.pct })}</span> ` : ''}${e.upcoming ? t('COMING_ON', { date: esc((e.released || '').slice(0, 10)) }) : playable ? fmt(e.download.size) : esc((e.released || '').slice(0, 10))}</span><div class="o">${esc(e.overview)}</div>
           ${!e.upcoming ? `<span class="episode-actions">
-            ${APP && T.online ? `<button class="btn grey" data-play-online="${e.id}">${t('PLAY_NOW')}</button><button class="btn grey" data-choose-online="${e.id}">${t('CHOOSE_STREAM')}</button>` : ''}
-            ${LIB?.settings.signedIn ? `<button class="linkbtn" data-watch-episode="${e.id}" data-watched="${e.watched === true}">Mark ${e.watched ? 'unwatched' : 'watched'}</button>` : ''}
-            </span>` : ''}
-          ${e.upcoming ? '<span class="dl"></span>' : `<button class="epdl" aria-label="Download options for ${esc(e.title)}" data-ep="${e.id}" data-state="${e.download.state}" data-job="${e.download.jobId || ''}">${dlIcon(e.download)}</button>`}
+            ${APP && T.online ? `<button class="chip" data-choose-online="${e.id}">${t('CHOOSE_STREAM')}</button>` : ''}
+            ${LIB?.settings.signedIn ? `<button class="chip" data-watch-episode="${e.id}" data-watched="${e.watched === true}">${e.watched ? t('MARK_UNWATCHED') : t('MARK_WATCHED')}</button>` : ''}
+            </span>` : ''}</div>
+          ${e.upcoming ? '<span class="dl"></span>' : `<button class="epdl" aria-label="${t('DOWNLOAD_OPTIONS_FOR', { name: esc(e.title) })}" data-ep="${e.id}" data-state="${e.download.state}" data-job="${e.download.jobId || ''}">${dlIcon(e.download)}</button>`}
         </div>`;
       }
+      html += '</div>';
     }
+    html += '</aside>';
   }
-  html += `</div>`;
+  html += `</div></div>`;
   if (APP && T.online) prefetchStreams(T.type, T.type === 'movie' ? T.id : T.upNext);
   const restore = navigation.remember($('#app'));
   $('#app').innerHTML = html;
   restore();
   window.scrollTo(0, scrollY);
+  // Open the episode panel at the next episode to watch, like Stremio.
+  const panel = $('.mright'); const upnext = panel && panel.querySelector('.ep.upnext');
+  if (panel && upnext && !drawTitle.scrolled?.[T.id]) { (drawTitle.scrolled ||= {})[T.id] = true; panel.scrollTop = Math.max(0, upnext.offsetTop - 120); }
 
   $('#app').querySelectorAll('[data-library-action]').forEach((button) => { button.onclick = () => changeLibrary(T.id, T.type, button.dataset.libraryAction); });
   $('#app').querySelectorAll('[data-watch-episode]').forEach((button) => { button.onclick = () => changeLibrary(button.dataset.watchEpisode, 'series', button.dataset.watched === 'true' ? 'unwatched' : 'watched'); });
@@ -972,6 +1022,9 @@ function drawTitle(T) {
   $('#app').querySelectorAll('[data-choose-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.chooseOnline, null, true); });
   const sel = $('#season');
   if (sel) sel.onchange = () => { titleSeason[T.id] = +sel.value; drawTitle(T); };
+  document.querySelectorAll('[data-season-step]').forEach((b) => {
+    b.onclick = () => { const i = sel.selectedIndex + +b.dataset.seasonStep; if (i < 0 || i >= sel.options.length) return; titleSeason[T.id] = +sel.options[i].value; drawTitle(T); requestAnimationFrame(() => $(`[data-season-step="${b.dataset.seasonStep}"]`)?.focus()); };
+  });
   document.querySelectorAll('[data-trailer]').forEach((b) => {
     b.onclick = () => { if (APP && window.Android.openTrailer) window.Android.openTrailer(b.dataset.trailer); else window.open(`https://www.youtube.com/watch?v=${b.dataset.trailer}`, '_blank', 'noopener'); };
   });
@@ -980,8 +1033,8 @@ function drawTitle(T) {
   });
   document.querySelectorAll('[data-get]').forEach((b) => { b.onclick = () => startDownload(b.dataset.type, b.dataset.get, T); });
   document.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => pickStream(b.dataset.type, b.dataset.pick, T); });
-  document.querySelectorAll('.tpage [data-local]').forEach((b) => { b.onclick = () => localMenu(b.dataset.local); });
-  document.querySelectorAll('.tpage [data-job]:not(.epdl)').forEach((b) => { b.onclick = () => jobMenu(b.dataset.job, b.dataset.status, T.name); });
+  document.querySelectorAll('.mdetails [data-local]').forEach((b) => { b.onclick = () => localMenu(b.dataset.local); });
+  document.querySelectorAll('.mdetails [data-job]:not(.epdl)').forEach((b) => { b.onclick = () => jobMenu(b.dataset.job, b.dataset.status, T.name); });
   document.querySelectorAll('[data-season]').forEach((b) => {
     b.onclick = async () => {
       b.disabled = true;
@@ -1074,8 +1127,10 @@ async function pickStream(type, id, T) {
 // ---------------------------------------------------------------- Player
 // Deep link from the Google TV row, Home Assistant or adb: play without opening the title page.
 route(/^\/launch\/(movie|series)\/(tt\d+(?::\d+:\d+)?)$/, async (type, id) => {
-  location.replace('#/home');
   const lib = await loadLibrary().catch(() => null);
+  location.replace('#/home');
+  // Let Home draw first (it closes any open sheet), then start playback; on a cold start this used to be lost.
+  await new Promise((resolve) => setTimeout(resolve, 800));
   const local = !!lib?.library?.some((t) => t.id === id || (t.episodes || []).some((e) => e.id === id));
   playDirect(type, id, local);
 });
@@ -1257,10 +1312,25 @@ function drawSettings() {
       `<div class="r"><span class="grow"><b>${t('SETTINGS_STORAGE')}</b><small>${esc(LIB.downloadDir)}${LIB.disk ? ` · ${fmt(LIB.disk.free)} free` : ''}</small></span></div>`,
       APP && window.Android.canRequestNotifications?.() ? `<button class="r setting-action" data-notifications><span class="grow"><b>Enable download notifications</b><small>See download progress in Android notifications.</small></span>${ICON.chev}</button>` : '',
     ]),
+    group('Travel', [
+      `<button class="r setting-action" id="prepare-trip"><span class="grow"><b>Prepare for trip</b><small>Downloads the next 3 episodes of every series you're watching, and movies in progress.</small></span>${ICON.down}</button>`,
+      sw('wifiOnly', 'Download on Wi-Fi only', 'Downloads wait while you are on mobile data or a hotspot.', false),
+      sw('nightOnly', 'Download overnight', 'Queued downloads start only during the night hours below.', false),
+      sel('nightStart', 'Night starts', '', Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]), s.nightStart ?? 1, true),
+      sel('nightEnd', 'Night ends', '', Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]), s.nightEnd ?? 7, true),
+      sel('storageLimitGb', 'Storage limit', 'Downloads wait once StremiOffline uses this much space.', [[0, 'No limit'], [16, '16 GB'], [32, '32 GB'], [64, '64 GB'], [100, '100 GB'], [200, '200 GB'], [500, '500 GB']], s.storageLimitGb ?? 0, true),
+    ]),
     `<section class="settings-section"><h2 class="section-title">${t('SETTINGS_DOWNLOAD_QUALITY')}</h2><div class="set">${q.map(([v, ti, d]) => `<button class="r" data-q="${v}"><span class="grow"><b>${ti}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div></section>`,
   ].join('');
   else if (settingsTab === 'integrations') body = [
     group(t('SETTINGS_NAV_INTEGRATIONS'), [sw('episodeAlerts', t('SETTINGS_NEW_EPISODES'), t('SETTINGS_NEW_EPISODES_DESC'), false)]),
+    group('Home Assistant', [
+      `<div class="r"><span class="grow"><b>Home Assistant</b><small>Sends play, pause and stop events (event type stremioffline_playback) so automations can dim the lights. Control playback from Home Assistant with its Android TV integration: Play, Pause and Stop keys, and stremioffline://play/movie/tt… or stremioffline://play/series/tt…:1:2 links.</small></span></div>`,
+      `<label class="r setting-select"><span class="grow"><b>Server address</b><small>For example http://192.168.1.128:8123</small></span><input id="ha-url" type="url" autocomplete="off" aria-label="Server address" value="${esc(s.homeAssistantUrl || '')}" placeholder="http://homeassistant.local:8123"></label>`,
+      `<label class="r setting-select"><span class="grow"><b>Access token</b><small>A long-lived access token from your Home Assistant profile. Stored on this device only; leave empty to remove.</small></span><input id="ha-token" type="password" autocomplete="off" aria-label="Access token" placeholder="${s.hasHomeAssistantToken ? 'Saved' : 'eyJ…'}"></label>`,
+      `<label class="r setting-select"><span class="grow"><b>Device name</b><small>Shown in the events, e.g. Living Room TV</small></span><input id="ha-device" type="text" autocomplete="off" aria-label="Device name" value="${esc(s.homeAssistantDevice || '')}"></label>`,
+      s.homeAssistantUrl && s.hasHomeAssistantToken ? `<button class="r setting-action" id="ha-test"><span class="grow"><b>Send a test event</b></span>${ICON.chev}</button>` : '',
+    ]),
   ].join('');
   else body = [
     group(t('SETTINGS_ABOUT'), [
@@ -1301,6 +1371,29 @@ function drawSettings() {
       }
     };
   });
+  const trip = $('#prepare-trip');
+  if (trip) trip.onclick = async () => {
+    trip.disabled = true;
+    try {
+      const r = await api('/api/trip', { episodes: 3 });
+      toast(r.queued ? `Preparing for the trip: ${r.queued} downloads queued` : 'Nothing new to download');
+    } catch (e) { toast(e.message); } finally { trip.disabled = false; }
+  };
+  for (const [id, key] of [['#ha-url', 'homeAssistantUrl'], ['#ha-device', 'homeAssistantDevice']]) {
+    const input = $(id);
+    if (input) input.onchange = async () => { try { Object.assign(s, await api('/api/config', { [key]: input.value.trim() })); toast('Saved'); } catch (e) { toast(e.message); } };
+  }
+  const haToken = $('#ha-token');
+  if (haToken) haToken.onchange = async () => {
+    try {
+      const saved = await api('/api/config', { homeAssistantToken: haToken.value.trim() });
+      s.hasHomeAssistantToken = saved.hasHomeAssistantToken; haToken.value = '';
+      haToken.placeholder = saved.hasHomeAssistantToken ? 'Saved' : 'eyJ…';
+      toast('Saved'); drawSettings();
+    } catch (e) { toast(e.message); }
+  };
+  const haTest = $('#ha-test');
+  if (haTest) haTest.onclick = async () => { try { const r = await api('/api/ha/test', {}); toast(r.ok ? 'Home Assistant received the test event' : (r.error || 'Home Assistant did not answer')); } catch (e) { toast(e.message); } };
   const tokenInput = $('#update-token');
   if (tokenInput) tokenInput.onchange = async () => {
     try {
