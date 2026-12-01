@@ -37,6 +37,11 @@ class DownloadService : Service() {
                 val running = jobs.filter { it.status == "downloading" }
                 val queued = jobs.count { it.status == "queued" }
                 if (running.isEmpty() && queued == 0) {
+                    if (System.currentTimeMillis() < Core.signInUntil) {
+                        idle = 0
+                        getSystemService(NotificationManager::class.java).notify(ID, build("Waiting for the sign-in to finish…", 0, true, "Approve in the browser, then return to StremiOffline"))
+                        continue
+                    }
                     if (++idle >= 3) { finish(); break }
                     continue
                 }

@@ -70,6 +70,14 @@ object Core {
         server = ApiServer(app, PORT).also { runCatching { it.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, true) } }
     }
 
+    /**
+     * While a browser sign-in is waiting for its redirect to http://127.0.0.1:1455, the app must stay awake: Android
+     * freezes background apps after a few seconds, and the browser then cannot reach the page.
+     */
+    @Volatile var signInUntil = 0L
+    fun keepAwakeForSignIn(minutes: Int) { signInUntil = System.currentTimeMillis() + minutes * 60_000L; startService() }
+    fun signInFinished() { signInUntil = 0L }
+
     fun startService() {
         runCatching { ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java)) }
     }

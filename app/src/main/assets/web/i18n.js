@@ -264,6 +264,7 @@ const EL_TEXT = new Map(Object.entries({
   'Home Assistant received the test event': 'Το Home Assistant έλαβε το δοκιμαστικό συμβάν', 'For example http://192.168.1.128:8123': 'Για παράδειγμα http://192.168.1.128:8123',
   'Shown in the events, e.g. Living Room TV': 'Εμφανίζεται στα συμβάντα, π.χ. TV σαλονιού',
   'A long-lived access token from your Home Assistant profile. Stored on this device only; leave empty to remove.': 'Token μακράς διάρκειας από το προφίλ σας στο Home Assistant. Αποθηκεύεται μόνο σε αυτή τη συσκευή· αφήστε κενό για αφαίρεση.',
+  'If the browser says it can’t open the 127.0.0.1 page, copy the whole address from the browser’s address bar and paste it here.': 'Αν ο browser λέει ότι δεν μπορεί να ανοίξει τη σελίδα 127.0.0.1, αντιγράψτε ολόκληρη τη διεύθυνση από τη γραμμή διευθύνσεων και επικολλήστε την εδώ.',
   'Voice search': 'Φωνητική αναζήτηση', 'Menu': 'Μενού', 'Close': 'Κλείσιμο', 'ON': 'ΕΝΕΡΓΟ', 'OFF': 'ΑΝΕΝΕΡΓΟ',
 }));
 const EL_RULES = [

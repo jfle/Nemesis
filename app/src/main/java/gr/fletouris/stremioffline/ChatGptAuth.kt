@@ -77,7 +77,10 @@ class ChatGptAuth(private val dir: File, private val http: OkHttpClient, private
         q["response_type"] = "code"; q["redirect_uri"] = REDIRECT; q["scope"] = SCOPES; q["resource"] = RESOURCE
         q["state"] = state; q["nonce"] = nonce; q["code_challenge_method"] = "S256"; q["code_challenge"] = challenge
         val url = "$AUTH/api/accounts/authorize?" + q.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
-        return JSONObject().put("url", url).put("state", state).put("listening", listen())
+        val listening = listen()
+        // Keep the app (and its 127.0.0.1:1455 listener) running while the user signs in in the browser.
+        if (listening) runCatching { Core.keepAwakeForSignIn(10) }
+        return JSONObject().put("url", url).put("state", state).put("listening", listening)
     }
 
     private inner class Callback : NanoHTTPD("127.0.0.1", 1455) {
@@ -87,6 +90,7 @@ class ChatGptAuth(private val dir: File, private val http: OkHttpClient, private
             codes[params["state"].orEmpty()] = params
             val html = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><body style='font-family:sans-serif;background:#0a1322;color:#fff;text-align:center;padding:48px 20px'>" +
                 "<h2>✓ Approved</h2><p>Go back to <b>StremiOffline</b> — it finishes the sign-in there.</p>"
+            runCatching { Core.signInFinished() }
             Thread { Thread.sleep(1500); stopListening() }.start()
             return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
         }

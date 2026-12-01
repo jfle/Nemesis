@@ -1483,7 +1483,7 @@ route(/^\/ai$/, async () => {
       <select id="nkind" class="ta">${groups.map(([g, ids]) => `<optgroup label="${g}">${ids.filter(kindOf).map((id) => `<option value="${id}">${esc(kindOf(id).label)}</option>`).join('')}</optgroup>`).join('')}</select>
       <div id="gptrow" style="display:none;margin-top:10px"><button class="btn blue" id="gptbtn">Sign in with ChatGPT</button>
         <div class="muted small" id="gptstat" style="margin-top:6px">Uses your ChatGPT Plus/Pro plan — no API key. A browser tab opens; approve there and come back here.</div>
-        <div id="gptpaste" style="display:none;margin-top:8px"><input id="gptaddr" class="ta" type="text" autocapitalize="none" placeholder="Paste the address the browser ended on (http://127.0.0.1:1455/auth/callback?code=…)"><div class="row-actions"><button class="btn grey" id="gptfin">Finish sign-in</button></div></div></div>
+        <div id="gptpaste" style="display:none;margin-top:8px"><p class="small muted">If the browser says it can’t open the 127.0.0.1 page, copy the whole address from the browser’s address bar and paste it here.</p><input id="gptaddr" class="ta" type="text" autocapitalize="none" placeholder="Paste the address the browser ended on (http://127.0.0.1:1455/auth/callback?code=…)"><div class="row-actions"><button class="btn grey" id="gptfin">Finish sign-in</button></div></div></div>
       <div id="xairow" style="display:none;margin-top:10px"><button class="btn blue" id="xaibtn">Sign in with Grok</button>
         <div class="muted small" id="xaistat" style="margin-top:6px">Uses your SuperGrok / X Premium plan. A page on x.ai opens; type the code shown here, approve, and come back.</div></div>
       <input id="nkey" class="ta" type="password" autocapitalize="none" autocomplete="off" placeholder="API key" style="margin-top:8px">
@@ -1515,6 +1515,8 @@ route(/^\/ai$/, async () => {
         const r = await api('/api/ai/chatgpt/start', {});
         $('#gptstat').textContent = 'Approve in the browser tab that opened, then return to this app…';
         if (!r.listening) $('#gptpaste').style.display = '';
+        // Offer the paste fallback too in case the browser can't reach the app's page.
+        setTimeout(() => { if ($('#gptpaste') && !gpt) $('#gptpaste').style.display = ''; }, 20000);
         location.href = r.url;
         clearInterval(poll); const t0 = Date.now();
         poll = setInterval(async () => {
