@@ -524,7 +524,9 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             if (r is Exception) { errors.put(r.message); continue }
             @Suppress("UNCHECKED_CAST") val t3 = r as Triple<String, String, List<JSONObject>>
             val (m, name, list) = t3
-            for (s in list) {
+            // Add-ons like AIOStreams return their results best-first and can send over a thousand; ranking them all
+            // took ~20 s on the TV boxes. Only the add-on's top results are ranked here, and the best 20 are kept.
+            for (s in list.take(STREAMS_RANKED_PER_SOURCE)) {
                 val label = U.labelOf(s); val tok = U.qualityTokens(label)
                 val res = ladder.firstOrNull { it in tok }
                 val hevc = "hevc" in tok || "av1" in tok
@@ -577,7 +579,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             .thenByDescending { it.getDouble("score") })
         ranked.firstOrNull { it.optBoolean("audioAllowed") || type !in setOf("movie", "series") }
             ?.put("recommended", true)
-        return JSONObject().put("streams", JSONArray(ranked)).put("errors", errors)
+        val kept = ranked.take(STREAMS_KEPT).let { top -> if (top.none { it.optBoolean("recommended") }) top + ranked.filter { it.optBoolean("recommended") } else top }
+        return JSONObject().put("streams", JSONArray(kept)).put("errors", errors)
             .put("audioPolicy", AudioLanguages.allowed(cfg.audioLanguage).joinToString(" or ") { AudioLanguages.display(it) })
     }
 
@@ -658,5 +661,11 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             .filter { !it.optBoolean("upcoming") }
         val i = all.indexOfFirst { it.getInt("season") == id.season && it.getInt("episode") == id.episode }
         return if (i >= 0 && i + 1 < all.size) all[i + 1].getString("id") else null
+    }
+
+    companion object {
+        /** Results ranked per add-on, and streams kept after ranking (choose-a-stream list and automatic picks). */
+        const val STREAMS_RANKED_PER_SOURCE = 80
+        const val STREAMS_KEPT = 20
     }
 }
