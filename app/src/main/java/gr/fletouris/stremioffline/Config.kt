@@ -21,6 +21,7 @@ class Config(private val ctx: Context) {
     @Volatile var passthrough = false     // send Dolby/DTS untouched to a soundbar or receiver
     @Volatile var stremioProgressSync = true
     @Volatile var autoUpdate = true
+    @Volatile var mpvRetired = false
     @Volatile var updateToken: String? = null   // read-only GitHub token, only needed while the repository is private
     @Volatile var introSkip = "auto"      // opening credits: "auto" (skip with Undo), "button" or "off"
     @Volatile var audioLanguage = "eng"
@@ -65,6 +66,9 @@ class Config(private val ctx: Context) {
         j.optJSONArray("sourceAddons")?.let { a -> sourceAddons = MutableList(a.length()) { a.getString(it) } }
         j.optJSONArray("subtitleAddons")?.let { a -> subtitleAddons = MutableList(a.length()) { a.getString(it) } }
         player = PlaybackLauncher.preference(j.optString("player"))
+        // 3.5.1: mpv stutters on TV boxes; a device left on mpv goes back once to Media3 (Stremio's own player).
+        if (player == "mpv" && !j.optBoolean("mpvRetired")) player = "media3"
+        mpvRetired = true
         autoOnlineSubs = j.optBoolean("autoOnlineSubs", true)
         seekSeconds = j.optInt("seekSeconds", 10).takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) } ?: 10
         progressiveSeek = j.optBoolean("progressiveSeek", true)
@@ -130,7 +134,7 @@ class Config(private val ctx: Context) {
         put("seekSeconds", seekSeconds)
         put("progressiveSeek", progressiveSeek)
         put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough)
-        put("stremioProgressSync", stremioProgressSync); put("autoUpdate", autoUpdate); put("updateToken", updateToken ?: JSONObject.NULL)
+        put("stremioProgressSync", stremioProgressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired); put("updateToken", updateToken ?: JSONObject.NULL)
         put("introSkip", introSkip)
         put("episodeAlerts", episodeAlerts)
         put("audioLanguage", audioLanguage)
