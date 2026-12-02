@@ -22,6 +22,8 @@ class MediaWatcher : NotificationListenerService() {
     private val main = Handler(Looper.getMainLooper())
     private val tracked = HashMap<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
     private val last = HashMap<String, String>()
+    /** Last non-empty title/artist per app: YouTube and others briefly publish empty metadata while loading. */
+    private val lastTitle = HashMap<String, Pair<String, String>>()
     private val changed = MediaSessionManager.OnActiveSessionsChangedListener { track(it ?: emptyList()) }
 
     override fun onListenerConnected() {
@@ -65,12 +67,20 @@ class MediaWatcher : NotificationListenerService() {
             else -> return
         }
         val md = runCatching { c.metadata }.getOrNull()
-        val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: ""
+        val rawTitle = md?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
+            ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.takeIf { it.isNotBlank() }
+        val rawArtist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+        if (rawTitle != null) lastTitle[c.packageName] = rawTitle to rawArtist
+        val (title, artist) = when {
+            rawTitle != null -> rawTitle to rawArtist
+            state == "stopped" -> { lastTitle.remove(c.packageName); "" to "" }
+            else -> lastTitle[c.packageName] ?: ("" to "")
+        }
         val key = "$state|$title"
         if (last[c.packageName] == key) return
         last[c.packageName] = key
         val data = JSONObject().put("state", state).put("app", c.packageName).put("app_name", ActivityReporter.label(this, c.packageName))
-            .put("title", title).put("artist", md?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "")
+            .put("title", title).put("artist", artist)
         val pos = c.playbackState?.position ?: -1L
         val dur = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: -1L
         if (pos >= 0) data.put("position", pos / 1000)
