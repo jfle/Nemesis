@@ -35,6 +35,13 @@ object HomeAssistant {
         exec.execute { runCatching { fire("stremioffline_playback", data) }.onFailure { android.util.Log.w("HomeAssistant", "event failed: ${it.message}") } }
     }
 
+    /** Sends a stremioffline_activity event (remote press, touch, app opened/closed). See [ActivityReporter]. */
+    fun activity(data: JSONObject) {
+        if (!runCatching { configured() }.getOrDefault(false)) return
+        data.put("device", Core.cfg.homeAssistantDevice.ifBlank { android.os.Build.MODEL })
+            .put("app_version", BuildConfig.VERSION_NAME)
+        exec.execute { runCatching { fire("stremioffline_activity", data) }.onFailure { android.util.Log.w("HomeAssistant", "activity event failed: ${it.message}") } }
+    }
     /** Sends one event and returns null on success or the reason it failed. */
     fun fire(event: String, data: JSONObject): String? {
         val url = Core.cfg.homeAssistantUrl ?: return "No server address"
