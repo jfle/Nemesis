@@ -112,6 +112,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/stremio-library" -> return json(JSONObject().put("items", Core.browse.stremioLibrary(s.parameters["refresh"] != null)).put("signedIn", Core.cfg.stremioAuthKey != null))
                 p == "/api/calendar" -> return json(JSONObject().put("items", Core.browse.calendar()))
                 p == "/api/continue" -> return json(JSONObject().put("items", Core.browse.continueWatching()))
+                p == "/api/apps" -> return json(JSONObject().put("apps", MyApps.mine(ctx)))
+                p == "/api/apps/installed" -> return json(JSONObject().put("apps", MyApps.installed(ctx)))
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
             }
             Regex("^/api/title/(movie|series)/(tt\\d+)$").find(p)?.let { return json(Core.browse.title(it.groupValues[1], it.groupValues[2])) }
@@ -120,6 +122,10 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             Regex("^/art/(tt\\d+)/(poster|background)\\.jpg$").find(p)?.let {
                 val t = Core.library.title(it.groupValues[1]) ?: return err(404, "Not found")
                 return file(File(t.dir, "${it.groupValues[2]}.jpg"), s)
+            }
+            Regex("^/api/apps/icon/([\\w.]+)\\.png$").find(p)?.let {
+                val png = MyApps.icon(ctx, it.groupValues[1]) ?: return err(404, "Not found")
+                return newFixedLengthResponse(Response.Status.OK, "image/png", png.inputStream(), png.size.toLong()).apply { addHeader("Cache-Control", "max-age=86400") }
             }
             if (p.startsWith("/media/")) {
                 val root = Core.cfg.downloadDir
@@ -153,6 +159,12 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 } else json(Core.browse.downloadAuto(type, id))
             }
             "/api/ha/test" -> return json(HomeAssistant.test())
+            "/api/apps/open" -> {
+                val pkg = b.optString("pkg")
+                if (pkg !in Core.cfg.myApps) throw ApiError(404, "This app is not in My Apps.")
+                if (!MyApps.launch(ctx, pkg)) throw ApiError(404, "This app is not installed on this device.")
+                return json(JSONObject().put("ok", true))
+            }
             "/api/trip" -> return json(Core.browse.prepareTrip(b.optInt("episodes", 3).coerceIn(1, 10), b.optInt("titles", 10)))
             "/api/get-next" -> return json(Core.browse.downloadNext(b.optString("imdbId"), b.optInt("count", 1)))
             "/api/get-season" -> return json(Core.browse.downloadSeason(b.optString("imdbId"), b.optInt("season"), b.optBoolean("unwatchedOnly", true)))

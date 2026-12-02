@@ -16,6 +16,10 @@ No Termux and no command line: install the APK and open the app.
 - **Watch history (2.3):** your Stremio watch history comes in through your sign-in. The Search tab starts with **Continue watching**: movies you're part-way through, and the next unwatched episode of each series. Title pages mark watched episodes and **Up next**. **Download unwatched** skips episodes you've already seen.  Whatever you finish or stop part-way in StremiOffline is written back to your Stremio account, so Stremio on the TV knows too.
 - **Smart Downloads:** finish an episode and the next one downloads. Optionally, the watched episode is deleted.
 
+## What's new in 4.1
+
+- **My Apps:** a new menu page with shortcuts to your other Android apps, for example Greek TV Lite. Add, remove and reorder them in **Settings › My Apps**, which lists every app installed on the device and has a search box. Select a tile to open the app (on Google TV boxes the TV version of the app opens). An app that is later uninstalled stays greyed out until you remove it. Home Assistant can open the page with `stremioffline://open/apps`.
+
 ## What's new in 4.0
 
 - Select a title in **Discover** to preview its artwork and summary, open its trailer, save it to your library, or open the full title.

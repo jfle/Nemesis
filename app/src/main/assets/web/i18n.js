@@ -3,7 +3,15 @@
 'use strict';
 const I18N = {
   en: {
-    NAV_HOME: 'Home', NAV_LIBRARY: 'Library', NAV_DISCOVER: 'Discover', NAV_DOWNLOADS: 'Downloads', NAV_SEARCH: 'Search', NAV_SETTINGS: 'Settings', NAV_MENU: 'Menu',
+    NAV_HOME: 'Home', NAV_LIBRARY: 'Library', NAV_DISCOVER: 'Discover', NAV_DOWNLOADS: 'Downloads', NAV_SEARCH: 'Search', NAV_SETTINGS: 'Settings', NAV_MENU: 'Menu', NAV_APPS: 'My Apps',
+    APPS_TITLE: 'My Apps', APPS_EMPTY: 'You have not added any apps. Add apps such as Greek TV Lite to open them from here.',
+    APPS_ADD: 'Add apps', APPS_MANAGE: 'Manage', APPS_NOT_INSTALLED: 'Not installed on this device',
+    APPS_ADDED_SECTION: 'My Apps', APPS_ADDED_DESC: 'They appear on the My Apps page in this order.',
+    APPS_DEVICE: 'Apps on this device', APPS_DEVICE_DESC: 'Select an app to add it or remove it.',
+    APPS_FILTER: 'Find an app', APPS_NONE_ADDED: 'No apps added yet.', APPS_NO_MATCH: 'No app found.',
+    APPS_REMOVE: 'Remove', APPS_MOVE_UP: 'Move up', APPS_MOVE_DOWN: 'Move down', APPS_OPEN: 'Open',
+    APPS_ADDED_TOAST: '{{name}} added to My Apps', APPS_REMOVED_TOAST: '{{name}} removed',
+    APPS_ONLY_IN_APP: 'My Apps works in the StremiOffline Android app.', SETTINGS_NAV_APPS: 'My Apps',
     NAV_GUIDE: '<kbd>↑</kbd><kbd>↓</kbd> Move <kbd>Enter</kbd> Open',
     PLAY_NOW: 'Play now', RESUME: 'Resume', CHOOSE_STREAM: 'Choose stream', DOWNLOAD: 'Download', DETAILS: 'Details',
     CONTINUE_WATCHING: 'Continue watching', SAVED: 'Saved', ON: 'On', OFF: 'Off', SECONDS: '{{n}} seconds', SECOND: '1 second',
@@ -59,7 +67,15 @@ const I18N = {
     LANG_ell: 'Greek', LANG_eng: 'English', LANG_spa: 'Spanish', LANG_fre: 'French', LANG_ger: 'German', LANG_ita: 'Italian', LANG_por: 'Portuguese', LANG_tur: 'Turkish',
   },
   el: {
-    NAV_HOME: 'Αρχική', NAV_LIBRARY: 'Βιβλιοθήκη', NAV_DISCOVER: 'Ανακάλυψη', NAV_DOWNLOADS: 'Λήψεις', NAV_SEARCH: 'Αναζήτηση', NAV_SETTINGS: 'Ρυθμίσεις', NAV_MENU: 'Μενού',
+    NAV_HOME: 'Αρχική', NAV_LIBRARY: 'Βιβλιοθήκη', NAV_DISCOVER: 'Ανακάλυψη', NAV_DOWNLOADS: 'Λήψεις', NAV_SEARCH: 'Αναζήτηση', NAV_SETTINGS: 'Ρυθμίσεις', NAV_MENU: 'Μενού', NAV_APPS: 'Εφαρμογές',
+    APPS_TITLE: 'Οι εφαρμογές μου', APPS_EMPTY: 'Δεν έχετε προσθέσει εφαρμογές. Προσθέστε εφαρμογές όπως το Greek TV Lite για να τις ανοίγετε από εδώ.',
+    APPS_ADD: 'Προσθήκη εφαρμογών', APPS_MANAGE: 'Διαχείριση', APPS_NOT_INSTALLED: 'Δεν είναι εγκατεστημένη σε αυτή τη συσκευή',
+    APPS_ADDED_SECTION: 'Οι εφαρμογές μου', APPS_ADDED_DESC: 'Με αυτή τη σειρά εμφανίζονται στη σελίδα Οι εφαρμογές μου.',
+    APPS_DEVICE: 'Εφαρμογές σε αυτή τη συσκευή', APPS_DEVICE_DESC: 'Επιλέξτε μια εφαρμογή για να την προσθέσετε ή να την αφαιρέσετε.',
+    APPS_FILTER: 'Εύρεση εφαρμογής', APPS_NONE_ADDED: 'Δεν έχει προστεθεί καμία εφαρμογή ακόμα.', APPS_NO_MATCH: 'Δεν βρέθηκε εφαρμογή.',
+    APPS_REMOVE: 'Αφαίρεση', APPS_MOVE_UP: 'Μετακίνηση πάνω', APPS_MOVE_DOWN: 'Μετακίνηση κάτω', APPS_OPEN: 'Άνοιγμα',
+    APPS_ADDED_TOAST: 'Το {{name}} προστέθηκε στις εφαρμογές σας', APPS_REMOVED_TOAST: 'Το {{name}} αφαιρέθηκε',
+    APPS_ONLY_IN_APP: 'Οι εφαρμογές μου λειτουργούν μέσα στην εφαρμογή StremiOffline για Android.', SETTINGS_NAV_APPS: 'Οι εφαρμογές μου',
     NAV_GUIDE: '<kbd>↑</kbd><kbd>↓</kbd> Μετακίνηση <kbd>Enter</kbd> Άνοιγμα',
     PLAY_NOW: 'Αναπαραγωγή', RESUME: 'Συνέχεια', CHOOSE_STREAM: 'Επιλογή ροής', DOWNLOAD: 'Λήψη', DETAILS: 'Λεπτομέρειες',
     CONTINUE_WATCHING: 'Συνέχιση παρακολούθησης', SAVED: 'Αποθηκεύτηκε', ON: 'Ενεργό', OFF: 'Ανενεργό', SECONDS: '{{n}} δευτερόλεπτα', SECOND: '1 δευτερόλεπτο',
@@ -135,7 +151,7 @@ function applyInterface(settings) {
   if (settings?.uiZoom) document.body.style.zoom = `${settings.uiZoom}%`;
   document.body.classList.toggle('show-titles', !!settings?.showTitles);
   document.body.classList.toggle('blur-unwatched', !!settings?.blurUnwatched);
-  const labels = { home: 'NAV_HOME', library: 'NAV_LIBRARY', discover: 'NAV_DISCOVER', downloads: 'NAV_DOWNLOADS', search: 'NAV_SEARCH', settings: 'NAV_SETTINGS' };
+  const labels = { home: 'NAV_HOME', library: 'NAV_LIBRARY', discover: 'NAV_DISCOVER', downloads: 'NAV_DOWNLOADS', apps: 'NAV_APPS', search: 'NAV_SEARCH', settings: 'NAV_SETTINGS' };
   document.querySelectorAll('#tabs a[data-tab]').forEach((a) => { const span = a.querySelector('span'); if (span && labels[a.dataset.tab]) span.textContent = t(labels[a.dataset.tab]); });
   const menu = document.querySelector('#menu-toggle span'); if (menu) menu.textContent = t('NAV_MENU');
   const guide = document.querySelector('.nav-guide'); if (guide) guide.innerHTML = t('NAV_GUIDE');

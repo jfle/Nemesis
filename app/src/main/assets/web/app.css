@@ -624,3 +624,27 @@ button.thumb{padding:0;border:0;cursor:pointer}
 .searchrow .searchbox{flex:1}
 .mic{width:52px;height:52px;flex:none;border-radius:50%;display:grid;place-items:center;background:#7b5bf5;color:#fff}
 .mic svg{width:24px;height:24px}
+
+/* 4.1 — My Apps */
+.app-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:14px;padding:8px 0 30px}
+@media (min-width:700px){.app-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:18px}}
+.app-tile{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 10px 16px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:inherit;text-align:center;min-height:150px;cursor:pointer;transition:transform .12s,background .12s}
+.app-tile:hover,.app-tile:focus-visible{background:#3a3150;transform:scale(1.04)}
+.app-tile:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.app-tile .app-name{font-weight:650;font-size:15px;line-height:1.25;overflow-wrap:anywhere}
+.app-tile small{color:var(--muted);font-size:12px}
+.app-tile.missing{opacity:.6}
+.app-icon{display:grid;place-items:center;width:72px;height:72px;border-radius:16px;overflow:hidden;flex:none}
+.app-icon img{width:100%;height:100%;object-fit:contain}
+.app-icon svg{width:36px;height:36px;color:var(--muted)}
+.app-icon.small{width:40px;height:40px;border-radius:10px}
+.app-icon.small svg{width:22px;height:22px}
+.apps-settings{display:contents}
+.set .r[hidden]{display:none}
+.app-row .icon-btn{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:9px;border:1px solid var(--line);background:transparent;color:inherit}
+.app-row .icon-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2}
+.app-row .icon-btn:hover,.app-row .icon-btn:focus-visible{background:var(--card)}
+.app-row .icon-btn:focus-visible{outline:3px solid #fff;outline-offset:1px}
+.app-row .icon-btn:disabled{opacity:.3}
+.apps-open-page{margin-top:12px}
+.empty .apps-add{width:auto;margin:20px auto 0;display:inline-flex}

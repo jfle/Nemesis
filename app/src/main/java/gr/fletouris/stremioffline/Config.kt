@@ -50,6 +50,7 @@ class Config(private val ctx: Context) {
     @Volatile var homeAssistantUrl: String? = null   // e.g. http://192.168.1.128:8123
     @Volatile var homeAssistantToken: String? = null // long-lived access token (kept on the device only)
     @Volatile var homeAssistantDevice = ""    // name used in Home Assistant events
+    @Volatile var myApps = emptyList<String>(); private set   // 4.1: package names shown on My Apps, in order
     var quality = "auto"  // 3.0: best for this device (1080p on an 11-inch tablet)
     var preferCompatible = true
     private var v3 = false
@@ -109,6 +110,7 @@ class Config(private val ctx: Context) {
         nightStart = j.optInt("nightStart", 1).coerceIn(0, 23); nightEnd = j.optInt("nightEnd", 7).coerceIn(0, 23)
         storageLimitGb = j.optInt("storageLimitGb", 0).coerceIn(0, 4000)
         homeAssistantUrl = j.str("homeAssistantUrl"); homeAssistantToken = j.str("homeAssistantToken"); homeAssistantDevice = j.optString("homeAssistantDevice", "")
+        myApps = list(j.optJSONArray("myApps")).filter(MyApps::validPackage).distinct().take(MyApps.MAX)
         quality = j.optString("quality", quality)
         // 3.0: the old default (1080p) becomes "best for this device"; a choice made on purpose (720p / 4K) stays
         if (!j.optBoolean("v3", false)) { if (quality == "1080p") quality = "auto"; v3 = true }
@@ -153,6 +155,7 @@ class Config(private val ctx: Context) {
         put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
         put("wifiOnly", wifiOnly); put("nightOnly", nightOnly); put("nightStart", nightStart); put("nightEnd", nightEnd); put("storageLimitGb", storageLimitGb)
         put("homeAssistantUrl", homeAssistantUrl ?: JSONObject.NULL); put("homeAssistantToken", homeAssistantToken ?: JSONObject.NULL); put("homeAssistantDevice", homeAssistantDevice)
+        put("myApps", JSONArray(myApps))
         put("quality", quality); put("v3", true)
         put("preferCompatible", preferCompatible); put("smartDownloads", smartDownloads); put("deleteWatched", deleteWatched)
         put("stremioAuthKey", stremioAuthKey ?: JSONObject.NULL); put("stremioEmail", stremioEmail ?: JSONObject.NULL)
@@ -219,6 +222,12 @@ class Config(private val ctx: Context) {
         if (p.has("homeAssistantUrl")) homeAssistantUrl = p.optString("homeAssistantUrl").trim().trimEnd('/').takeIf { Regex("^https?://[^\\s]+$").matches(it) }
         if (p.has("homeAssistantToken")) homeAssistantToken = p.optString("homeAssistantToken").trim().takeIf { it.isNotEmpty() && it != "null" }
         if (p.has("homeAssistantDevice")) homeAssistantDevice = p.optString("homeAssistantDevice").trim().take(40)
+        if (p.has("myApps")) {
+            val apps = list(p.get("myApps")).map(String::trim).distinct()
+            if (apps.any { !MyApps.validPackage(it) }) throw ApiError(400, "Unknown app.")
+            if (apps.size > MyApps.MAX) throw ApiError(400, "Add up to ${MyApps.MAX} apps.")
+            myApps = apps
+        }
         if (p.has("quality") && p.optString("quality") in U.RES) quality = p.optString("quality")
         if (p.has("preferCompatible")) preferCompatible = p.optBoolean("preferCompatible")
         if (p.has("smartDownloads")) smartDownloads = p.optBoolean("smartDownloads")

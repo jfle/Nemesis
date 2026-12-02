@@ -1274,6 +1274,111 @@ route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
   }
 });
 
+// ---------------------------------------------------------------- My Apps (4.1)
+// Other Android apps (e.g. Greek TV Lite) added in Settings › My Apps, opened from here.
+ICON.apps = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>';
+ICON.up = '<svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
+ICON.downArrow = '<svg viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></svg>';
+const appIcon = (pkg) => `/api/apps/icon/${encodeURIComponent(pkg)}.png`;
+const appIconHtml = (pkg, cls = '') => `<span class="app-icon ${cls}"><img src="${appIcon(pkg)}" alt="" onerror="this.remove()"></span>`;
+let focusAppsTab = false;
+function manageApps() { settingsTab = 'apps'; focusAppsTab = true; location.hash = '#/settings'; }
+
+route(/^\/apps$/, async () => {
+  window.titleSource = 'apps';
+  const manage = `<button class="header-action" id="apps-manage" aria-label="${esc(t('APPS_MANAGE'))}" title="${esc(t('APPS_MANAGE'))}">${ICON.settings}<span>${esc(t('APPS_MANAGE'))}</span></button>`;
+  $('#app').innerHTML = `${pageHeader(t('APPS_TITLE'), { brand: true, action: manage })}<div class="page"><div id="apps-grid"><p class="muted">${esc(t('LOADING'))}</p></div></div>`;
+  $('#apps-manage').onclick = manageApps;
+  const { apps } = await api('/api/apps');
+  const grid = $('#apps-grid');
+  if (location.hash !== '#/apps' || !grid) return;
+  if (!apps.length) {
+    grid.innerHTML = `<div class="empty"><div class="big">${ICON.apps}</div><h2>${esc(t('APPS_TITLE'))}</h2><p class="muted">${esc(t('APPS_EMPTY'))}</p>
+      <button class="btn blue apps-add" id="apps-add">${ICON.plus}<span>${esc(t('APPS_ADD'))}</span></button></div>`;
+    $('#apps-add').onclick = manageApps;
+    return;
+  }
+  grid.innerHTML = `<div class="app-grid">${apps.map((a) => `<button class="app-tile${a.installed ? '' : ' missing'}" data-pkg="${esc(a.pkg)}"
+      aria-label="${esc(a.installed ? `${t('APPS_OPEN')} ${a.label}` : `${a.label}: ${t('APPS_NOT_INSTALLED')}`)}">
+      ${a.installed ? appIconHtml(a.pkg) : `<span class="app-icon">${ICON.err}</span>`}<span class="app-name">${esc(a.label)}</span>
+      ${a.installed ? '' : `<small>${esc(t('APPS_NOT_INSTALLED'))}</small>`}</button>`).join('')}</div>`;
+  grid.querySelectorAll('.app-tile').forEach((tile) => {
+    tile.onclick = async () => {
+      if (!APP) { toast(t('APPS_ONLY_IN_APP')); return; }
+      if (tile.classList.contains('missing')) { manageApps(); return; }
+      try { await api('/api/apps/open', { pkg: tile.dataset.pkg }); } catch (e) { toast(e.message); }
+    };
+  });
+});
+
+/** Settings › My Apps: the user's apps (reorder / remove) and every app on the device (add / remove). */
+let appsFilter = '';
+async function drawAppsSettings(focusKey) {
+  const box = $('#apps-settings');
+  if (!box) return;
+  let mine, installed;
+  try {
+    [{ apps: mine }, { apps: installed }] = await Promise.all([api('/api/apps'), api('/api/apps/installed')]);
+  } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  if (!box.isConnected) return;
+  const order = mine.map((a) => a.pkg);
+  const button = (key, attr, pkg, icon, label, disabled) =>
+    `<button class="icon-btn" data-k="${key}:${esc(pkg)}" ${attr}="${esc(pkg)}" aria-label="${esc(label)}" title="${esc(label)}"${disabled ? ' disabled' : ''}>${icon}</button>`;
+  const added = mine.length ? mine.map((a, i) => `<div class="r app-row">${a.installed ? appIconHtml(a.pkg, 'small') : `<span class="app-icon small">${ICON.err}</span>`}
+      <span class="grow"><b>${esc(a.label)}</b>${a.installed ? '' : `<small>${esc(t('APPS_NOT_INSTALLED'))}</small>`}</span>
+      ${button('up', 'data-up', a.pkg, ICON.up, `${t('APPS_MOVE_UP')}: ${a.label}`, i === 0)}
+      ${button('down', 'data-down', a.pkg, ICON.downArrow, `${t('APPS_MOVE_DOWN')}: ${a.label}`, i === mine.length - 1)}
+      ${button('rm', 'data-remove', a.pkg, ICON.x, `${t('APPS_REMOVE')}: ${a.label}`, false)}</div>`).join('')
+    : `<div class="r"><span class="grow muted">${esc(t('APPS_NONE_ADDED'))}</span></div>`;
+  const device = installed.map((a) => `<button class="r setting-action app-row" data-k="tog:${esc(a.pkg)}" data-toggle="${esc(a.pkg)}" data-name="${esc(`${a.label} ${a.pkg}`.toLowerCase())}" aria-pressed="${a.added}">
+      ${appIconHtml(a.pkg, 'small')}<span class="grow"><b>${esc(a.label)}</b><small>${esc(a.pkg)}</small></span><span class="switch ${a.added ? 'on' : ''}"></span></button>`).join('');
+  box.innerHTML = `<section class="settings-section"><h2 class="section-title">${esc(t('APPS_ADDED_SECTION'))}</h2><p class="muted small">${esc(t('APPS_ADDED_DESC'))}</p><div class="set">${added}</div>
+      <a class="btn grey apps-open-page" href="#/apps">${ICON.apps}<span>${esc(t('APPS_TITLE'))}</span></a></section>
+    <section class="settings-section"><h2 class="section-title">${esc(t('APPS_DEVICE'))}</h2><p class="muted small">${esc(t('APPS_DEVICE_DESC'))}</p><div class="set">
+      <label class="r setting-select"><span class="grow"><b>${esc(t('APPS_FILTER'))}</b></span><input id="apps-filter" type="search" autocomplete="off" aria-label="${esc(t('APPS_FILTER'))}" value="${esc(appsFilter)}"></label>
+      ${device}<div class="r" id="apps-no-match" hidden><span class="grow muted">${esc(t('APPS_NO_MATCH'))}</span></div></div></section>`;
+  const filter = () => {
+    const q = appsFilter.trim().toLowerCase();
+    let shown = 0;
+    box.querySelectorAll('[data-toggle]').forEach((row) => { row.hidden = !!q && !row.dataset.name.includes(q); if (!row.hidden) shown++; });
+    $('#apps-no-match').hidden = shown > 0;
+  };
+  filter();
+  $('#apps-filter').oninput = (e) => { appsFilter = e.target.value; filter(); };
+  const label = (pkg) => (installed.find((a) => a.pkg === pkg) || mine.find((a) => a.pkg === pkg))?.label || pkg;
+  const save = async (next, key, message) => {
+    box.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try {
+      const saved = await api('/api/config', { myApps: next });
+      if (LIB?.settings) Object.assign(LIB.settings, saved);
+      if (message) toast(message);
+    } catch (e) { toast(e.message); }
+    await drawAppsSettings(key);
+  };
+  box.querySelectorAll('[data-toggle]').forEach((b) => {
+    b.onclick = () => {
+      const pkg = b.dataset.toggle;
+      if (order.includes(pkg)) save(order.filter((p) => p !== pkg), b.dataset.k, t('APPS_REMOVED_TOAST', { name: label(pkg) }));
+      else save([...order, pkg], b.dataset.k, t('APPS_ADDED_TOAST', { name: label(pkg) }));
+    };
+  });
+  box.querySelectorAll('[data-remove]').forEach((b) => {
+    b.onclick = () => { const pkg = b.dataset.remove; save(order.filter((p) => p !== pkg), `tog:${pkg}`, t('APPS_REMOVED_TOAST', { name: label(pkg) })); };
+  });
+  const move = (pkg, delta, key) => {
+    const next = [...order]; const i = next.indexOf(pkg); const j = i + delta;
+    if (i < 0 || j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    save(next, (j === 0 && delta < 0) || (j === next.length - 1 && delta > 0) ? `${delta < 0 ? 'down' : 'up'}:${pkg}` : key);
+  };
+  box.querySelectorAll('[data-up]').forEach((b) => { b.onclick = () => move(b.dataset.up, -1, b.dataset.k); });
+  box.querySelectorAll('[data-down]').forEach((b) => { b.onclick = () => move(b.dataset.down, 1, b.dataset.k); });
+  if (focusKey) {
+    const target = [...box.querySelectorAll('[data-k]')].find((el) => el.dataset.k === focusKey && !el.disabled && !el.hidden);
+    target?.focus({ preventScroll: true }); target?.scrollIntoView({ block: 'nearest' });
+  }
+}
+
 // ---------------------------------------------------------------- Settings
 route(/^\/settings$/, async () => {
   await loadLibrary();
@@ -1333,7 +1438,7 @@ function drawSettings() {
   const link = (href, title, desc) => `<a class="r" href="${href}"><span class="grow"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span>${ICON.chev}</a>`;
   const group = (title, rows) => `<section class="settings-section"><h2 class="section-title">${title}</h2><div class="set">${rows.join('')}</div></section>`;
   const secs = (n) => n === 1 ? t('SECOND') : t('SECONDS', { n });
-  const tabs = [['general', 'SETTINGS_NAV_GENERAL'], ['player', 'SETTINGS_NAV_PLAYER'], ['streaming', 'SETTINGS_NAV_STREAMING'], ['downloads', 'SETTINGS_NAV_OFFLINE'], ['integrations', 'SETTINGS_NAV_INTEGRATIONS'], ['about', 'SETTINGS_ABOUT']];
+  const tabs = [['general', 'SETTINGS_NAV_GENERAL'], ['player', 'SETTINGS_NAV_PLAYER'], ['streaming', 'SETTINGS_NAV_STREAMING'], ['downloads', 'SETTINGS_NAV_OFFLINE'], ['integrations', 'SETTINGS_NAV_INTEGRATIONS'], ['apps', 'SETTINGS_NAV_APPS'], ['about', 'SETTINGS_ABOUT']];
   const subPreview = () => {
     const bg = { none: 'transparent', semi: 'rgba(0,0,0,.6)', solid: '#000' }[s.subBackground || 'semi'];
     const edge = { none: 'none', shadow: '2px 2px 3px #000', outline: '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000' }[s.subOutline || 'shadow'];
@@ -1413,6 +1518,7 @@ function drawSettings() {
       s.homeAssistantUrl && s.hasHomeAssistantToken ? `<button class="r setting-action" id="ha-test"><span class="grow"><b>Send a test event</b></span>${ICON.chev}</button>` : '',
     ]),
   ].join('');
+  else if (settingsTab === 'apps') body = `<div id="apps-settings" class="apps-settings"><p class="muted">${esc(t('LOADING'))}</p></div>`;
   else body = [
     group(t('SETTINGS_ABOUT'), [
       link('#/about', t('SETTINGS_ABOUT_APP'), t('SETTINGS_ABOUT_DESC')),
@@ -1427,6 +1533,10 @@ function drawSettings() {
       `<button class="settings-tab${k === settingsTab ? ' on' : ''}" data-settings-tab="${k}" aria-current="${k === settingsTab ? 'page' : 'false'}">${t(label)}</button>`).join('')}</nav>
     <div class="settings-grid">${body}</div></div>`;
   restore();
+  if (settingsTab === 'apps') {
+    drawAppsSettings();
+    if (focusAppsTab) { focusAppsTab = false; $('[data-settings-tab="apps"]')?.focus({ preventScroll: true }); }
+  }
   document.querySelectorAll('[data-settings-tab]').forEach((b) => {
     b.onclick = () => { settingsTab = b.dataset.settingsTab; drawSettings(); $(`[data-settings-tab="${settingsTab}"]`)?.focus(); };
   });
