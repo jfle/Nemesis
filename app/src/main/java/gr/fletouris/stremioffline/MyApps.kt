@@ -35,10 +35,49 @@ object MyApps {
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))).toString()
     }.getOrNull()
 
-    /** Every app on this device that can be opened (phone/tablet launcher or Google TV launcher), except StremiOffline itself. */
-    fun installed(c: Context): JSONArray {
+    // ---- Hidden apps: shown only after the 4-digit PIN. The unlock lasts 15 minutes or until the screen locks it again.
+    private const val UNLOCK_MS = 15 * 60_000L
+    private val sessions = ConcurrentHashMap<String, Long>()
+    private var failures = 0
+    private var blockedUntil = 0L
+
+    fun unlocked(token: String?): Boolean {
+        if (token.isNullOrEmpty()) return false
+        val until = sessions[token] ?: return false
+        if (until < System.currentTimeMillis()) { sessions.remove(token); return false }
+        return true
+    }
+
+    /** Checks the PIN; after 5 wrong tries further tries wait 60 seconds. Returns an unlock token. */
+    @Synchronized fun unlock(pin: String): String {
+        val now = System.currentTimeMillis()
+        if (now < blockedUntil) throw ApiError(429, "Too many wrong tries. Try again in ${(blockedUntil - now + 999) / 1000} s.")
+        if (!Core.cfg.hasAppsPin) throw ApiError(400, "No PIN is set.")
+        if (!Core.cfg.checkAppsPin(pin)) {
+            if (++failures >= 5) { failures = 0; blockedUntil = now + 60_000L }
+            throw ApiError(403, "Wrong PIN.")
+        }
+        failures = 0
+        return newSession()
+    }
+
+    fun newSession(): String {
+        val token = java.util.UUID.randomUUID().toString().replace("-", "")
+        val now = System.currentTimeMillis()
+        sessions.entries.removeIf { it.value < now }
+        sessions[token] = now + UNLOCK_MS
+        return token
+    }
+
+    fun lock(token: String?) { if (token != null) sessions.remove(token) }
+    fun lockAll() = sessions.clear()
+
+    /** Every app on this device that can be opened (phone/tablet launcher or Google TV launcher), except StremiOffline itself.
+     *  Hidden apps are left out entirely unless unlocked, so this list never gives them away. */
+    fun installed(c: Context, unlocked: Boolean): JSONArray {
         val pm = c.packageManager
         val chosen = Core.cfg.myApps.toSet()
+        val hidden = Core.cfg.myAppsHidden
         val pkgs = linkedSetOf<String>()
         for (category in listOf(Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_LEANBACK_LAUNCHER)) {
             val intent = Intent(Intent.ACTION_MAIN).addCategory(category)
@@ -46,23 +85,26 @@ object MyApps {
                 .forEach { pkgs += it.activityInfo.packageName }
         }
         pkgs.remove(c.packageName)
+        if (!unlocked) pkgs.removeAll(hidden)
         val rows = pkgs.mapNotNull { pkg -> label(c, pkg)?.let { pkg to it } }.sortedBy { it.second.lowercase() }
         return JSONArray().apply {
-            rows.forEach { (pkg, name) -> put(JSONObject().put("pkg", pkg).put("label", name).put("added", pkg in chosen)) }
+            rows.forEach { (pkg, name) -> put(JSONObject().put("pkg", pkg).put("label", name).put("added", pkg in chosen).put("hidden", pkg in hidden)) }
         }
     }
 
-    /** The user's apps in their order; an app that was uninstalled stays listed (installed=false) so it can be removed. */
-    fun mine(c: Context): JSONArray = JSONArray().apply {
+    /** The user's apps in their order (hidden ones only when unlocked); an uninstalled app stays listed (installed=false) so it can be removed. */
+    fun mine(c: Context, unlocked: Boolean): JSONArray = JSONArray().apply {
+        val hidden = Core.cfg.myAppsHidden
         Core.cfg.myApps.forEach { pkg ->
+            if (pkg in hidden && !unlocked) return@forEach
             val name = label(c, pkg)
-            put(JSONObject().put("pkg", pkg).put("label", name ?: pkg).put("installed", name != null && launchIntent(c, pkg) != null))
+            put(JSONObject().put("pkg", pkg).put("label", name ?: pkg).put("installed", name != null && launchIntent(c, pkg) != null).put("hidden", pkg in hidden))
         }
     }
 
-    /** The app's icon as a PNG (cached in memory), or null when the app is not installed. */
-    fun icon(c: Context, pkg: String): ByteArray? {
-        if (!validPackage(pkg)) return null
+    /** The app's icon as a PNG (cached in memory), or null when the app is not installed or is hidden and locked. */
+    fun icon(c: Context, pkg: String, unlocked: Boolean): ByteArray? {
+        if (!validPackage(pkg) || (pkg in Core.cfg.myAppsHidden && !unlocked)) return null
         icons[pkg]?.let { return it }
         val drawable = runCatching { c.packageManager.getApplicationIcon(pkg) }.getOrNull() ?: return null
         val png = toPng(drawable, 192) ?: return null

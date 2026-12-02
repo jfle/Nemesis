@@ -194,6 +194,9 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         foreground = false
         chatGptHandler.removeCallbacks(chatGptCheck)
+        // 4.1: hidden apps lock again as soon as StremiOffline leaves the screen (including after opening one of them)
+        MyApps.lockAll()
+        web.evaluateJavascript("window.appsRelock && window.appsRelock()", null)
         super.onPause()
     }
 

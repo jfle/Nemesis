@@ -1276,64 +1276,171 @@ route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
 
 // ---------------------------------------------------------------- My Apps (4.1)
 // Other Android apps (e.g. Greek TV Lite) added in Settings › My Apps, opened from here.
+// Hidden apps appear only after the 4-digit PIN; they lock again when you leave these pages or StremiOffline.
 ICON.apps = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>';
 ICON.up = '<svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
 ICON.downArrow = '<svg viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></svg>';
-const appIcon = (pkg) => `/api/apps/icon/${encodeURIComponent(pkg)}.png`;
+ICON.lock = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>';
+ICON.unlock = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 017.5-2"/></svg>';
+ICON.eyeOff = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0112 5c6.4 0 10 7 10 7a17 17 0 01-3.2 4.1M6.6 6.6C3.9 8.3 2 12 2 12s3.6 7 10 7a9.6 9.6 0 004.4-1.1M9.9 9.9a3 3 0 004.2 4.2"/></svg>';
+
+let APPS_TOKEN = null;   // unlock token while hidden apps are shown
+const appsQuery = () => (APPS_TOKEN ? `?token=${encodeURIComponent(APPS_TOKEN)}` : '');
+const appIcon = (pkg) => `/api/apps/icon/${encodeURIComponent(pkg)}.png${appsQuery()}`;
 const appIconHtml = (pkg, cls = '') => `<span class="app-icon ${cls}"><img src="${appIcon(pkg)}" alt="" onerror="this.remove()"></span>`;
 let focusAppsTab = false;
 function manageApps() { settingsTab = 'apps'; focusAppsTab = true; location.hash = '#/settings'; }
 
+function lockApps() {
+  if (!APPS_TOKEN) return;
+  api('/api/apps/lock', { token: APPS_TOKEN }).catch(() => {});
+  APPS_TOKEN = null;
+}
+/** Called by the app when StremiOffline leaves the screen: hide the hidden apps again. */
+window.appsRelock = () => {
+  if (!APPS_TOKEN) return;
+  APPS_TOKEN = null;
+  closeSheet();
+  if (location.hash === '#/apps') render();
+  else if (location.hash === '#/settings' && settingsTab === 'apps') drawAppsSettings();
+};
+window.addEventListener('hashchange', () => { if (!['#/apps', '#/settings'].includes(location.hash)) lockApps(); });
+
+// ---- 4-digit PIN pad (touch, remote D-pad, or the remote's / keyboard's number keys)
+let pinKeys = null;
+actionSheet.addEventListener('keydown', (event) => {
+  if (!pinKeys || !$('.pin-pad', actionSheet)) return;
+  if (/^\d$/.test(event.key)) { event.preventDefault(); pinKeys.press(event.key); }
+  else if (event.key === 'Backspace') { event.preventDefault(); pinKeys.back(); }
+});
+function pinPad({ title, note = '', onPin }) {
+  let digits = '';
+  let busy = false;
+  sheet(`<h3>${esc(title)}</h3>${note ? `<p class="muted small pin-note">${esc(note)}</p>` : ''}
+    <div class="pin-dots" aria-hidden="true">${'<span></span>'.repeat(4)}</div><p class="pin-error" role="alert"></p>
+    <div class="pin-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button class="pin-key" data-d="${n}">${n}</button>`).join('')}
+      <button class="pin-key" data-back aria-label="${esc(t('APPS_PIN_DELETE'))}">⌫</button><button class="pin-key" data-d="0">0</button>
+      <button class="pin-key" data-cancel aria-label="${esc(t('APPS_PIN_CANCEL'))}">${ICON.x}</button></div>`);
+  const dots = [...actionSheet.querySelectorAll('.pin-dots span')];
+  const error = $('.pin-error', actionSheet);
+  const draw = () => dots.forEach((dot, i) => dot.classList.toggle('on', i < digits.length));
+  const back = () => { if (!busy) { digits = digits.slice(0, -1); draw(); } };
+  const press = async (d) => {
+    if (busy || digits.length >= 4) return;
+    digits += d; draw(); error.textContent = '';
+    if (digits.length < 4) return;
+    busy = true;
+    try { await onPin(digits); }
+    catch (e) { error.textContent = e.message; digits = ''; draw(); }
+    busy = false;
+  };
+  pinKeys = { press, back };
+  actionSheet.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => press(b.dataset.d); });
+  $('[data-back]', actionSheet).onclick = back;
+  $('[data-cancel]', actionSheet).onclick = closeSheet;
+  $('[data-d="1"]', actionSheet).focus({ preventScroll: true });
+}
+/** Ask for the PIN, unlock, then run [after]. */
+function unlockApps(after) {
+  pinPad({ title: t('APPS_ENTER_PIN'), onPin: async (pin) => {
+    const { token } = await api('/api/apps/unlock', { pin });
+    APPS_TOKEN = token; closeSheet(); after?.();
+  } });
+}
+/** New PIN, typed twice. */
+function choosePin(after) {
+  pinPad({ title: t('APPS_NEW_PIN'), note: t('APPS_NEW_PIN_DESC'), onPin: async (first) => {
+    pinPad({ title: t('APPS_CONFIRM_PIN'), onPin: async (second) => {
+      if (second !== first) { closeSheet(); toast(t('APPS_PIN_MISMATCH')); return; }
+      const r = await api('/api/apps/pin', { pin: first, token: APPS_TOKEN });
+      APPS_TOKEN = r.token; closeSheet(); toast(t('APPS_PIN_SAVED')); after?.();
+    } });
+  } });
+}
+
+// ---- My Apps page
+let appsTyped = '', appsTypedTimer = null;
+document.addEventListener('keydown', (event) => {
+  // On My Apps, typing the 4 digits with the remote's number keys (or a keyboard) also shows the hidden apps.
+  if (location.hash !== '#/apps' || !actionSheet.hidden || !/^\d$/.test(event.key) || !document.body.dataset.appsPin) return;
+  if (event.target.closest?.('input,textarea,select')) return;
+  appsTyped += event.key;
+  clearTimeout(appsTypedTimer); appsTypedTimer = setTimeout(() => { appsTyped = ''; }, 4000);
+  if (appsTyped.length < 4) return;
+  const pin = appsTyped; appsTyped = '';
+  api('/api/apps/unlock', { pin }).then(({ token }) => { APPS_TOKEN = token; render(); }).catch((e) => toast(e.message));
+});
+
 route(/^\/apps$/, async () => {
   window.titleSource = 'apps';
+  $('#app').innerHTML = `${pageHeader(t('APPS_TITLE'), { brand: true })}<div class="page"><div id="apps-grid"><p class="muted">${esc(t('LOADING'))}</p></div></div>`;
+  const res = await api(`/api/apps${appsQuery()}`);
+  if (APPS_TOKEN && !res.unlocked) APPS_TOKEN = null;   // the unlock ran out
+  if (location.hash !== '#/apps' || !$('#apps-grid')) return;
+  const { apps } = res;
+  if (res.hasPin) document.body.dataset.appsPin = '1'; else delete document.body.dataset.appsPin;
+  const pinButton = !res.hasPin ? '' : APPS_TOKEN
+    ? `<button class="header-action" id="apps-lock" aria-label="${esc(t('APPS_LOCK'))}" title="${esc(t('APPS_LOCK'))}">${ICON.unlock}<span>${esc(t('APPS_LOCK'))}</span></button>`
+    : `<button class="header-action icon-only" id="apps-unlock" aria-label="${esc(t('APPS_ENTER_PIN'))}" title="${esc(t('APPS_ENTER_PIN'))}">${ICON.lock}</button>`;
   const manage = `<button class="header-action" id="apps-manage" aria-label="${esc(t('APPS_MANAGE'))}" title="${esc(t('APPS_MANAGE'))}">${ICON.settings}<span>${esc(t('APPS_MANAGE'))}</span></button>`;
-  $('#app').innerHTML = `${pageHeader(t('APPS_TITLE'), { brand: true, action: manage })}<div class="page"><div id="apps-grid"><p class="muted">${esc(t('LOADING'))}</p></div></div>`;
+  $('#app').innerHTML = `${pageHeader(t('APPS_TITLE'), { brand: true, action: pinButton + manage })}<div class="page"><div id="apps-grid"></div></div>`;
   $('#apps-manage').onclick = manageApps;
-  const { apps } = await api('/api/apps');
+  if ($('#apps-unlock')) $('#apps-unlock').onclick = () => unlockApps(render);
+  if ($('#apps-lock')) $('#apps-lock').onclick = () => { lockApps(); render(); };
   const grid = $('#apps-grid');
-  if (location.hash !== '#/apps' || !grid) return;
   if (!apps.length) {
     grid.innerHTML = `<div class="empty"><div class="big">${ICON.apps}</div><h2>${esc(t('APPS_TITLE'))}</h2><p class="muted">${esc(t('APPS_EMPTY'))}</p>
       <button class="btn blue apps-add" id="apps-add">${ICON.plus}<span>${esc(t('APPS_ADD'))}</span></button></div>`;
     $('#apps-add').onclick = manageApps;
     return;
   }
-  grid.innerHTML = `<div class="app-grid">${apps.map((a) => `<button class="app-tile${a.installed ? '' : ' missing'}" data-pkg="${esc(a.pkg)}"
+  grid.innerHTML = `<div class="app-grid">${apps.map((a) => `<button class="app-tile${a.installed ? '' : ' missing'}${a.hidden ? ' hidden-app' : ''}" data-pkg="${esc(a.pkg)}"
       aria-label="${esc(a.installed ? `${t('APPS_OPEN')} ${a.label}` : `${a.label}: ${t('APPS_NOT_INSTALLED')}`)}">
+      ${a.hidden ? `<span class="hidden-badge" title="${esc(t('APPS_HIDDEN'))}">${ICON.eyeOff}</span>` : ''}
       ${a.installed ? appIconHtml(a.pkg) : `<span class="app-icon">${ICON.err}</span>`}<span class="app-name">${esc(a.label)}</span>
       ${a.installed ? '' : `<small>${esc(t('APPS_NOT_INSTALLED'))}</small>`}</button>`).join('')}</div>`;
   grid.querySelectorAll('.app-tile').forEach((tile) => {
     tile.onclick = async () => {
       if (!APP) { toast(t('APPS_ONLY_IN_APP')); return; }
       if (tile.classList.contains('missing')) { manageApps(); return; }
-      try { await api('/api/apps/open', { pkg: tile.dataset.pkg }); } catch (e) { toast(e.message); }
+      try { await api('/api/apps/open', { pkg: tile.dataset.pkg, token: APPS_TOKEN }); } catch (e) { toast(e.message); }
     };
   });
 });
 
-/** Settings › My Apps: the user's apps (reorder / remove) and every app on the device (add / remove). */
+/** Settings › My Apps: the user's apps (reorder / hide / remove), the PIN, and every app on the device (add / remove). */
 let appsFilter = '';
 async function drawAppsSettings(focusKey) {
   const box = $('#apps-settings');
   if (!box) return;
-  let mine, installed;
+  let res, installed;
   try {
-    [{ apps: mine }, { apps: installed }] = await Promise.all([api('/api/apps'), api('/api/apps/installed')]);
+    [res, { apps: installed }] = await Promise.all([api(`/api/apps${appsQuery()}`), api(`/api/apps/installed${appsQuery()}`)]);
   } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
   if (!box.isConnected) return;
+  if (APPS_TOKEN && !res.unlocked) APPS_TOKEN = null;
+  const mine = res.apps;
+  const unlocked = !!APPS_TOKEN;
   const order = mine.map((a) => a.pkg);
-  const button = (key, attr, pkg, icon, label, disabled) =>
-    `<button class="icon-btn" data-k="${key}:${esc(pkg)}" ${attr}="${esc(pkg)}" aria-label="${esc(label)}" title="${esc(label)}"${disabled ? ' disabled' : ''}>${icon}</button>`;
+  const hiddenSet = new Set(mine.filter((a) => a.hidden).map((a) => a.pkg));
+  const button = (key, attr, pkg, icon, label, disabled, pressed) =>
+    `<button class="icon-btn${pressed ? ' on' : ''}" data-k="${key}:${esc(pkg)}" ${attr}="${esc(pkg)}" aria-label="${esc(label)}" title="${esc(label)}"${pressed !== undefined ? ` aria-pressed="${pressed}"` : ''}${disabled ? ' disabled' : ''}>${icon}</button>`;
   const added = mine.length ? mine.map((a, i) => `<div class="r app-row">${a.installed ? appIconHtml(a.pkg, 'small') : `<span class="app-icon small">${ICON.err}</span>`}
-      <span class="grow"><b>${esc(a.label)}</b>${a.installed ? '' : `<small>${esc(t('APPS_NOT_INSTALLED'))}</small>`}</span>
+      <span class="grow"><b>${esc(a.label)}</b>${a.hidden ? `<small>${esc(t('APPS_HIDDEN'))}</small>` : a.installed ? '' : `<small>${esc(t('APPS_NOT_INSTALLED'))}</small>`}</span>
+      ${unlocked ? button('hide', 'data-hide', a.pkg, ICON.eyeOff, `${t(a.hidden ? 'APPS_UNHIDE' : 'APPS_HIDE')}: ${a.label}`, false, a.hidden) : ''}
       ${button('up', 'data-up', a.pkg, ICON.up, `${t('APPS_MOVE_UP')}: ${a.label}`, i === 0)}
       ${button('down', 'data-down', a.pkg, ICON.downArrow, `${t('APPS_MOVE_DOWN')}: ${a.label}`, i === mine.length - 1)}
       ${button('rm', 'data-remove', a.pkg, ICON.x, `${t('APPS_REMOVE')}: ${a.label}`, false)}</div>`).join('')
     : `<div class="r"><span class="grow muted">${esc(t('APPS_NONE_ADDED'))}</span></div>`;
+  const action = (id, title, desc, icon) => `<button class="r setting-action" id="${id}" data-k="${id}"><span class="grow"><b>${esc(title)}</b>${desc ? `<small>${esc(desc)}</small>` : ''}</span>${icon}</button>`;
+  const pinRows = !res.hasPin ? [action('pin-set', t('APPS_SET_PIN'), t('APPS_SET_PIN_DESC'), ICON.lock)]
+    : unlocked ? [action('pin-lock', t('APPS_LOCK'), t('APPS_LOCK_DESC'), ICON.unlock), action('pin-change', t('APPS_CHANGE_PIN'), '', ICON.chev), action('pin-remove', t('APPS_REMOVE_PIN'), t('APPS_REMOVE_PIN_DESC'), ICON.chev)]
+    : [action('pin-unlock', t('APPS_SHOW_HIDDEN'), t('APPS_SHOW_HIDDEN_DESC'), ICON.lock)];
   const device = installed.map((a) => `<button class="r setting-action app-row" data-k="tog:${esc(a.pkg)}" data-toggle="${esc(a.pkg)}" data-name="${esc(`${a.label} ${a.pkg}`.toLowerCase())}" aria-pressed="${a.added}">
-      ${appIconHtml(a.pkg, 'small')}<span class="grow"><b>${esc(a.label)}</b><small>${esc(a.pkg)}</small></span><span class="switch ${a.added ? 'on' : ''}"></span></button>`).join('');
+      ${appIconHtml(a.pkg, 'small')}<span class="grow"><b>${esc(a.label)}</b><small>${esc(a.hidden ? `${a.pkg} · ${t('APPS_HIDDEN')}` : a.pkg)}</small></span><span class="switch ${a.added ? 'on' : ''}"></span></button>`).join('');
   box.innerHTML = `<section class="settings-section"><h2 class="section-title">${esc(t('APPS_ADDED_SECTION'))}</h2><p class="muted small">${esc(t('APPS_ADDED_DESC'))}</p><div class="set">${added}</div>
-      <a class="btn grey apps-open-page" href="#/apps">${ICON.apps}<span>${esc(t('APPS_TITLE'))}</span></a></section>
+      <a class="btn grey apps-open-page" href="#/apps">${ICON.apps}<span>${esc(t('APPS_TITLE'))}</span></a>
+      <h2 class="section-title apps-pin-title">${esc(t('APPS_HIDDEN_SECTION'))}</h2><div class="set">${pinRows.join('')}</div></section>
     <section class="settings-section"><h2 class="section-title">${esc(t('APPS_DEVICE'))}</h2><p class="muted small">${esc(t('APPS_DEVICE_DESC'))}</p><div class="set">
       <label class="r setting-select"><span class="grow"><b>${esc(t('APPS_FILTER'))}</b></span><input id="apps-filter" type="search" autocomplete="off" aria-label="${esc(t('APPS_FILTER'))}" value="${esc(appsFilter)}"></label>
       ${device}<div class="r" id="apps-no-match" hidden><span class="grow muted">${esc(t('APPS_NO_MATCH'))}</span></div></div></section>`;
@@ -1346,11 +1453,10 @@ async function drawAppsSettings(focusKey) {
   filter();
   $('#apps-filter').oninput = (e) => { appsFilter = e.target.value; filter(); };
   const label = (pkg) => (installed.find((a) => a.pkg === pkg) || mine.find((a) => a.pkg === pkg))?.label || pkg;
-  const save = async (next, key, message) => {
+  const save = async (next, hidden, key, message) => {
     box.querySelectorAll('button').forEach((b) => { b.disabled = true; });
     try {
-      const saved = await api('/api/config', { myApps: next });
-      if (LIB?.settings) Object.assign(LIB.settings, saved);
+      await api('/api/apps/save', { apps: next, hidden: [...hidden].filter((p) => next.includes(p)), token: APPS_TOKEN });
       if (message) toast(message);
     } catch (e) { toast(e.message); }
     await drawAppsSettings(key);
@@ -1358,21 +1464,37 @@ async function drawAppsSettings(focusKey) {
   box.querySelectorAll('[data-toggle]').forEach((b) => {
     b.onclick = () => {
       const pkg = b.dataset.toggle;
-      if (order.includes(pkg)) save(order.filter((p) => p !== pkg), b.dataset.k, t('APPS_REMOVED_TOAST', { name: label(pkg) }));
-      else save([...order, pkg], b.dataset.k, t('APPS_ADDED_TOAST', { name: label(pkg) }));
+      if (order.includes(pkg)) save(order.filter((p) => p !== pkg), hiddenSet, b.dataset.k, t('APPS_REMOVED_TOAST', { name: label(pkg) }));
+      else save([...order, pkg], hiddenSet, b.dataset.k, t('APPS_ADDED_TOAST', { name: label(pkg) }));
     };
   });
   box.querySelectorAll('[data-remove]').forEach((b) => {
-    b.onclick = () => { const pkg = b.dataset.remove; save(order.filter((p) => p !== pkg), `tog:${pkg}`, t('APPS_REMOVED_TOAST', { name: label(pkg) })); };
+    b.onclick = () => { const pkg = b.dataset.remove; save(order.filter((p) => p !== pkg), hiddenSet, `tog:${pkg}`, t('APPS_REMOVED_TOAST', { name: label(pkg) })); };
+  });
+  box.querySelectorAll('[data-hide]').forEach((b) => {
+    b.onclick = () => {
+      const pkg = b.dataset.hide; const next = new Set(hiddenSet);
+      if (next.has(pkg)) next.delete(pkg); else next.add(pkg);
+      save(order, next, b.dataset.k, t(next.has(pkg) ? 'APPS_HIDDEN_TOAST' : 'APPS_UNHIDDEN_TOAST', { name: label(pkg) }));
+    };
   });
   const move = (pkg, delta, key) => {
     const next = [...order]; const i = next.indexOf(pkg); const j = i + delta;
     if (i < 0 || j < 0 || j >= next.length) return;
     [next[i], next[j]] = [next[j], next[i]];
-    save(next, (j === 0 && delta < 0) || (j === next.length - 1 && delta > 0) ? `${delta < 0 ? 'down' : 'up'}:${pkg}` : key);
+    save(next, hiddenSet, (j === 0 && delta < 0) || (j === next.length - 1 && delta > 0) ? `${delta < 0 ? 'down' : 'up'}:${pkg}` : key);
   };
   box.querySelectorAll('[data-up]').forEach((b) => { b.onclick = () => move(b.dataset.up, -1, b.dataset.k); });
   box.querySelectorAll('[data-down]').forEach((b) => { b.onclick = () => move(b.dataset.down, 1, b.dataset.k); });
+  const redraw = (key) => () => drawAppsSettings(key);
+  if ($('#pin-set')) $('#pin-set').onclick = () => choosePin(redraw('pin-lock'));
+  if ($('#pin-unlock')) $('#pin-unlock').onclick = () => unlockApps(redraw('pin-lock'));
+  if ($('#pin-lock')) $('#pin-lock').onclick = () => { lockApps(); drawAppsSettings('pin-unlock'); };
+  if ($('#pin-change')) $('#pin-change').onclick = () => choosePin(redraw('pin-change'));
+  if ($('#pin-remove')) $('#pin-remove').onclick = async () => {
+    try { await api('/api/apps/pin', { pin: null, token: APPS_TOKEN }); APPS_TOKEN = null; toast(t('APPS_PIN_REMOVED')); } catch (e) { toast(e.message); }
+    drawAppsSettings('pin-set');
+  };
   if (focusKey) {
     const target = [...box.querySelectorAll('[data-k]')].find((el) => el.dataset.k === focusKey && !el.disabled && !el.hidden);
     target?.focus({ preventScroll: true }); target?.scrollIntoView({ block: 'nearest' });

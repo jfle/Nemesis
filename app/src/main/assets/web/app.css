@@ -648,3 +648,22 @@ button.thumb{padding:0;border:0;cursor:pointer}
 .app-row .icon-btn:disabled{opacity:.3}
 .apps-open-page{margin-top:12px}
 .empty .apps-add{width:auto;margin:20px auto 0;display:inline-flex}
+/* 4.1 — hidden apps and PIN pad */
+.header-action.icon-only{padding:0;width:44px;justify-content:center}
+.header-action.icon-only svg{opacity:.55}
+.app-tile{position:relative}
+.hidden-badge{position:absolute;top:8px;right:8px;width:26px;height:26px;display:grid;place-items:center;border-radius:50%;background:rgba(0,0,0,.45)}
+.hidden-badge svg{width:16px;height:16px}
+.app-tile.hidden-app{border-style:dashed}
+.app-row .icon-btn.on{background:#5b3f8f;border-color:#8a6ad0}
+.apps-pin-title{margin-top:22px}
+#sheet h3 + .pin-note{text-align:center;margin:-4px 0 0}
+.pin-dots{display:flex;justify-content:center;gap:16px;margin:18px 0 6px}
+.pin-dots span{width:16px;height:16px;border-radius:50%;border:2px solid currentColor;opacity:.6}
+.pin-dots span.on{background:currentColor;opacity:1}
+.pin-error{min-height:20px;text-align:center;color:#ff8a8a;margin:4px 0 10px;font-size:14px}
+.pin-pad{display:grid;grid-template-columns:repeat(3,72px);gap:12px;justify-content:center;padding-bottom:12px}
+.pin-key{height:60px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:inherit;font-size:24px;font-weight:650;display:grid;place-items:center}
+.pin-key svg{width:22px;height:22px}
+.pin-key:hover,.pin-key:focus-visible{background:#5b3f8f}
+.pin-key:focus-visible{outline:3px solid #fff;outline-offset:2px}

@@ -51,6 +51,10 @@ class Config(private val ctx: Context) {
     @Volatile var homeAssistantToken: String? = null // long-lived access token (kept on the device only)
     @Volatile var homeAssistantDevice = ""    // name used in Home Assistant events
     @Volatile var myApps = emptyList<String>(); private set   // 4.1: package names shown on My Apps, in order
+    @Volatile var myAppsHidden = emptySet<String>(); private set   // 4.1: apps in myApps shown only after the PIN
+    private var appsPinSalt: String? = null
+    private var appsPinHash: String? = null   // SHA-256(salt + PIN); the PIN itself is never stored
+    val hasAppsPin get() = appsPinHash != null
     var quality = "auto"  // 3.0: best for this device (1080p on an 11-inch tablet)
     var preferCompatible = true
     private var v3 = false
@@ -111,6 +115,9 @@ class Config(private val ctx: Context) {
         storageLimitGb = j.optInt("storageLimitGb", 0).coerceIn(0, 4000)
         homeAssistantUrl = j.str("homeAssistantUrl"); homeAssistantToken = j.str("homeAssistantToken"); homeAssistantDevice = j.optString("homeAssistantDevice", "")
         myApps = list(j.optJSONArray("myApps")).filter(MyApps::validPackage).distinct().take(MyApps.MAX)
+        appsPinSalt = j.str("appsPinSalt"); appsPinHash = j.str("appsPinHash")
+        if (appsPinSalt == null) appsPinHash = null
+        myAppsHidden = if (appsPinHash == null) emptySet() else list(j.optJSONArray("myAppsHidden")).filter { it in myApps }.toSet()
         quality = j.optString("quality", quality)
         // 3.0: the old default (1080p) becomes "best for this device"; a choice made on purpose (720p / 4K) stays
         if (!j.optBoolean("v3", false)) { if (quality == "1080p") quality = "auto"; v3 = true }
@@ -155,7 +162,8 @@ class Config(private val ctx: Context) {
         put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
         put("wifiOnly", wifiOnly); put("nightOnly", nightOnly); put("nightStart", nightStart); put("nightEnd", nightEnd); put("storageLimitGb", storageLimitGb)
         put("homeAssistantUrl", homeAssistantUrl ?: JSONObject.NULL); put("homeAssistantToken", homeAssistantToken ?: JSONObject.NULL); put("homeAssistantDevice", homeAssistantDevice)
-        put("myApps", JSONArray(myApps))
+        put("myApps", JSONArray(myApps)); put("myAppsHidden", JSONArray(myAppsHidden.toList()))
+        put("appsPinSalt", appsPinSalt ?: JSONObject.NULL); put("appsPinHash", appsPinHash ?: JSONObject.NULL)
         put("quality", quality); put("v3", true)
         put("preferCompatible", preferCompatible); put("smartDownloads", smartDownloads); put("deleteWatched", deleteWatched)
         put("stremioAuthKey", stremioAuthKey ?: JSONObject.NULL); put("stremioEmail", stremioEmail ?: JSONObject.NULL)
@@ -164,12 +172,55 @@ class Config(private val ctx: Context) {
     /** What the UI may see (no auth token). */
     @Synchronized fun publicJson(): JSONObject = toJson().apply {
         remove("stremioAuthKey"); remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
+        remove("myApps"); remove("myAppsHidden"); remove("appsPinSalt"); remove("appsPinHash")   // only through /api/apps
+        put("hasAppsPin", appsPinHash != null)
         put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null)
         put("hasTmdbKey", tmdbKey != null); put("signedIn", stremioAuthKey != null)
         put("audioOptions", JSONObject(AudioLanguages.options))
     }
 
     @Synchronized fun save() = U.writeAtomic(file, toJson().toString(2))
+
+    // ---- 4.1 My Apps: list, hidden apps and their 4-digit PIN
+    private fun pinHash(salt: String, pin: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest("$salt:$pin".toByteArray()).joinToString("") { "%02x".format(it) }
+
+    @Synchronized fun checkAppsPin(pin: String): Boolean {
+        val salt = appsPinSalt ?: return false; val hash = appsPinHash ?: return false
+        return java.security.MessageDigest.isEqual(pinHash(salt, pin).toByteArray(), hash.toByteArray())
+    }
+
+    /** Sets a new 4-digit PIN, or removes it (null): without a PIN nothing can stay hidden, so every app becomes visible. */
+    @Synchronized fun setAppsPin(pin: String?) {
+        if (pin == null) { appsPinSalt = null; appsPinHash = null; myAppsHidden = emptySet() }
+        else {
+            if (!Regex("^\\d{4}$").matches(pin)) throw ApiError(400, "The PIN must be 4 digits.")
+            val salt = java.util.UUID.randomUUID().toString()
+            appsPinSalt = salt; appsPinHash = pinHash(salt, pin)
+        }
+        save()
+    }
+
+    /**
+     * Saves the My Apps order. Unlocked (PIN entered): [order] and [hidden] replace everything.
+     * Locked: hidden apps are not shown to the screen, so they are kept as they are and only the visible ones change.
+     */
+    @Synchronized fun setMyApps(order: List<String>, hidden: Collection<String>?, unlocked: Boolean) {
+        val apps = order.map(String::trim).distinct()
+        if (apps.any { !MyApps.validPackage(it) }) throw ApiError(400, "Unknown app.")
+        val next: List<String>; val nextHidden: Set<String>
+        if (unlocked) {
+            next = apps
+            nextHidden = (hidden?.toSet() ?: myAppsHidden).filter { it in apps }.toSet()
+        } else {
+            next = (apps.filter { it !in myAppsHidden } + myApps.filter { it in myAppsHidden }).distinct()
+            nextHidden = myAppsHidden
+        }
+        if (next.size > MyApps.MAX) throw ApiError(400, "Add up to ${MyApps.MAX} apps.")
+        if (nextHidden.isNotEmpty() && appsPinHash == null) throw ApiError(400, "Set a PIN before hiding apps.")
+        myApps = next; myAppsHidden = nextHidden
+        save()
+    }
 
     private fun list(v: Any?): List<String> = when (v) {
         is JSONArray -> List(v.length()) { v.optString(it) }
@@ -222,12 +273,6 @@ class Config(private val ctx: Context) {
         if (p.has("homeAssistantUrl")) homeAssistantUrl = p.optString("homeAssistantUrl").trim().trimEnd('/').takeIf { Regex("^https?://[^\\s]+$").matches(it) }
         if (p.has("homeAssistantToken")) homeAssistantToken = p.optString("homeAssistantToken").trim().takeIf { it.isNotEmpty() && it != "null" }
         if (p.has("homeAssistantDevice")) homeAssistantDevice = p.optString("homeAssistantDevice").trim().take(40)
-        if (p.has("myApps")) {
-            val apps = list(p.get("myApps")).map(String::trim).distinct()
-            if (apps.any { !MyApps.validPackage(it) }) throw ApiError(400, "Unknown app.")
-            if (apps.size > MyApps.MAX) throw ApiError(400, "Add up to ${MyApps.MAX} apps.")
-            myApps = apps
-        }
         if (p.has("quality") && p.optString("quality") in U.RES) quality = p.optString("quality")
         if (p.has("preferCompatible")) preferCompatible = p.optBoolean("preferCompatible")
         if (p.has("smartDownloads")) smartDownloads = p.optBoolean("smartDownloads")

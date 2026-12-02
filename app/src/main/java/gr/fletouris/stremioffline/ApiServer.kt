@@ -112,8 +112,11 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/stremio-library" -> return json(JSONObject().put("items", Core.browse.stremioLibrary(s.parameters["refresh"] != null)).put("signedIn", Core.cfg.stremioAuthKey != null))
                 p == "/api/calendar" -> return json(JSONObject().put("items", Core.browse.calendar()))
                 p == "/api/continue" -> return json(JSONObject().put("items", Core.browse.continueWatching()))
-                p == "/api/apps" -> return json(JSONObject().put("apps", MyApps.mine(ctx)))
-                p == "/api/apps/installed" -> return json(JSONObject().put("apps", MyApps.installed(ctx)))
+                p == "/api/apps" -> {
+                    val open = MyApps.unlocked(s.parameters["token"]?.firstOrNull())
+                    return json(JSONObject().put("apps", MyApps.mine(ctx, open)).put("hasPin", Core.cfg.hasAppsPin).put("unlocked", open))
+                }
+                p == "/api/apps/installed" -> return json(JSONObject().put("apps", MyApps.installed(ctx, MyApps.unlocked(s.parameters["token"]?.firstOrNull()))))
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
             }
             Regex("^/api/title/(movie|series)/(tt\\d+)$").find(p)?.let { return json(Core.browse.title(it.groupValues[1], it.groupValues[2])) }
@@ -124,8 +127,10 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 return file(File(t.dir, "${it.groupValues[2]}.jpg"), s)
             }
             Regex("^/api/apps/icon/([\\w.]+)\\.png$").find(p)?.let {
-                val png = MyApps.icon(ctx, it.groupValues[1]) ?: return err(404, "Not found")
-                return newFixedLengthResponse(Response.Status.OK, "image/png", png.inputStream(), png.size.toLong()).apply { addHeader("Cache-Control", "max-age=86400") }
+                val pkg = it.groupValues[1]
+                val png = MyApps.icon(ctx, pkg, MyApps.unlocked(s.parameters["token"]?.firstOrNull())) ?: return err(404, "Not found")
+                val cache = if (pkg in Core.cfg.myAppsHidden) "no-store" else "max-age=86400"
+                return newFixedLengthResponse(Response.Status.OK, "image/png", png.inputStream(), png.size.toLong()).apply { addHeader("Cache-Control", cache) }
             }
             if (p.startsWith("/media/")) {
                 val root = Core.cfg.downloadDir
@@ -161,9 +166,26 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/ha/test" -> return json(HomeAssistant.test())
             "/api/apps/open" -> {
                 val pkg = b.optString("pkg")
-                if (pkg !in Core.cfg.myApps) throw ApiError(404, "This app is not in My Apps.")
+                val open = MyApps.unlocked(b.str("token"))
+                if (pkg !in Core.cfg.myApps || (pkg in Core.cfg.myAppsHidden && !open)) throw ApiError(404, "This app is not in My Apps.")
                 if (!MyApps.launch(ctx, pkg)) throw ApiError(404, "This app is not installed on this device.")
                 return json(JSONObject().put("ok", true))
+            }
+            "/api/apps/save" -> {
+                val order = b.optJSONArray("apps") ?: throw ApiError(400, "Missing apps.")
+                val hidden = b.optJSONArray("hidden")?.let { a -> List(a.length()) { a.optString(it) } }
+                Core.cfg.setMyApps(List(order.length()) { order.optString(it) }, hidden, MyApps.unlocked(b.str("token")))
+                return json(JSONObject().put("ok", true))
+            }
+            "/api/apps/unlock" -> return json(JSONObject().put("token", MyApps.unlock(b.optString("pin"))))
+            "/api/apps/lock" -> { MyApps.lock(b.str("token")); return json(JSONObject().put("ok", true)) }
+            "/api/apps/pin" -> {
+                // First PIN: anyone at the screen may set it. Changing or removing it needs the current PIN (an unlocked session).
+                if (Core.cfg.hasAppsPin && !MyApps.unlocked(b.str("token"))) throw ApiError(403, "Enter the current PIN first.")
+                val pin = b.str("pin")?.trim()?.takeIf { it.isNotEmpty() }
+                Core.cfg.setAppsPin(pin)
+                MyApps.lockAll()
+                return json(JSONObject().put("ok", true).put("hasPin", pin != null).put("token", if (pin != null) MyApps.newSession() else JSONObject.NULL))
             }
             "/api/trip" -> return json(Core.browse.prepareTrip(b.optInt("episodes", 3).coerceIn(1, 10), b.optInt("titles", 10)))
             "/api/get-next" -> return json(Core.browse.downloadNext(b.optString("imdbId"), b.optInt("count", 1)))
