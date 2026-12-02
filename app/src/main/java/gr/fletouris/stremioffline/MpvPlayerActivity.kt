@@ -507,7 +507,7 @@ class MpvPlayerActivity : AppCompatActivity() {
                 }
                 d.dismiss()
             }.setNegativeButton(el("Close"), null)
-        if (picker != null) dialog.setNeutralButton(el("My add-ons")) { _, _ ->
+        if (picker != null) dialog.setNeutralButton(el("Online subtitles")) { _, _ ->
             pendingSubtitle = null
             picker.show { file, track -> attachSubtitle(file, track, true) }
         }

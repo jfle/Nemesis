@@ -13,7 +13,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** The AI services the tablet can call itself, so subtitles can be translated without the Pi. */
+/** AI services available for subtitle translation. */
 object AiKinds {
     const val MAX_PROVIDERS = 10
     val SIGNIN = setOf("chatgpt", "xaisignin")
@@ -74,7 +74,7 @@ object Vault {
 class AiStore(private val file: File, private val seal: (String) -> String = Vault::seal, private val unseal: (String) -> String = Vault::open) {
     data class Entry(val id: String, val kind: String, val model: String, val baseUrl: String, val sealedKey: String, val enabled: Boolean, val credId: String = "")
 
-    /** fallback = translate on the tablet when the Pi has nothing; manual = only when you tap the button; off = never */
+    /** fallback = translate when a usable original track is unavailable; manual = only when you tap the button; off = never */
     @Volatile var mode = "fallback"
     @Volatile var localUrl = ""
     @Volatile var localModel = AiKinds.LOCAL_MODEL

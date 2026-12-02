@@ -99,7 +99,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
         var fetchErr: String? = null
         if (fetch) runCatching {
             val r = subs.fetchFor(type, stremioId, dir, base, filename, hash, video.length(), extraSlots = 2)
-            refs = r.refs; translating = r.translating
+            refs = r.refs
             if (r.errors.isNotEmpty() && r.found == 0) fetchErr = r.errors[0]
         }.onFailure { fetchErr = it.message }
 

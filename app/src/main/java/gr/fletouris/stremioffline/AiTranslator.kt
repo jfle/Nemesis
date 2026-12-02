@@ -78,7 +78,7 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
 
     // ------------------------------------------------------------------ prompt + parsing
     fun systemPrompt(lang: String, extra: String = ""): String = listOf(
-        "You are a professional film and TV subtitle translator. Translate English subtitles into natural, fluent, spoken $lang.",
+        "You are a professional film and TV subtitle translator. Translate the source subtitles into natural, fluent, spoken $lang.",
         "Rules:",
         "- Translate every entry. Keep the same keys; never merge, split, skip or reorder entries.",
         "- Keep subtitles concise and natural for on-screen reading; match the tone, register and slang of the original.",
@@ -432,7 +432,7 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
         }
     }
 
-    /** Translates [cues] into [lang] ("Greek", …). Lines that couldn't be translated keep their English text. */
+    /** Translates [cues] into [lang] ("Greek", …). Lines that couldn't be translated keep the source text. */
     fun translate(cues: List<Cue>, lang: String, extra: String = "", cancelled: () -> Boolean = { false }, progress: (done: Int, total: Int) -> Unit = { _, _ -> }): Result {
         val chain = chain()
         if (chain.isEmpty()) throw AiError("No AI provider is set up. Add one under Settings → AI subtitles.")

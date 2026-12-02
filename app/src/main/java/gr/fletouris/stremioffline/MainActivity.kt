@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.content.pm.PackageManager
 import android.provider.Settings
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -28,6 +29,11 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private val surfaceColor = Color.rgb(17, 16, 28)
+    private var selectedFile: ValueCallback<Array<Uri>>? = null
+    private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        selectedFile?.onReceiveValue(uri?.let { arrayOf(it) })
+        selectedFile = null
+    }
     private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         if (!text.isNullOrEmpty()) web.evaluateJavascript("window.voiceSearchResult && window.voiceSearchResult(${JSONObject.quote(text)})", null)
@@ -66,7 +72,20 @@ class MainActivity : AppCompatActivity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                    if (Uri.parse(view.url.orEmpty()).host != "127.0.0.1" ||
+                        params.acceptTypes.none { "application/json" in it || ".json" in it }) return false
+                    selectedFile?.onReceiveValue(null)
+                    selectedFile = callback
+                    runCatching { openFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }.onFailure {
+                        selectedFile = null
+                        callback.onReceiveValue(null)
+                        android.widget.Toast.makeText(this@MainActivity, el("File selection is unavailable on this device."), android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    return true
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                     val u = req.url
@@ -137,6 +156,12 @@ class MainActivity : AppCompatActivity() {
         Core.cfg.refreshDir(); Core.library.invalidate()
         web.evaluateJavascript("window.appResume && window.appResume()", null)
         HomeChannel.refresh(this)
+    }
+
+    override fun onDestroy() {
+        selectedFile?.onReceiveValue(null)
+        selectedFile = null
+        super.onDestroy()
     }
 
     private fun openStorageSettings() {

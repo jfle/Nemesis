@@ -44,7 +44,8 @@ object Core {
         gpt = ChatGptAuth(File(app.filesDir, "ai-creds"), client.http)
         xai = XaiAuth(File(app.filesDir, "ai-creds"), client.http)
         aiStore.describe = { id -> (gpt.summary(id) ?: xai.summary(id))?.optString("email")?.takeIf { it.isNotEmpty() } }
-        ai = AiSubs(cfg, client, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai), library) { dl.notice(it) }.also { dl.ai = it }
+        ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai), library,
+            File(app.cacheDir, "ai-subtitles")) { dl.notice(it) }.also { dl.ai = it }
         browse = Browse(cfg, client, library, cands, dl)
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
         account = StremioAccount(cfg, client)
@@ -60,8 +61,6 @@ object Core {
         }.apply { priority = Thread.MIN_PRIORITY; name = "subtitle-resync" }.start()
         // 3.2: find the opening credits of downloaded episodes in the background
         Thread { Thread.sleep(90_000); intros.sweep() }.apply { priority = Thread.MIN_PRIORITY; name = "intro-sweep" }.start()
-        // Keep the imported addons in step with the Stremio account.
-        if (cfg.stremioAuthKey != null && System.currentTimeMillis() - cfg.lastSync > 3_600_000) Thread { runCatching { account.sync() } }.start()
         startServer()
     }
 

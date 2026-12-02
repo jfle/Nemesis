@@ -18,7 +18,7 @@ class Candidates(dir: File) {
     init {
         U.readJson(file)?.let { j -> j.keys().forEach { k -> map[k] = j.getJSONObject(k) } }
         val cutoff = System.currentTimeMillis() - 24 * 3600_000L
-        map.entries.removeIf { it.value.optLong("createdAt") < cutoff }
+        map.entries.removeIf { !it.value.optBoolean("embeddedSource") || it.value.optLong("createdAt") < cutoff }
     }
     fun create(s: JSONObject, type: String, stremioId: String, sourceManifest: String, sourceName: String): String {
         val url = s.optString("url")
@@ -31,7 +31,7 @@ class Candidates(dir: File) {
             .put("filename", hints.str("filename") ?: JSONObject.NULL)
             .put("videoHash", hints.str("videoHash") ?: JSONObject.NULL)
             .put("videoSize", hints.optLong("videoSize", 0))
-            .put("subtitles", s.optJSONArray("subtitles") ?: JSONArray()).put("sourceManifest", sourceManifest).put("sourceName", sourceName)
+            .put("embeddedSource", true).put("sourceManifest", sourceManifest).put("sourceName", sourceName)
             .put("label", U.labelOf(s)).put("createdAt", System.currentTimeMillis())
         scheduleSave()
         return id
@@ -111,7 +111,10 @@ class Downloader(
         U.readJsonArray(file)?.let { a ->
             for (i in 0 until a.length()) {
                 val job = Job(a.getJSONObject(i))
-                if (job.status == "downloading") job.status = "queued"
+                if (job.status in active && !job.j.optBoolean("embeddedSource")) {
+                    job.status = "error"
+                    job.j.put("error", "Choose a new stream from AIOStreams to continue this download.")
+                } else if (job.status == "downloading") job.status = "queued"
                 job.j.optJSONObject("subs")?.let { s -> if (s.optString("status") in listOf("fetching", "waiting")) s.put("status", "pending") }
                 jobs += job
             }
@@ -166,12 +169,17 @@ class Downloader(
         val type = c.optString("type", if (id.isEpisode) "series" else "movie")
         val meta = runCatching { client.meta(type, id.imdbId) }.onFailure { notice("Couldn't load title info for ${id.imdbId}") }.getOrNull()
         val t = library.prepareTarget(type, id.imdbId, id.season, id.episode, meta)
+        val old = failedFor(sid)
+        if (old != null && (!old.j.optBoolean("embeddedSource") || old.j.optString("url") != c.optString("url"))) {
+            val part = File(t.dir, "${t.baseName}.part")
+            if (part.exists() && !part.delete()) throw ApiError(409, "Couldn't replace the incomplete download.")
+        }
         val job = Job(JSONObject()
             .put("id", java.util.UUID.randomUUID().toString().replace("-", "").take(12))
             .put("stremioId", sid).put("type", type).put("imdbId", id.imdbId)
             .put("season", id.season ?: JSONObject.NULL).put("episode", id.episode ?: JSONObject.NULL)
             .put("name", t.displayName).put("titleDir", t.titleDir.absolutePath).put("dir", t.dir.absolutePath).put("baseName", t.baseName)
-            .put("url", c.getString("url")).put("headers", c.optJSONObject("headers") ?: JSONObject())
+            .put("embeddedSource", true).put("url", c.getString("url")).put("headers", c.optJSONObject("headers") ?: JSONObject())
             .put("filename", c.opt("filename") ?: JSONObject.NULL).put("sourceName", c.optString("sourceName")).put("label", c.optString("label"))
             .put("status", "queued").put("bytes", 0).put("total", 0).put("attempts", 0).put("replace", replace)
             .put("alts", c.optJSONArray("alts") ?: JSONArray()).put("tried", JSONArray().put(c.optString("id"))).put("expected", c.optLong("videoSize", 0).takeIf { it > 0 } ?: U.parseSize(c.optString("label")) ?: 0L)
@@ -440,39 +448,36 @@ class Downloader(
     }
     class RetrySoon(msg: String) : Exception(msg)
 
-    fun runSubs(job: Job, attempt: Int = 0) {
+    private fun runSubs(job: Job) {
         scope.launch {
             val s = job.j.optJSONObject("subs") ?: JSONObject().also { job.j.put("subs", it) }
             if (job.status == "canceled") return@launch
             s.put("status", "fetching")
             try {
-                val r = subs.fetchFor(job.j.getString("type"), job.stremioId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename"),
-                    acceptPartial = attempt >= cfg.subtitleRetries - 1)
+                val r = subs.fetchFor(job.j.getString("type"), job.stremioId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename"))
                 val files = (s.optJSONArray("files") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) } }.toMutableSet()
                 files += r.saved; files += r.existing
                 s.put("files", JSONArray(files.toList()))
                 library.invalidate()
                 val langs = cfg.subtitleLangs.joinToString("/") { U.LANG_NAMES[it] ?: it }
+                val translator = ai?.takeIf { fallback ->
+                    val target = fallback.targetLang()
+                    val base = job.j.getString("baseName")
+                    fallback.autoFallback() && target in cfg.subtitleLangs &&
+                        files.none { U.normLang(it.removePrefix("$base.").substringBefore('.')) == target }
+                }
                 when {
-                    files.isNotEmpty() -> {
-                        s.put("status", "done").put("message", "${files.size} subtitle file(s)")
-                        if (job.status == "done" && attempt > 0) library.find(job.stremioId)?.let { syncJob(job, it.video) }
-                    }
-                    // Pi first, tablet as backup: nothing from the addons (Pi off?), or its translation is taking too long.
-                    ai?.autoFallback() == true && (r.found == 0 || (r.placeholders > 0 && attempt >= 5)) -> {
-                        s.put("status", "waiting").put("message", "Translating on this tablet…"); save()
-                        val o = ai!!.generate(job.j.getString("type"), job.stremioId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename")) { pct ->
-                            s.put("message", "Translating on this tablet… $pct%")
+                    translator != null -> {
+                        s.put("status", "waiting").put("message", "Translating subtitles…"); save()
+                        val o = translator.generate(job.j.getString("type"), job.stremioId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename")) { pct ->
+                            s.put("message", "Translating subtitles… $pct%")
                         }
                         if (o.file != null) {
                             files += o.file; s.put("files", JSONArray(files.toList())).put("status", "done").put("message", o.message)
                             library.invalidate()
-                        } else s.put("status", "none").put("message", o.message)
+                        } else s.put("status", if (files.isEmpty()) "none" else "done").put("message", o.message)
                     }
-                    r.placeholders > 0 && attempt < cfg.subtitleRetries -> {
-                        s.put("status", "waiting").put("message", "Waiting for translation… (${attempt + 1}/${cfg.subtitleRetries})")
-                        save(); delay(60_000); runSubs(job, attempt + 1); return@launch
-                    }
+                    files.isNotEmpty() -> s.put("status", "done").put("message", "${files.size} subtitle file(s)")
                     else -> s.put("status", "none").put("message", if (r.errors.isNotEmpty()) "No $langs subtitles (${r.errors[0]})" else "No $langs subtitles found")
                 }
             } catch (e: Exception) { s.put("status", "none").put("message", e.message ?: "error") }
@@ -481,10 +486,9 @@ class Downloader(
     }
 
     /** Hash-matched fetch + timing check for a finished download (runs in the background). */
-    private fun syncJob(job: Job, video: File, attempt: Int = 0) {
+    private fun syncJob(job: Job, video: File) {
         val sy = syncer ?: return
         scope.launch {
-            if (attempt > 0) delay(120_000)
             if (job.status != "done") return@launch
             val s = job.j.optJSONObject("subs") ?: JSONObject().also { job.j.put("subs", it) }
             s.put("sync", "checking"); save()
@@ -495,8 +499,6 @@ class Downloader(
                 if (f.length() > 0 && s.optString("status") != "waiting") s.put("status", "done").put("message", syncSummary(rec))
                 val ch = rec.optJSONArray("changed")
                 if (ch != null && ch.length() > 0) notice("Subtitles fixed for ${job.j.optString("name")}: ${ch.getString(0)}")
-                // an AI translation is still being made: look again in 2 minutes (≈ 30 min max)
-                if (rec.optInt("translating") in 1..99 && attempt < 15) { s.put("message", s.optString("message") + " · translation ${rec.optInt("translating")}%…"); save(); syncJob(job, video, attempt + 1) }
             } else s.remove("sync")
             save()
         }
@@ -541,6 +543,7 @@ class Downloader(
     fun resume(id: String) {
         val j = get(id) ?: return
         if (j.status !in listOf("paused", "error")) return
+        if (!j.j.optBoolean("embeddedSource")) throw ApiError(409, "Choose a new stream from AIOStreams to continue this download.")
         j.status = "queued"; j.j.put("attempts", 0).put("error", JSONObject.NULL)
         save(); pump()
     }

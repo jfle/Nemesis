@@ -31,13 +31,22 @@ internal class OnlineSubtitlePicker(
                 ?: return@launch
             if (!isActive) return@launch
             result = found
-            val preferred = found.tracks.filter { it.lang in languages }.take(3)
-            for (track in preferred) {
-                val file = runCatching { downloadTrack(track) }.getOrNull() ?: continue
-                if (!isActive) return@launch
-                files[track] = file
-                select(file, track)
-                return@launch
+            for (language in languages) {
+                val preferred = found.tracks.filter { it.lang == language }
+                val original = preferred.filter { !it.ai }
+                val ai = preferred.firstOrNull { it.ai }
+                val attempts = original.filter { it.rank < 2 }.take(3).map { it to true } +
+                    listOfNotNull(ai?.takeIf { it.rank == 2 }?.let { it to false }) +
+                    original.take(2).map { it to false } +
+                    listOfNotNull(ai?.takeIf { it.rank > 2 }?.let { it to false })
+                for ((track, verifiedOnly) in attempts) {
+                    if (!isActive) return@launch
+                    val file = runCatching { downloadTrack(track, verifiedOnly) }.getOrNull() ?: continue
+                    if (!isActive) return@launch
+                    files[track] = file
+                    select(file, track)
+                    return@launch
+                }
             }
         }
     }
@@ -50,15 +59,15 @@ internal class OnlineSubtitlePicker(
     fun show(select: (File, Subtitles.OnlineTrack) -> Unit) {
         cancelAutomatic()
         result?.takeIf { it.tracks.isNotEmpty() }?.let { showChoices(it, select); return }
-        val loading = busy("Looking for subtitles in your add-ons…")
+        val loading = busy("Looking for subtitles…")
         val job = scope.launch {
             val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream) } }.getOrNull()
             if (!isActive || dialog !== loading) return@launch
             loading.dismiss()
             if (found == null || found.tracks.isEmpty()) {
-                val body = if (found == null || found.failed > 0) "Some add-ons didn’t respond. You can try again."
-                    else "Your configured add-ons returned no subtitles for this video."
-                dialog = AlertDialog.Builder(activity).setTitle(el("No add-on subtitles")).setMessage(body)
+                val body = if (found == null || found.failed) "OpenSubtitles couldn’t be reached. You can try again."
+                    else "No subtitles were found for this video."
+                dialog = AlertDialog.Builder(activity).setTitle(el("No subtitles found")).setMessage(body)
                     .setPositiveButton(el("Try again")) { _, _ -> show(select) }
                     .setNegativeButton(el("Close"), null).show()
             } else {
@@ -79,7 +88,7 @@ internal class OnlineSubtitlePicker(
             duplicates[key] = index
             "${AudioLanguages.display(it.lang)} · ${it.source}" + if (index > 1) " · $index" else ""
         }.toTypedArray()
-        dialog = AlertDialog.Builder(activity).setTitle(el("Subtitles from your add-ons"))
+        dialog = AlertDialog.Builder(activity).setTitle(el("Online subtitles"))
             .setItems(elAll(labels)) { _, index -> load(tracks[index], select) }
             .setNegativeButton(el("Close"), null).show()
     }
@@ -106,10 +115,10 @@ internal class OnlineSubtitlePicker(
         loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { job.cancel(); loading.dismiss() }
     }
 
-    private suspend fun downloadTrack(track: Subtitles.OnlineTrack): File = withContext(Dispatchers.IO) {
+    private suspend fun downloadTrack(track: Subtitles.OnlineTrack, verifiedOnly: Boolean = false): File = withContext(Dispatchers.IO) {
         cacheParent.listFiles()?.filter { it != cache && it.lastModified() < System.currentTimeMillis() - 86_400_000 }
             ?.forEach { it.deleteRecursively() }
-        val file = Core.subs.saveOnlineTrack(track, cache)
+        val file = Core.subs.saveOnlineTrack(track, cache, verifiedOnly)
         if (!isActive) {
             file.delete()
             cache.delete()
@@ -117,7 +126,7 @@ internal class OnlineSubtitlePicker(
         file
     }
 
-    private fun busy(message: String): AlertDialog = AlertDialog.Builder(activity).setTitle(el("Add-on subtitles"))
+    private fun busy(message: String): AlertDialog = AlertDialog.Builder(activity).setTitle(el("Online subtitles"))
         .setMessage(message).setNegativeButton(el("Cancel"), null).show().also { dialog = it }
 
     fun close() {

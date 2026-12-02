@@ -10,8 +10,10 @@ import java.io.File
 class Config(private val ctx: Context) {
     private val file = File(ctx.filesDir, "config.json")
     var downloadDir: File = defaultDir()
-    var sourceAddons = mutableListOf<String>()
-    var subtitleAddons = mutableListOf("https://opensubtitles-v3.strem.io/manifest.json")
+    @Volatile var streamProviders = emptyList<String>(); private set
+    @Volatile var tmdbKey: String? = null; private set
+    @Volatile var catalogRegion = "GR"; private set
+    @Volatile var catalogLanguage = "en-US"; private set
     @Volatile var player = "media3"
     @Volatile var autoOnlineSubs = true
     @Volatile var seekSeconds = 10
@@ -48,24 +50,15 @@ class Config(private val ctx: Context) {
     @Volatile var homeAssistantUrl: String? = null   // e.g. http://192.168.1.128:8123
     @Volatile var homeAssistantToken: String? = null // long-lived access token (kept on the device only)
     @Volatile var homeAssistantDevice = ""    // name used in Home Assistant events
-    var metaUrl = "https://v3-cinemeta.strem.io"
     var quality = "auto"  // 3.0: best for this device (1080p on an 11-inch tablet)
     var preferCompatible = true
     private var v3 = false
     var smartDownloads = true
     var deleteWatched = false
     @Volatile var episodeAlerts = false
-    var subtitleRetries = 15
     // Stremio account (only the auth token is kept, never the password)
     var stremioAuthKey: String? = null; private set
     var stremioEmail: String? = null; private set
-    var lastSync = 0L; private set
-    var importedAddons = JSONArray(); private set
-    private var accountSources = mutableListOf<String>()
-    private var accountSubs = mutableListOf<String>()
-    var extraSources = mutableListOf<String>(); private set
-    var extraSubs = mutableListOf<String>(); private set
-    private var migrated = false
     val sourceTimeoutMs = 45_000L   // AIOStreams searches many scrapers; cold searches can take 20 s+
     val subtitleTimeoutMs = 300_000L
 
@@ -83,8 +76,10 @@ class Config(private val ctx: Context) {
     @Synchronized fun load() {
         val j = U.readJson(file) ?: return
         j.str("downloadDir")?.let { downloadDir = File(it) }
-        j.optJSONArray("sourceAddons")?.let { a -> sourceAddons = MutableList(a.length()) { a.getString(it) } }
-        j.optJSONArray("subtitleAddons")?.let { a -> subtitleAddons = MutableList(a.length()) { a.getString(it) } }
+        streamProviders = list(j.optJSONArray("streamProviders")).mapNotNull(EmbeddedStreams::manifestUrl).distinct().take(EmbeddedStreams.MAX_PROVIDERS)
+        tmdbKey = j.str("tmdbKey")
+        catalogRegion = j.optString("catalogRegion").takeIf { REGION.matches(it) } ?: "GR"
+        catalogLanguage = j.optString("catalogLanguage").takeIf { LANGUAGE.matches(it) } ?: "en-US"
         player = PlaybackLauncher.preference(j.optString("player"))
         autoOnlineSubs = j.optBoolean("autoOnlineSubs", true)
         seekSeconds = j.optInt("seekSeconds", 10).takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) } ?: 10
@@ -114,7 +109,6 @@ class Config(private val ctx: Context) {
         nightStart = j.optInt("nightStart", 1).coerceIn(0, 23); nightEnd = j.optInt("nightEnd", 7).coerceIn(0, 23)
         storageLimitGb = j.optInt("storageLimitGb", 0).coerceIn(0, 4000)
         homeAssistantUrl = j.str("homeAssistantUrl"); homeAssistantToken = j.str("homeAssistantToken"); homeAssistantDevice = j.optString("homeAssistantDevice", "")
-        metaUrl = j.optString("metaUrl", metaUrl)
         quality = j.optString("quality", quality)
         // 3.0: the old default (1080p) becomes "best for this device"; a choice made on purpose (720p / 4K) stays
         if (!j.optBoolean("v3", false)) { if (quality == "1080p") quality = "auto"; v3 = true }
@@ -122,30 +116,12 @@ class Config(private val ctx: Context) {
         smartDownloads = j.optBoolean("smartDownloads", smartDownloads)
         episodeAlerts = j.optBoolean("episodeAlerts", false)
         deleteWatched = j.optBoolean("deleteWatched", deleteWatched)
-        stremioAuthKey = j.str("stremioAuthKey"); stremioEmail = j.str("stremioEmail"); lastSync = j.optLong("lastSync")
-        importedAddons = j.optJSONArray("importedAddons") ?: JSONArray()
-        fun l(k: String) = j.optJSONArray(k)?.let { a -> MutableList(a.length()) { a.getString(it) } }
-        accountSources = l("accountSources") ?: mutableListOf(); accountSubs = l("accountSubs") ?: mutableListOf()
-        if (j.has("extraSources")) { extraSources = l("extraSources")!!; extraSubs = l("extraSubs") ?: mutableListOf() }
-        else { extraSources = sourceAddons.toMutableList(); extraSubs = subtitleAddons.toMutableList() } // first run after upgrade
-        recompute()
-    }
-
-    /** Effective lists = imported from the Stremio account + extra links added by hand. */
-    private fun recompute() {
-        sourceAddons = (accountSources + extraSources).distinct().toMutableList()
-        val subs = (accountSubs + extraSubs).distinct().toMutableList()
-        subtitleAddons = subs.ifEmpty { mutableListOf("https://opensubtitles-v3.strem.io/manifest.json") }
+        stremioAuthKey = j.str("stremioAuthKey"); stremioEmail = j.str("stremioEmail")
     }
 
     @Synchronized fun setAccount(key: String, email: String) { stremioAuthKey = key; stremioEmail = email; save() }
     @Synchronized fun clearAccount() {
-        stremioAuthKey = null; stremioEmail = null; lastSync = 0; importedAddons = JSONArray()
-        accountSources.clear(); accountSubs.clear(); recompute(); save()
-    }
-    @Synchronized fun setImported(sources: List<String>, subs: List<String>, addons: JSONArray) {
-        accountSources = sources.toMutableList(); accountSubs = subs.toMutableList(); importedAddons = addons
-        lastSync = System.currentTimeMillis(); recompute(); save()
+        stremioAuthKey = null; stremioEmail = null; save()
     }
 
     /** Re-evaluate the folder after the user grants storage access. */
@@ -158,8 +134,9 @@ class Config(private val ctx: Context) {
 
     @Synchronized fun toJson(): JSONObject = JSONObject().apply {
         put("downloadDir", downloadDir.absolutePath)
-        put("sourceAddons", JSONArray(sourceAddons))
-        put("subtitleAddons", JSONArray(subtitleAddons))
+        put("streamProviders", JSONArray(streamProviders))
+        put("tmdbKey", tmdbKey ?: JSONObject.NULL)
+        put("catalogRegion", catalogRegion); put("catalogLanguage", catalogLanguage)
         put("player", player)
         put("autoOnlineSubs", autoOnlineSubs)
         put("seekSeconds", seekSeconds)
@@ -176,15 +153,18 @@ class Config(private val ctx: Context) {
         put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
         put("wifiOnly", wifiOnly); put("nightOnly", nightOnly); put("nightStart", nightStart); put("nightEnd", nightEnd); put("storageLimitGb", storageLimitGb)
         put("homeAssistantUrl", homeAssistantUrl ?: JSONObject.NULL); put("homeAssistantToken", homeAssistantToken ?: JSONObject.NULL); put("homeAssistantDevice", homeAssistantDevice)
-        put("metaUrl", metaUrl); put("quality", quality); put("v3", true)
+        put("quality", quality); put("v3", true)
         put("preferCompatible", preferCompatible); put("smartDownloads", smartDownloads); put("deleteWatched", deleteWatched)
-        put("stremioAuthKey", stremioAuthKey ?: JSONObject.NULL); put("stremioEmail", stremioEmail ?: JSONObject.NULL); put("lastSync", lastSync)
-        put("importedAddons", importedAddons); put("accountSources", JSONArray(accountSources)); put("accountSubs", JSONArray(accountSubs))
-        put("extraSources", JSONArray(extraSources)); put("extraSubs", JSONArray(extraSubs))
+        put("stremioAuthKey", stremioAuthKey ?: JSONObject.NULL); put("stremioEmail", stremioEmail ?: JSONObject.NULL)
     }
 
     /** What the UI may see (no auth token). */
-    @Synchronized fun publicJson(): JSONObject = toJson().apply { remove("stremioAuthKey"); remove("updateToken"); remove("homeAssistantToken"); put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null); put("signedIn", stremioAuthKey != null); put("audioOptions", JSONObject(AudioLanguages.options)) }
+    @Synchronized fun publicJson(): JSONObject = toJson().apply {
+        remove("stremioAuthKey"); remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
+        put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null)
+        put("hasTmdbKey", tmdbKey != null); put("signedIn", stremioAuthKey != null)
+        put("audioOptions", JSONObject(AudioLanguages.options))
+    }
 
     @Synchronized fun save() = U.writeAtomic(file, toJson().toString(2))
 
@@ -194,22 +174,18 @@ class Config(private val ctx: Context) {
         else -> v.toString().split(Regex("[\\n,]+"))
     }
 
-    fun normalizeAddon(u: String): String? {
-        var s = u.trim()
-        if (s.isEmpty()) return null
-        s = s.replace(Regex("^stremio://", RegexOption.IGNORE_CASE), "https://")
-        if (!Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(s)) return null
-        s = s.trimEnd('/')
-        if (!Regex("/manifest\\.json(\\?.*)?$", RegexOption.IGNORE_CASE).containsMatchIn(s)) s += "/manifest.json"
-        return s
-    }
-
     @Synchronized fun update(p: JSONObject) {
-        if (p.has("extraSources")) extraSources = list(p.get("extraSources")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
-        if (p.has("extraSubs")) extraSubs = list(p.get("extraSubs")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
-        if (p.has("sourceAddons")) extraSources = list(p.get("sourceAddons")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
-        if (p.has("subtitleAddons")) extraSubs = list(p.get("subtitleAddons")).mapNotNull { normalizeAddon(it) }.distinct().toMutableList()
-        recompute()
+        if (p.has("streamProviders")) {
+            val entries = list(p.get("streamProviders")).map(String::trim).filter(String::isNotEmpty)
+            val providers = entries.map {
+                EmbeddedStreams.manifestUrl(it) ?: throw ApiError(400, "Enter direct stream provider links. Pi and Nabu Casa add-on links cannot be used here.")
+            }.distinct()
+            if (providers.size > EmbeddedStreams.MAX_PROVIDERS) throw ApiError(400, "Use up to ${EmbeddedStreams.MAX_PROVIDERS} stream providers.")
+            streamProviders = providers
+        }
+        if (p.has("tmdbKey")) tmdbKey = p.str("tmdbKey")?.trim()?.takeIf(String::isNotEmpty)
+        if (p.has("catalogRegion")) p.optString("catalogRegion").uppercase().takeIf(REGION::matches)?.let { catalogRegion = it }
+        if (p.has("catalogLanguage")) p.optString("catalogLanguage").takeIf(LANGUAGE::matches)?.let { catalogLanguage = it }
         if (p.has("player")) player = PlaybackLauncher.preference(p.optString("player"))
         if (p.has("autoOnlineSubs")) autoOnlineSubs = p.optBoolean("autoOnlineSubs", autoOnlineSubs)
         if (p.has("seekSeconds")) p.optInt("seekSeconds").takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) }?.let { seekSeconds = it }
@@ -252,6 +228,8 @@ class Config(private val ctx: Context) {
     }
 
     companion object {
+        private val REGION = Regex("[A-Z]{2}")
+        private val LANGUAGE = Regex("[a-z]{2}-[A-Z]{2}")
         val UI_LANGUAGES = setOf("en", "el")
         val UI_ZOOMS = setOf(90, 100, 115, 130)
         val NEXT_POPUPS = setOf(0, 10, 15, 20, 30)

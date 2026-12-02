@@ -12,6 +12,7 @@ class HttpException(val status: Int, msg: String) : Exception(msg)
 
 /** Talks the Stremio addon protocol to your other addons, plus Cinemeta for titles. */
 class AddonClient(private val cfg: Config) {
+    val metadata = EmbeddedMetadata(cfg, this)
     val ua = "StremiOffline/${BuildConfig.VERSION_NAME} (Android)"
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -22,9 +23,11 @@ class AddonClient(private val cfg: Config) {
     private data class Hit(val at: Long, val value: Any)
     private val cache = ConcurrentHashMap<String, Hit>()
 
-    fun getJson(url: String, timeoutMs: Long = 12_000): JSONObject {
+    fun getJson(url: String, timeoutMs: Long = 12_000, bearer: String? = null): JSONObject {
         val client = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        client.newCall(Request.Builder().url(url).header("User-Agent", ua).header("Accept", "application/json").build()).execute().use { r ->
+        val request = Request.Builder().url(url).header("User-Agent", ua).header("Accept", "application/json")
+        if (bearer != null) request.header("Authorization", "Bearer $bearer")
+        client.newCall(request.build()).execute().use { r ->
             if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code} from ${U.redact(url)}")
             return JSONObject(r.body!!.string())
         }
@@ -75,7 +78,5 @@ class AddonClient(private val cfg: Config) {
         return List(a.length()) { a.getJSONObject(it) }
     }
 
-    fun meta(type: String, imdbId: String): JSONObject? = cached("meta:$type/$imdbId", 3_600_000) {
-        getJson("${cfg.metaUrl}/meta/$type/$imdbId.json", 10_000).optJSONObject("meta")
-    }
+    fun meta(type: String, imdbId: String): JSONObject? = metadata.meta(type, imdbId)
 }

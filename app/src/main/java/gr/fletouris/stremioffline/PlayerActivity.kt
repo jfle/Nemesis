@@ -635,7 +635,7 @@ class PlayerActivity : AppCompatActivity() {
             .setNeutralButton(el("Appearance")) { _, _ -> captionAppearance() }
             .setPositiveButton(el("Done"), null).create()
         box.addView(playerButton("Sync with the audio (listens ~90 s)") { dialog.dismiss(); listenAndSync() })
-        if (picker != null) box.addView(playerButton("My add-ons") {
+        if (picker != null) box.addView(playerButton("Online subtitles") {
             dialog.dismiss()
             picker.show { file, track ->
                 selectAddonSubtitle(file, track)

@@ -357,11 +357,11 @@ class VlcPlayerActivity : AppCompatActivity() {
                 }
                 dialog.dismiss()
             }.setNegativeButton(el("Close"), null)
-        if (picker != null) dialog.setNeutralButton(el("My add-ons")) { _, _ ->
+        if (picker != null) dialog.setNeutralButton(el("Online subtitles")) { _, _ ->
             pendingSubtitle = null
             picker.show { file, track -> attachSubtitle(current, file, track, true) }
         }
-        if (choices.isEmpty() && picker != null) dialog.setMessage(el("No embedded subtitles. Choose a track from your add-ons."))
+        if (choices.isEmpty() && picker != null) dialog.setMessage(el("Choose an online subtitle track."))
         dialog.show()
     }
 

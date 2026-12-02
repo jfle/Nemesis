@@ -139,8 +139,7 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
         }
 
         private fun sources(type: String, id: String, previous: JSONObject?): List<JSONObject> {
-            val manifests = (listOfNotNull(previous?.str("sourceManifest")) + Core.cfg.sourceAddons).distinct()
-            val streams = Core.browse.streams(type, id, online = true, manifests = manifests).getJSONArray("streams")
+            val streams = Core.browse.streams(type, id, online = true).getJSONArray("streams")
             return (0 until streams.length()).map(streams::getJSONObject)
                 .filter { type !in setOf("movie", "series") || it.optBoolean("audioAllowed") }
                 .sortedByDescending { previous != null && sameVideo(previous, Core.cands.get(it.getString("cid"))) }

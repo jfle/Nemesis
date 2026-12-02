@@ -184,7 +184,7 @@ function drawDownloads() {
       ${library.length ? '<button class="btn grey" id="watched-cleanup">Delete watched</button>' : ''}
     </div></div>`;
   if (APP && !settings.allFiles) html += `<button class="smart" style="width:100%;text-align:left;border:0" onclick="window.Android.requestStorage()">${ICON.err}<div style="flex:1"><b>Use a shared download folder</b><div class="muted small">Optional. Android’s file access setting lets you see downloads in My Files.</div></div>${ICON.chev}</button>`;
-  if (!settings.hasSources) html += `<a class="smart" href="#/setup">${ICON.err}<div style="flex:1"><b>Set up downloads</b><div class="muted small">Connect your account and check for download sources.</div></div>${ICON.chev}</a>`;
+  if (!settings.hasSources) html += `<a class="smart" href="#/sources">${ICON.err}<div style="flex:1"><b>Set up downloads</b><div class="muted small">Configure a stream provider in AIOStreams.</div></div>${ICON.chev}</a>`;
   html += `<a class="smart" href="#/settings">${ICON.spark}<div style="flex:1"><b>Smart Downloads</b> <span class="muted small">${settings.smartDownloads ? 'ON' : 'OFF'}</span><div class="muted small">${settings.smartDownloads ? 'Finish an episode and the next one downloads automatically.' : 'Turn on to download the next episode automatically.'}</div></div>${ICON.chev}</a>`;
 
   if (active.length) {
@@ -362,7 +362,7 @@ function localMenu(id) {
     ${APP ? `<button class="opt" data-a="open-with">${ICON.play}<span>Open with…</span></button>` : `<button class="opt" data-a="vlc">${ICON.vlc}<span>Open in VLC<span class="sub">For formats the built-in player can't play</span></span></button>`}
     <button class="opt" data-a="subs">${ICON.cc}<span>Check subtitles<span class="sub">${esc(subLine(f.item.subs))}</span></span></button>
     <button class="opt" data-a="audiosync">${ICON.cc}<span>Sync subtitles with the audio<span class="sub">Listens to the speech and fixes the timing</span></span></button>
-    <button class="opt" data-a="ai">${ICON.cc}<span>Generate AI subtitles<span class="sub">Translate the English subtitle on this tablet</span></span></button>
+    <button class="opt" data-a="ai">${ICON.cc}<span>Generate AI subtitles<span class="sub">Translate a subtitle for this video</span></span></button>
     ${subList(f.item.subs)}
     <button class="opt" data-a="del" style="color:#ff6b6b">${ICON.trash}<span>Delete download<span class="sub">${fmt(f.item.size)}</span></span></button>`);
   document.querySelectorAll('#sheet [data-a]').forEach((b) => {
@@ -533,14 +533,13 @@ function showStreamPicker({ heading, streams, audioPolicy, disk, choose }) {
 
 function prefetchStreams(type, id) { if (id) api(`/api/prefetch/${type}/${id}`).catch(() => {}); }
 
-async function playOnline(type, id, providerCatalog, pick = false) {
+async function playOnline(type, id, pick = false) {
   const page = location.hash;
   sheet('<h3>Play now</h3><p class="sheet-copy muted">Finding online streams…</p>');
   const loading = $('#sheet').lastElementChild;
   const current = () => location.hash === page && !$('#sheet').hidden && $('#sheet').lastElementChild === loading;
   try {
-    const endpoint = providerCatalog ? `/api/discover/online?${new URLSearchParams({ type, catalog: providerCatalog, id })}`
-      : `/api/streams/${type}/${id}?online=1${pick ? '' : '&fast=1'}`;
+    const endpoint = `/api/streams/${type}/${id}?online=1${pick ? '' : '&fast=1'}`;
     const { streams, errors, audioPolicy } = await api(endpoint);
     if (!current()) return;
     const permitted = streams.filter((stream) => !['movie', 'series'].includes(type) || stream.audioAllowed !== false);
@@ -562,7 +561,7 @@ async function playOnline(type, id, providerCatalog, pick = false) {
 }
 
 // ---------------------------------------------------------------- Discover
-const DISCOVER = { type: 'movie', catalog: 'top', filter: '', extras: {}, sort: '', decade: '', minRating: '' };
+const DISCOVER = { type: 'movie', catalog: 'top', filter: '', sort: '', decade: '', minRating: '' };
 route(/^\/discover$/, async () => {
   window.titleSource = 'discover';
   $('#app').innerHTML = `${pageHeader('Discover', { brand: true })}<div class="page"><div id="discover-filters"></div><div id="discover-results" aria-live="polite"><p class="muted">Loading catalogs…</p></div></div>`;
@@ -594,19 +593,15 @@ route(/^\/discover$/, async () => {
     const catalog = available.find((entry) => entry.id === DISCOVER.catalog) || available[0];
     DISCOVER.catalog = catalog.id;
     if (!catalog.options.includes(DISCOVER.filter)) DISCOVER.filter = catalog.required ? catalog.options[0] || '' : '';
-    const extraDefs = catalog.extras || [];
-    DISCOVER.extras = Object.fromEntries(Object.entries(DISCOVER.extras).filter(([name, value]) => extraDefs.some((d) => d.name === name && d.options.includes(value))));
     const services = available.filter(entry => entry.service);
-    controls.innerHTML = `${services.length ? `<section class="services"><div class="service-heading"><h2>Streaming services</h2><span>US catalogs</span></div>
+    controls.innerHTML = `${services.length ? `<section class="services"><div class="service-heading"><h2>Streaming services</h2></div>
       <div class="service-grid">${services.map(entry => `<button class="service" data-service="${esc(entry.service)}" data-catalog="${esc(entry.id)}"
         aria-pressed="${entry.id === catalog.id}"><span class="service-dot" aria-hidden="true"></span>${esc(entry.name)}${ICON.ok}</button>`).join('')}</div></section>` : ''}
       <div class="filter-bar">
-      ${filterSelect('discover-type', 'Type', [['movie', 'Movies'], ['series', 'Series'], ['tv', 'Live TV'], ['channel', 'Channels'], ['other', 'Other']].filter(([type]) => catalogs.some((item) => item.type === type)), DISCOVER.type)}
+      ${filterSelect('discover-type', 'Type', [['movie', 'Movies'], ['series', 'Series']].filter(([type]) => catalogs.some((item) => item.type === type)), DISCOVER.type)}
       ${filterSelect('discover-catalog', 'Catalog', available.map((item) => [item.id, item.name]), catalog.id)}
       ${catalog.options.length ? filterSelect('discover-filter', catalog.id === 'year' ? 'Year' : 'Genre',
         [...(catalog.required ? [] : [['', 'All genres']]), ...catalog.options.map((option) => [option, option])], DISCOVER.filter) : ''}
-      ${extraDefs.map((d) => filterSelect(`discover-x-${d.name}`, d.name.charAt(0).toUpperCase() + d.name.slice(1),
-        [['', 'Any'], ...d.options.map((option) => [option, option])], DISCOVER.extras[d.name] || '')).join('')}
       ${filterSelect('discover-decade', 'Years', [['', 'Any year'], ...Array.from({ length: 5 }, (_, i) => { const y = new Date().getFullYear() - i; return ['y' + y, String(y)]; }), ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '1990s'], ['1980', '1980s'], ['old', 'Before 1980']], DISCOVER.decade)}
       ${filterSelect('discover-rating', 'Rating', [['', 'Any rating'], ['6', '6+'], ['7', '7+'], ['8', '8+']], DISCOVER.minRating)}
       ${filterSelect('discover-sort', 'Sort', [['', 'Catalog order'], ['new', 'Newest first'], ['old', 'Oldest first'], ['rating', 'Top rated']], DISCOVER.sort)}
@@ -616,19 +611,12 @@ route(/^\/discover$/, async () => {
       if (!button || button.dataset.catalog === DISCOVER.catalog) return;
       DISCOVER.catalog = button.dataset.catalog;
       DISCOVER.filter = '';
-      DISCOVER.extras = {};
       drawFilters();
       controls.querySelector(`[data-service="${CSS.escape(button.dataset.service)}"]`).focus();
       loadPage(true);
     };
     controls.onchange = (event) => {
       const id = event.target.id;
-      if (id.startsWith('discover-x-')) {
-        const name = id.slice('discover-x-'.length);
-        if (event.target.value) DISCOVER.extras[name] = event.target.value; else delete DISCOVER.extras[name];
-        loadPage(true);
-        return;
-      }
       // decade / rating / sort only re-arrange what is already loaded
       const local = { 'discover-decade': 'decade', 'discover-rating': 'minRating', 'discover-sort': 'sort' }[id];
       if (local) { DISCOVER[local] = event.target.value; drawResults(); return; }
@@ -636,14 +624,13 @@ route(/^\/discover$/, async () => {
       if (!key) return;
       DISCOVER[key] = event.target.value;
       if (key !== 'filter') DISCOVER.filter = '';
-      if (key === 'type' || key === 'catalog') DISCOVER.extras = {};
       drawFilters();
       document.getElementById(id)?.focus();
       loadPage(true);
     };
   }
   function shownResults() {
-    let list = results.map((item, i) => ({ ...item, _i: i }));
+    let list = results.slice();
     const year = (item) => parseInt(item.year, 10) || 0;
     if (DISCOVER.decade === 'old') list = list.filter((item) => year(item) && year(item) < 1980);
     else if (/^y\d{4}$/.test(DISCOVER.decade)) list = list.filter((item) => year(item) === Number(DISCOVER.decade.slice(1)));
@@ -657,24 +644,16 @@ route(/^\/discover$/, async () => {
   function drawResults(focusFrom = null) {
     const shown = shownResults();
     const catalogName = catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog)?.name || 'Titles';
-      box.innerHTML = shown.length ? `<h2 class="results-title">${esc(catalogName)}</h2><div class="lgrid discover-grid">${shown.map((item) => `<div>${item.providerCatalog
-        ? `<button class="poster" data-provider-item="${item._i}" aria-label="Play ${esc(item.name)}">${item.poster ? `<img src="${esc(item.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span class="ph">${esc(item.name)}</span></button>`
-        : posterCard(item)}<div class="lc-t">${esc(item.name)}</div></div>`).join('')}</div>`
-        : '<div class="empty"><h2>No titles found</h2><p class="muted">Try a different catalog or filter.</p></div>';
-      box.querySelectorAll('[data-provider-item]').forEach((button) => {
-        button.onclick = () => {
-          const item = results[Number(button.dataset.providerItem)];
-          if (APP && item) playOnline(item.type, item.id, item.providerCatalog, true);
-          else toast('Open StremiOffline on Android to play provider streams.');
-        };
-      });
-      if (offset !== null && results.length) {
+    box.innerHTML = shown.length
+      ? `<h2 class="results-title">${esc(catalogName)}</h2><div class="lgrid discover-grid">${shown.map((item) => `<div>${posterCard(item)}<div class="lc-t">${esc(item.name)}</div></div>`).join('')}</div>`
+      : '<div class="empty"><h2>No titles found</h2><p class="muted">Try a different catalog or filter.</p></div>';
+    if (offset !== null) {
         box.insertAdjacentHTML('beforeend', '<button class="btn grey" id="more-discover">Load more</button>');
         $('#more-discover', box).onclick = () => loadPage(false);
       }
       if (focusFrom !== null && document.activeElement === document.body) box.querySelectorAll('.poster')[focusFrom]?.focus();
       // a local filter can hide a whole page: keep fetching while the provider has more
-      if (!shown.length && results.length && offset !== null && autoPages++ < 5) loadPage(false);
+      if (!shown.length && offset !== null && autoPages++ < 5) loadPage(false);
   }
   async function loadPage(reset) {
     const current = ++request;
@@ -684,7 +663,6 @@ route(/^\/discover$/, async () => {
     if (reset) box.innerHTML = '<p class="muted">Loading titles…</p>';
     try {
       const params = new URLSearchParams({ type: DISCOVER.type, catalog: DISCOVER.catalog, filter: DISCOVER.filter, skip: String(offset) });
-      for (const [name, value] of Object.entries(DISCOVER.extras)) params.set(`x_${name}`, value);
       const data = await api(`/api/discover/page?${params}`);
       if (current !== request || !box.isConnected) return;
       const ids = new Set(results.map((item) => item.id));
@@ -1019,7 +997,7 @@ function drawTitle(T) {
   $('#app').querySelectorAll('[data-library-action]').forEach((button) => { button.onclick = () => changeLibrary(T.id, T.type, button.dataset.libraryAction); });
   $('#app').querySelectorAll('[data-watch-episode]').forEach((button) => { button.onclick = () => changeLibrary(button.dataset.watchEpisode, 'series', button.dataset.watched === 'true' ? 'unwatched' : 'watched'); });
   $('#app').querySelectorAll('[data-play-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.playOnline); });
-  $('#app').querySelectorAll('[data-choose-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.chooseOnline, null, true); });
+  $('#app').querySelectorAll('[data-choose-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.chooseOnline, true); });
   const sel = $('#season');
   if (sel) sel.onchange = () => { titleSeason[T.id] = +sel.value; drawTitle(T); };
   document.querySelectorAll('[data-season-step]').forEach((b) => {
@@ -1269,7 +1247,7 @@ function drawSettings() {
       sw('showTitles', t('SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS'), '', false),
       sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
     ]),
-    group(t('SETTINGS_ACCOUNT'), [link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? `${esc(s.stremioEmail)}` : s.hasSources ? 'Manual links' : '⚠ Sign in with Stremio to import your addons')]),
+    group(t('SETTINGS_ACCOUNT'), [link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? `${esc(s.stremioEmail)}` : s.hasSources ? 'AIOStreams configured' : 'Configure AIOStreams')]),
   ].join('');
   else if (settingsTab === 'player') body = [
     group(t('SETTINGS_SECTION_SUBTITLES'), [
@@ -1300,7 +1278,7 @@ function drawSettings() {
   ].join('');
   else if (settingsTab === 'streaming') body = [
     group(t('SETTINGS_NAV_STREAMING'), [
-      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? 'Addons sync automatically' : 'Sign in with Stremio to import your addons'),
+      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? esc(s.stremioEmail) : 'Library and watch history'),
       sw('stremioProgressSync', t('SETTINGS_SYNC_PROGRESS'), t('SETTINGS_SYNC_PROGRESS_DESC'), true),
     ]),
   ].join('');
@@ -1462,12 +1440,12 @@ route(/^\/ai$/, async () => {
   const MAXP = 10; const SIGN = ['chatgpt', 'xaisignin'];
   const groups = [['Sign in with a plan (no key)', ['chatgpt', 'xaisignin']], ['API key', ['openai', 'gemini', 'xai', 'openrouter', 'deepseek', 'mistral', 'groq', 'together', 'cerebras', 'fireworks']], ['Own server', ['custom']], ['Experimental', ['anthropic']]];
   const kindOf = (id) => c.kinds.find((k) => k.id === id);
-  const modes = [['fallback', 'Automatic', 'After a download, if the Pi has no Greek subtitle (or is off), translate here.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
+  const modes = [['fallback', 'Automatic', 'Translate when a usable Greek track is unavailable.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
   let mode = c.mode;
   const draw = () => {
   const restore = navigation.remember($('#app'));
     $('#app').innerHTML = `${pageHeader('AI subtitles', { back: '#/settings' })}<div class="page">
-      <p class="muted small">Translation runs on this tablet, so subtitles can be made with the Pi off. Order: <b>local model</b> first, then your providers from top to bottom. A provider that fails is skipped for 5 minutes and the next one takes over. Keys stay on this tablet, encrypted.</p>
+      <p class="muted small">The app tries your local model first, then your configured providers in order. It stores keys encrypted on this device.</p>
       <div class="section-title">When to translate</div>
       <div class="set">${modes.map(([k, t, d]) => `<button class="r" data-mode="${k}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${mode === k ? 'on' : ''}"></span></button>`).join('')}</div>
       <div class="section-title">Local model (always first)</div>
@@ -1595,20 +1573,16 @@ route(/^\/ai$/, async () => {
   draw();
 });
 
-// ---------------------------------------------------------------- Sources (Stremio account + extras)
+// ---------------------------------------------------------------- Embedded providers and Stremio library
 route(/^\/(sources|setup)$/, async (view) => {
   const setup = view === 'setup';
   const c = await api('/api/config');
   if (location.hash !== `#/${view}`) return;
-  const hasSources = c.sourceAddons.length > 0;
+  const hasSources = c.streamProviders.length > 0;
   const langs = [['ell', 'Ελληνικά (Greek)'], ['eng', 'English']];
-  const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
-  const imported = c.importedAddons || [];
   const acct = c.signedIn
-    ? `<div class="set"><div class="r"><span class="grow"><b>Signed in as ${esc(c.stremioEmail)}</b><small>Addons imported from your Stremio account · synced ${ago(c.lastSync)}</small></span></div>
-        ${imported.map((a) => `<div class="r"><span class="grow"><b>${esc(a.name)}</b><small>${a.kinds.includes('stream') ? 'Download source' : a.kinds.includes('catalog') ? 'Discover catalog' : ''}${a.kinds.length > 1 ? ' · ' : ''}${a.kinds.includes('subtitles') ? 'Subtitles' : ''}</small></span></div>`).join('') || '<div class="r"><span class="grow muted">No stream or subtitle addons found in this account.</span></div>'}
-      </div>
-      <div class="row-actions"><button class="btn grey" id="sync">Sync now</button><button class="btn grey" id="logout">Sign out</button></div>`
+    ? `<div class="set"><div class="r"><span class="grow"><b>Signed in as ${esc(c.stremioEmail)}</b><small>Your library and watch history sync with Stremio.</small></span></div></div>
+      <div class="row-actions"><button class="btn grey" id="logout">Sign out</button></div>`
     : `<form id="connect-form" class="connect-form">
       <label for="em">Stremio email</label><input id="em" class="ta" type="email" autocomplete="username" autocapitalize="none" required>
       <label for="pw">Password</label><div class="password-field"><input id="pw" class="ta" type="password" autocomplete="current-password" required><button type="button" id="show-password" aria-controls="pw">Show password</button></div>
@@ -1619,23 +1593,39 @@ route(/^\/(sources|setup)$/, async (view) => {
   const heading = setup ? (c.signedIn ? "Account connected" : "Connect your account") : "Account & sources";
   const setupPanel = setup ? `<section class="setup-panel">
     <img class="welcome-logo" src="/icon-192.png" alt="">
-    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. To download, enable a compatible source in Stremio and sync again under Account & sources.") : "Use the same Stremio account you watch with. Your library and compatible addons will sync automatically."}</p>
+    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Set up AIOStreams to play and download titles.") : "Connect Stremio to sync your library and watch history."}</p>
     ${audioLanguageField(c)}
     ${acct}<div id="out" role="status"></div>
-    <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${c.signedIn && !hasSources ? '<a class="btn grey" href="#/sources">Manage sources</a>' : ""}</div>
+    <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${!hasSources ? '<a class="btn grey" href="#/sources">Manage sources</a>' : ""}</div>
   </section>` : "";
   $('#app').innerHTML = `${pageHeader(heading, { back: setup ? '#/library' : '#/settings' })}<div class="page">${setup ? setupPanel : `
     <div class="section-title">Stremio account</div>${acct}<div id="out" style="margin-top:10px"></div>
-    <div class="section-title">Subtitle languages</div>
-    <div class="set">${langs.map(([k, n]) => `<button class="r" style="width:100%;text-align:left" data-lang="${k}"><span class="grow"><b>${n}</b></span><span class="switch ${c.subtitleLangs.includes(k) ? 'on' : ''}"></span></button>`).join('')}</div>
-    <details style="margin-top:22px"><summary class="section-title" style="cursor:pointer">Extra links (optional) ▾</summary>
-      <p class="muted small">Addons not in your Stremio account, one manifest link per line.</p>
-      <label class="small muted">Download sources</label><textarea id="src" class="ta" rows="3">${esc((c.extraSources || []).join('\n'))}</textarea>
-      <label class="small muted" style="display:block;margin-top:10px">Subtitle sources</label><textarea id="subs" class="ta" rows="3">${esc((c.extraSubs || []).join('\n'))}</textarea>
-      <div class="row-actions"><button class="btn grey" id="test">Test links</button><button class="btn white" id="save">Save</button></div>
-    </details>`}</div>`;
+    <div class="section-title">AIOStreams</div>
+    <p class="muted small">Enter one direct stream provider link per line. Providers must return playable HTTP links.</p>
+    <label class="small muted" for="src">Stream provider links</label>
+    <textarea id="src" class="ta" rows="3" spellcheck="false" autocapitalize="none">${esc((c.streamProviders || []).join('\n'))}</textarea>
+    <input id="import-stream-file" type="file" accept=".json,application/json" hidden>
+    <div class="row-actions"><button class="btn grey" id="import-streams">Import AIOStreams JSON</button><button class="btn grey" id="test">Test providers</button><button class="btn white" id="save">Save providers</button></div>
+    <div id="stream-output" role="status"></div>
+    <div class="section-title">AIOMetadata</div>
+    <p class="muted small">Add a TMDB API key to use TMDB charts, regional streaming catalogs and localized title details.</p>
+    <label class="small muted" for="tmdb-key">TMDB API key or read access token</label>
+    <input class="ta" id="tmdb-key" type="password" autocomplete="off" placeholder="${c.hasTmdbKey ? 'Key saved' : 'Enter a key'}">
+    <label class="small muted" for="catalog-region">Streaming catalog country code</label>
+    <input class="ta" id="catalog-region" type="text" maxlength="2" value="${esc(c.catalogRegion)}" autocapitalize="characters">
+    <label class="small muted" for="catalog-language">Metadata language</label>
+    <select class="ta" id="catalog-language">
+      <option value="en-US" ${c.catalogLanguage === 'en-US' ? 'selected' : ''}>English</option>
+      <option value="el-GR" ${c.catalogLanguage === 'el-GR' ? 'selected' : ''}>Ελληνικά</option>
+    </select>
+    <div class="row-actions"><button class="btn grey" id="test-tmdb">Test key</button><button class="btn white" id="save-tmdb">Save catalog settings</button>${c.hasTmdbKey ? '<button class="btn grey" id="clear-tmdb">Remove key</button>' : ''}</div>
+    <p class="muted small">Metadata provided by TMDB. Streaming availability provided by JustWatch.</p>
+    <div class="section-title">Greek Subtitles</div>
+    <div class="set">
+      ${langs.map(([k, n]) => `<button class="r" style="width:100%;text-align:left" data-lang="${k}"><span class="grow"><b>${n}</b></span><span class="switch ${c.subtitleLangs.includes(k) ? 'on' : ''}"></span></button>`).join('')}
+      <a class="r" href="#/ai"><span class="grow"><b>AI subtitles</b><small>Choose a translation provider for playback and downloads.</small></span>${ICON.chev}</a>
+    </div>`}</div>`;
   if (setup) bindAudioLanguage(c);
-  const out = $('#out');
   const sel = new Set(c.subtitleLangs);
   document.querySelectorAll('[data-lang]').forEach((b) => { b.onclick = async () => { const k = b.dataset.lang; sel.has(k) ? sel.delete(k) : sel.add(k); b.querySelector('.switch').classList.toggle('on', sel.has(k)); try { await api('/api/config', { subtitleLangs: [...sel] }); } catch (e) { toast(e.message); } }; });
   const busy = (b, t) => { b.disabled = true; b.textContent = t; };
@@ -1652,8 +1642,7 @@ route(/^\/(sources|setup)$/, async (view) => {
     busy(b, 'Connecting…'); error.textContent = '';
     const currentPage = location.hash;
     try {
-      const result = await api('/api/stremio/login', { email: $('#em').value.trim(), password: password.value });
-      if (result.syncPending) toast('Account connected. Retry source sync in Account & sources.');
+      await api('/api/stremio/login', { email: $('#em').value.trim(), password: password.value });
       LIB = null;
       SLIB = null;
       if (location.hash === currentPage) render();
@@ -1663,15 +1652,58 @@ route(/^\/(sources|setup)$/, async (view) => {
       b.textContent = 'Connect Stremio account';
     }
   };
-  if ($('#sync')) $('#sync').onclick = async () => { busy($('#sync'), 'Syncing…'); try { const r = await api('/api/stremio/sync', {}); toast(`Synced: ${r.sources} download, ${r.subtitles} subtitle source(s)`); } catch (e) { toast(e.message); } render(); };
-  if ($('#logout')) $('#logout').onclick = async () => { if (!confirm('Sign out of Stremio? Imported addons will be removed (downloads stay).')) return; await api('/api/stremio/logout', {}); LIB = null; SLIB = null; render(); };
-  if (setup) return;
-  $('#save').onclick = async () => { try { await api('/api/config', { extraSources: $('#src').value, extraSubs: $('#subs').value }); toast('Saved'); } catch (e) { toast(e.message); } };
-  $('#test').onclick = async () => {
-    out.innerHTML = '<p class="muted">Testing…</p>';
-    const urls = ($('#src').value + '\n' + $('#subs').value).split(/\n+/).map((x) => x.trim()).filter(Boolean);
-    try { const r = await api('/api/test-addons', { urls }); out.innerHTML = r.results.map((x) => `<div class="smart" style="border:0">${x.ok ? ICON.ok : ICON.err}<div><b>${esc(x.name)}</b><div class="muted small">${esc(x.detail)}</div></div></div>`).join(''); } catch (e) { out.innerHTML = `<p style="color:#ff6b6b">${esc(e.message)}</p>`; }
+  if ($('#logout')) $('#logout').onclick = async () => {
+    if (!confirm('Sign out of Stremio?')) return;
+    try { await api('/api/stremio/logout', {}); LIB = null; SLIB = null; render(); } catch (e) { toast(e.message); }
   };
+  if (setup) return;
+  const streamOutput = $('#stream-output');
+  const sourceLinks = () => $('#src').value.split(/\n+/).map((value) => value.trim()).filter(Boolean);
+  $('#save').onclick = async () => {
+    try { await api('/api/config', { streamProviders: sourceLinks() }); LIB = null; toast('Providers saved'); render(); } catch (e) { toast(e.message); }
+  };
+  $('#test').onclick = async () => {
+    streamOutput.textContent = 'Testing providers…';
+    try {
+      const result = await api('/api/plugins/streams/test', { urls: sourceLinks() });
+      streamOutput.innerHTML = result.results.map((item) => `<div class="smart" style="border:0">${item.ok ? ICON.ok : ICON.err}<div><b>${esc(item.name)}</b><div class="muted small">${esc(item.detail)}</div></div></div>`).join('') || '<p class="muted">Enter a stream provider link first.</p>';
+    } catch (e) { streamOutput.textContent = e.message; }
+  };
+  const importFile = $('#import-stream-file');
+  $('#import-streams').onclick = () => importFile.click();
+  importFile.onchange = async () => {
+    const file = importFile.files[0];
+    importFile.value = '';
+    if (!file) return;
+    try {
+      if (file.size > 2 * 1024 * 1024) throw new Error('Export too large');
+      const config = JSON.parse(await file.text());
+      const result = await api('/api/plugins/streams/import', { config });
+      $('#src').value = [...new Set([...sourceLinks(), ...result.providers])].join('\n');
+      streamOutput.textContent = result.providers.length
+        ? `Found ${result.providers.length} stream provider link(s). Save providers to apply. ${result.skipped ? `${result.skipped} entries require manual setup.` : ''}`
+        : 'No direct stream provider links were found in this export.';
+    } catch (e) { streamOutput.textContent = 'Could not import this AIOStreams JSON file.'; }
+  };
+  $('#test-tmdb').onclick = async () => {
+    const button = $('#test-tmdb');
+    busy(button, 'Testing…');
+    try { await api('/api/plugins/metadata/test', { key: $('#tmdb-key').value.trim() || null }); toast('TMDB key accepted'); } catch (e) { toast(e.message); }
+    button.disabled = false;
+    button.textContent = 'Test key';
+  };
+  $('#save-tmdb').onclick = async () => {
+    const region = $('#catalog-region').value.trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(region)) { toast('Enter a two-letter country code.'); return; }
+    const key = $('#tmdb-key').value.trim();
+    const settings = { catalogRegion: region, catalogLanguage: $('#catalog-language').value };
+    if (key) settings.tmdbKey = key;
+    try { await api('/api/config', settings); toast('Catalog settings saved'); render(); } catch (e) { toast(e.message); }
+  };
+  if ($('#clear-tmdb')) $('#clear-tmdb').onclick = async () => {
+    try { await api('/api/config', { tmdbKey: null }); toast('TMDB key removed'); render(); } catch (e) { toast(e.message); }
+  };
+
 });
 
 // Android back button + app resume hooks

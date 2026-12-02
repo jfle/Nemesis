@@ -20,7 +20,8 @@ internal object PlaybackLauncher {
         candidate?.optJSONObject("headers")?.let { json -> json.keys().asSequence().associateWith { json.optString(it) } }.orEmpty()
 
     fun candidate(id: String, key: String?): JSONObject? = key?.let(Core.cands::get)?.takeIf {
-        it.optString("stremioId") == id && Uri.parse(it.optString("url")).scheme?.lowercase() in setOf("http", "https")
+        it.optString("stremioId") == id && it.optString("sourceManifest") in Core.cfg.streamProviders &&
+            Uri.parse(it.optString("url")).scheme?.lowercase() in setOf("http", "https")
     }
 
     fun open(activity: AppCompatActivity, id: String, key: String? = null) {
@@ -88,7 +89,7 @@ internal object PlaybackLauncher {
                 val stream = Uri.parse(online.getString("url"))
                 val picker = OnlineSubtitlePicker(activity, online)
                 AlertDialog.Builder(activity).setTitle(el("External player"))
-                    .setItems(elAll(arrayOf("Choose add-on subtitles", "Play without an add-on subtitle"))) { _, choice ->
+                    .setItems(elAll(arrayOf("Choose online subtitles", "Play without online subtitles"))) { _, choice ->
                         if (choice == 0) picker.show { file, _ ->
                             if (launchExternal(activity, stream, file, false)) {
                                 picker.keepForExternalPlayback(file)
