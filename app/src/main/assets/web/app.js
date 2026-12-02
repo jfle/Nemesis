@@ -633,7 +633,7 @@ route(/^\/discover$/, async () => {
       <div class="filter-bar">
       ${filterSelect('discover-type', 'Type', [['movie', 'Movies'], ['series', 'Series']].filter(([type]) => catalogs.some((item) => item.type === type)), DISCOVER.type)}
       ${filterSelect('discover-catalog', 'Catalog', available.map((item) => [item.id, item.name]), catalog.id)}
-      ${catalog.options.length ? filterSelect('discover-filter', catalog.id === 'year' ? 'Year' : 'Genre',
+      ${catalog.options.length ? filterSelect('discover-filter', catalog.filterLabel || (catalog.id === 'year' ? 'Year' : 'Genre'),
         [...(catalog.required ? [] : [['', 'All genres']]), ...catalog.options.map((option) => [option, option])], DISCOVER.filter) : ''}
       ${filterSelect('discover-decade', 'Years', [['', 'Any year'], ...Array.from({ length: 5 }, (_, i) => { const y = new Date().getFullYear() - i; return ['y' + y, String(y)]; }), ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '1990s'], ['1980', '1980s'], ['old', 'Before 1980']], DISCOVER.decade)}
       ${filterSelect('discover-rating', 'Rating', [['', 'Any rating'], ['6', '6+'], ['7', '7+'], ['8', '8+']], DISCOVER.minRating)}
@@ -817,7 +817,7 @@ route(/^\/search$/, async () => {
 
 function posterCard(m) {
   const local = LIB && LIB.library.some((x) => x.id === m.id);
-  return `<a class="poster" href="#/title/${m.type}/${m.id}" aria-label="${esc(m.name)}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(m.name)}</div>${m.rating ? `<span class="rate">★ ${esc(m.rating)}</span>` : ''}${local ? `<span class="badge">${ICON.ok}</span>` : ''}<span class="ptitle">${esc(m.name)}</span></a>`;
+  return `<a class="poster" href="#/title/${m.type}/${m.id}" aria-label="${esc(m.name)}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(m.name)}</div>${m.rating || m.episodes ? `<span class="rate">${[m.rating && `★ ${esc(m.rating)}`, m.episodes && `${esc(m.episodes)} ${t('EPISODES_SHORT')}`].filter(Boolean).join(' · ')}</span>` : ''}${local ? `<span class="badge">${ICON.ok}</span>` : ''}<span class="ptitle">${esc(m.name)}</span></a>`;
 }
 
 function contCard(m) {

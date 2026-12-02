@@ -11,11 +11,11 @@ import java.util.concurrent.TimeUnit
 class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient) {
     data class Catalog(
         val type: String, val id: String, val name: String, val options: List<String> = emptyList(),
-        val required: Boolean = false, val service: String? = null,
+        val required: Boolean = false, val service: String? = null, val filterLabel: String? = null,
     ) {
         fun json() = JSONObject().put("type", type).put("id", id).put("name", name)
             .put("options", JSONArray(options)).put("required", required)
-            .put("service", service ?: JSONObject.NULL)
+            .put("service", service ?: JSONObject.NULL).put("filterLabel", filterLabel ?: JSONObject.NULL)
     }
 
     data class Page(val items: List<JSONObject>, val nextSkip: Int?)
@@ -85,7 +85,8 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             }
             val charts = listOf(Catalog(type, "tmdb.trending", "TMDB Trending"),
                 Catalog(type, "tmdb.top", "TMDB Popular"), Catalog(type, "tmdb.top_rated", "TMDB Top Rated"))
-            platformRows + charts + listOfNotNull(Catalog(type, "tmdb.airing_today", "TMDB Airing Today").takeIf { type == "series" })
+            platformRows + charts + listOfNotNull(Catalog(type, "tmdb.airing_today", "TMDB Airing Today").takeIf { type == "series" },
+                MINISERIES.takeIf { type == "series" })
         }
         return fallback + native
     }
@@ -106,7 +107,8 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
 
     fun page(catalog: Catalog, filter: String, skip: Int): Page =
         client.cached("embedded-catalog:${cacheKey()}:${catalog.type}:${catalog.id}:$filter:$skip", 600_000) {
-            if (catalog.id.startsWith("tmdb.") || catalog.service != null) tmdbPage(catalog, skip)
+            if (catalog.id == MINISERIES.id) miniseriesPage(filter, skip)
+            else if (catalog.id.startsWith("tmdb.") || catalog.service != null) tmdbPage(catalog, skip)
             else {
                 val items = cinemeta(catalog.type, catalog.id, filter, skip)
                 Page(items, if (items.isEmpty() || skip + items.size > 10_000) null else skip + items.size)
@@ -179,6 +181,55 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         return workers.invokeAll(tasks, 10, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
     }
 
+    /**
+     * Complete mini-series: TMDB "Miniseries" or "Scripted" shows whose status is Ended (not Cancelled, so they have
+     * a real ending), with one season of at most [filter]'s episode count (default 10). TMDB cannot filter by episode
+     * count, so each result's details are checked (cached for a day). Up to 4 TMDB pages are read per call so a page
+     * of the app is never empty just because most results were long shows.
+     */
+    private fun miniseriesPage(filter: String, skip: Int): Page {
+        val cap = Regex("\\d+").find(filter)?.value?.toIntOrNull()?.coerceIn(3, 30) ?: 10
+        var page = skip / 20 + 1
+        var lastPage = 1
+        var fetched = 0
+        val found = mutableListOf<JSONObject>()
+        while (found.size < 12 && fetched < 4 && (fetched == 0 || page <= lastPage)) {
+            val response = tmdb("discover/tv", "language" to cfg.catalogLanguage, "page" to page.toString(),
+                "with_type" to "2|4", "with_status" to "3", "sort_by" to "popularity.desc",
+                "vote_count.gte" to "25", "include_adult" to "false")
+            lastPage = minOf(500, response.optInt("total_pages"))
+            found += miniseriesRows(response.optJSONArray("results"), cap)
+            page++; fetched++
+        }
+        val items = found.distinctBy { it.optString("id") }
+        return Page(items, if (page <= lastPage) (page - 1) * 20 else null)
+    }
+
+    private fun miniseriesRows(rows: JSONArray?, cap: Int): List<JSONObject> {
+        val tasks = objects(rows).filterNot { it.optBoolean("adult") }.map { row ->
+            Callable {
+                val id = row.optInt("id")
+                if (id <= 0) return@Callable null
+                val size = client.cached("tmdb-tvsize:$id", 86_400_000) {
+                    val d = tmdb("tv/$id", "append_to_response" to "external_ids")
+                    JSONObject().put("seasons", d.optInt("number_of_seasons"))
+                        .put("episodes", d.optInt("number_of_episodes"))
+                        .put("imdb", d.optJSONObject("external_ids")?.optString("imdb_id") ?: "")
+                }
+                val episodes = size.optInt("episodes")
+                val imdb = size.optString("imdb")
+                if (size.optInt("seasons") != 1 || episodes < 2 || episodes > cap || !imdbPattern.matches(imdb)) return@Callable null
+                JSONObject().put("type", "series").put("id", imdb).put("name", row.optString("name"))
+                    .put("releaseInfo", row.optString("first_air_date").take(4)).put("description", row.str("overview"))
+                    .put("poster", image(row.str("poster_path"), "w500")).put("background", image(row.str("backdrop_path"), "w1280"))
+                    .put("imdbRating", row.optDouble("vote_average").takeIf { it.isFinite() && it > 0 }
+                        ?.let { String.format(java.util.Locale.US, "%.1f", it) })
+                    .put("episodes", episodes)
+            }
+        }
+        return workers.invokeAll(tasks, 15, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+    }
+
     fun search(type: String, query: String): List<JSONObject> {
         if (cfg.tmdbKey != null) {
             val results = runCatching {
@@ -220,5 +271,9 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     companion object {
         private const val CINEMETA = "https://v3-cinemeta.strem.io"
         private const val TMDB = "https://api.themoviedb.org/3"
+        /** Discover catalog and Home row for complete mini-series; the option is the maximum number of episodes. */
+        val MINISERIES = Catalog("series", "tmdb.miniseries", "Mini-series (complete)",
+            listOf("Up to 10 episodes", "Up to 6 episodes", "Up to 8 episodes", "Up to 12 episodes", "Up to 15 episodes"),
+            required = true, filterLabel = "Episodes")
     }
 }

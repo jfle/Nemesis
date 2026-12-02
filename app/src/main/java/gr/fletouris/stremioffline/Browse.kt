@@ -13,6 +13,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     private fun preview(m: JSONObject, type: String) = JSONObject().put("id", m.optString("id")).put("type", type)
         .put("name", m.optString("name")).put("poster", m.str("poster") ?: JSONObject.NULL).put("year", U.yearOf(m))
         .put("rating", m.str("imdbRating") ?: JSONObject.NULL)
+        .put("episodes", m.optInt("episodes").takeIf { it > 0 } ?: JSONObject.NULL)
 
     fun discover(): JSONArray = client.cached("discover:${client.metadata.cacheKey()}", 3_600_000) {
         val rows = listOf(Triple("series", "top", "Popular series"), Triple("movie", "top", "Popular movies"),
@@ -34,6 +35,13 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 }
             }
             out.put(JSONObject().put("title", label).put("items", JSONArray(items)))
+            // 4.2: complete mini-series (one season, up to 10 episodes, ended) right after Popular series
+            if (type == "series" && id == "top" && cfg.tmdbKey != null) runCatching {
+                val mini = EmbeddedMetadata.MINISERIES
+                client.metadata.page(mini, mini.options.first(), 0).items.take(24).map { preview(it, "series") }
+            }.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
+                out.put(JSONObject().put("title", EmbeddedMetadata.MINISERIES.name).put("items", JSONArray(it)))
+            }
         }
         if (out.length() == 0) throw ApiError(503, "offline")
         out

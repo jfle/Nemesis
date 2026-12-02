@@ -23,7 +23,7 @@ const I18N = {
     APPS_PIN_DELETE: 'Delete digit', APPS_PIN_CANCEL: 'Cancel',
     NAV_GUIDE: '<kbd>↑</kbd><kbd>↓</kbd> Move <kbd>Enter</kbd> Open',
     PLAY_NOW: 'Play now', RESUME: 'Resume', CHOOSE_STREAM: 'Choose stream', DOWNLOAD: 'Download', DETAILS: 'Details',
-    CONTINUE_WATCHING: 'Continue watching', SAVED: 'Saved', ON: 'On', OFF: 'Off', SECONDS: '{{n}} seconds', SECOND: '1 second',
+    CONTINUE_WATCHING: 'Continue watching', EPISODES_SHORT: 'ep', SAVED: 'Saved', ON: 'On', OFF: 'Off', SECONDS: '{{n}} seconds', SECOND: '1 second',
     PREVIEW_LOADING: 'Loading preview…', PREVIEW_SHOW: 'Show details', PREVIEW_TRAILER: 'Trailer',
     PREVIEW_SAVE: 'Add to My Library', PREVIEW_REMOVE: 'Remove from My Library',
     PREVIEW_WATCHED: 'Mark watched', PREVIEW_UNWATCHED: 'Mark unwatched', PREVIEW_UNAVAILABLE: 'Preview unavailable. Try opening the full title.',
@@ -96,7 +96,7 @@ const I18N = {
     APPS_PIN_DELETE: 'Διαγραφή ψηφίου', APPS_PIN_CANCEL: 'Ακύρωση',
     NAV_GUIDE: '<kbd>↑</kbd><kbd>↓</kbd> Μετακίνηση <kbd>Enter</kbd> Άνοιγμα',
     PLAY_NOW: 'Αναπαραγωγή', RESUME: 'Συνέχεια', CHOOSE_STREAM: 'Επιλογή ροής', DOWNLOAD: 'Λήψη', DETAILS: 'Λεπτομέρειες',
-    CONTINUE_WATCHING: 'Συνέχιση παρακολούθησης', SAVED: 'Αποθηκεύτηκε', ON: 'Ενεργό', OFF: 'Ανενεργό', SECONDS: '{{n}} δευτερόλεπτα', SECOND: '1 δευτερόλεπτο',
+    CONTINUE_WATCHING: 'Συνέχιση παρακολούθησης', EPISODES_SHORT: 'επ.', SAVED: 'Αποθηκεύτηκε', ON: 'Ενεργό', OFF: 'Ανενεργό', SECONDS: '{{n}} δευτερόλεπτα', SECOND: '1 δευτερόλεπτο',
     PREVIEW_LOADING: 'Φόρτωση προεπισκόπησης…', PREVIEW_SHOW: 'Προβολή λεπτομερειών', PREVIEW_TRAILER: 'Τρέιλερ',
     PREVIEW_SAVE: 'Προσθήκη στη Βιβλιοθήκη μου', PREVIEW_REMOVE: 'Αφαίρεση από τη Βιβλιοθήκη μου',
     PREVIEW_WATCHED: 'Σήμανση ως προβληθέν', PREVIEW_UNWATCHED: 'Σήμανση ως μη προβληθέν', PREVIEW_UNAVAILABLE: 'Η προεπισκόπηση δεν είναι διαθέσιμη. Δοκιμάστε να ανοίξετε τις λεπτομέρειες του τίτλου.',
@@ -201,6 +201,8 @@ Object.assign(I18N.el, {
 const EL_TEXT = new Map(Object.entries({
   // Home, Discover, Search, Calendar
   'Calendar': 'Ημερολόγιο', 'Release calendar': 'Ημερολόγιο κυκλοφοριών', 'Discover': 'Ανακάλυψη', 'Explore catalogs': 'Εξερεύνηση καταλόγων',
+  'Mini-series (complete)': 'Μίνι σειρές (ολοκληρωμένες)', 'Episodes': 'Επεισόδια', 'Up to 6 episodes': 'Έως 6 επεισόδια',
+  'Up to 8 episodes': 'Έως 8 επεισόδια', 'Up to 10 episodes': 'Έως 10 επεισόδια', 'Up to 12 episodes': 'Έως 12 επεισόδια', 'Up to 15 episodes': 'Έως 15 επεισόδια',
   'Popular series': 'Δημοφιλείς σειρές', 'Popular movies': 'Δημοφιλείς ταινίες', 'Top rated series': 'Κορυφαίες σειρές', 'Top rated movies': 'Κορυφαίες ταινίες',
   'View series': 'Προβολή σειράς', 'View movie': 'Προβολή ταινίας', 'Connect your Stremio account': 'Σύνδεση λογαριασμού Stremio',
   'Loading titles…': 'Φόρτωση τίτλων…', 'Loading catalogs…': 'Φόρτωση καταλόγων…', 'Loading…': 'Φόρτωση…', 'Loading streams…': 'Φόρτωση ροών…',
