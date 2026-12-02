@@ -42,6 +42,13 @@ object HomeAssistant {
             .put("app_version", BuildConfig.VERSION_NAME)
         exec.execute { runCatching { fire("stremioffline_activity", data) }.onFailure { android.util.Log.w("HomeAssistant", "activity event failed: ${it.message}") } }
     }
+    /** Sends a stremioffline_media event: play/pause/stop of another app's media session. See [MediaWatcher]. */
+    fun media(data: JSONObject) {
+        if (!runCatching { configured() }.getOrDefault(false)) return
+        data.put("device", Core.cfg.homeAssistantDevice.ifBlank { android.os.Build.MODEL })
+            .put("app_version", BuildConfig.VERSION_NAME)
+        exec.execute { runCatching { fire("stremioffline_media", data) }.onFailure { android.util.Log.w("HomeAssistant", "media event failed: ${it.message}") } }
+    }
     /** Sends one event and returns null on success or the reason it failed. */
     fun fire(event: String, data: JSONObject): String? {
         val url = Core.cfg.homeAssistantUrl ?: return "No server address"

@@ -15,6 +15,13 @@
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 
+    <!-- Activity reporting: see which launchable app (and the home screen) is in front, and read app names. -->
+    <queries>
+        <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
+        <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent>
+        <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/></intent>
+    </queries>
+
     <application
         android:name=".StremiApp"
         android:label="StremiOffline"
@@ -65,6 +72,15 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/playback_paths"/>
         </provider>
+        <service android:name=".MediaWatcher" android:exported="true" android:label="@string/media_watcher_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+        </service>
+        <service android:name=".RemoteWatcher" android:exported="true" android:label="@string/remote_watcher_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/remote_watcher"/>
+        </service>
         <service android:name=".DownloadService" android:exported="false" android:foregroundServiceType="dataSync"/>
     </application>
 </manifest>

@@ -2,6 +2,9 @@ package gr.fletouris.stremioffline
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputEvent
@@ -27,10 +30,38 @@ object ActivityReporter : Application.ActivityLifecycleCallbacks {
     @Volatile private var lastSent = 0L
     @Volatile private var screen = ""
     private var visible = 0
+    /** Package on screen: from [RemoteWatcher] when it runs, otherwise StremiOffline while it is in front. */
+    @Volatile var foregroundApp = ""
+    private val launchable = HashMap<String, Boolean>()
+    private val labels = HashMap<String, String>()
 
-    fun install(app: Application) = app.registerActivityLifecycleCallbacks(this)
+    fun isLaunchable(c: Context, pkg: String): Boolean = synchronized(launchable) {
+        launchable.getOrPut(pkg) {
+            val pm = c.packageManager
+            pm.getLeanbackLaunchIntentForPackage(pkg) != null || pm.getLaunchIntentForPackage(pkg) != null ||
+                pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == pkg
+        }
+    }
 
-    private fun interaction(e: InputEvent, kind: String) {
+    fun label(c: Context, pkg: String): String = synchronized(labels) {
+        labels.getOrPut(pkg) {
+            runCatching { c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))).toString() }.getOrDefault(pkg)
+        }
+    }
+
+    /** Another app (or StremiOffline) came to the front. Reported at once; not proof that someone pressed a key. */
+    fun foreground(c: Context, pkg: String) {
+        if (pkg == foregroundApp) return
+        foregroundApp = pkg
+        runCatching { HomeAssistant.activity(JSONObject().put("kind", "foreground_app").put("app", pkg).put("app_name", label(c, pkg))) }
+    }
+
+    @Volatile private var appCtx: Context? = null
+
+    fun install(app: Application) { appCtx = app; app.registerActivityLifecycleCallbacks(this) }
+
+    /** A key press or touch, from any app ([RemoteWatcher]) or from StremiOffline's own screens. */
+    fun key(e: InputEvent, kind: String) {
         val real = runCatching { e.device?.isVirtual == false }.getOrDefault(true)
         val k = if (real) kind else "virtual_key"
         val now = SystemClock.elapsedRealtime()
@@ -42,7 +73,8 @@ object ActivityReporter : Application.ActivityLifecycleCallbacks {
 
     private fun send(kind: String) = runCatching {
         HomeAssistant.activity(
-            JSONObject().put("kind", kind).put("screen", screen)
+            JSONObject().put("kind", kind).put("screen", screen).put("app", foregroundApp)
+                .put("app_name", appCtx?.let { label(it, foregroundApp) } ?: foregroundApp)
                 .put("app_state", if (visible > 0) "foreground" else "background")
         )
     }
@@ -55,6 +87,7 @@ object ActivityReporter : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityStarted(a: Activity) {
         screen = a.javaClass.simpleName
+        foreground(a, a.packageName)
         if (visible++ == 0) { lastSent = SystemClock.elapsedRealtime(); send("app_opened") }
     }
 
@@ -73,15 +106,15 @@ object ActivityReporter : Application.ActivityLifecycleCallbacks {
     /** Passes everything through unchanged; only notes that the user did something. */
     private class Tap(private val d: Window.Callback) : Window.Callback by d {
         override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) interaction(e, "remote")
+            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) key(e, "remote")
             return d.dispatchKeyEvent(e)
         }
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) interaction(e, "touch")
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) key(e, "touch")
             return d.dispatchTouchEvent(e)
         }
         override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
-            interaction(e, "remote")
+            key(e, "remote")
             return d.dispatchGenericMotionEvent(e)
         }
     }
