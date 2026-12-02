@@ -1442,6 +1442,8 @@ route(/^\/ai$/, async () => {
   const kindOf = (id) => c.kinds.find((k) => k.id === id);
   const modes = [['fallback', 'Automatic', 'Translate when a usable Greek track is unavailable.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
   let mode = c.mode;
+  let gpt = null;
+  let poll = null;
   const draw = () => {
   const restore = navigation.remember($('#app'));
     $('#app').innerHTML = `${pageHeader('AI subtitles', { back: '#/settings' })}<div class="page">
@@ -1455,13 +1457,14 @@ route(/^\/ai$/, async () => {
       <input id="lmodel" class="ta" type="text" autocapitalize="none" value="${esc(c.localModel)}">
       <div class="row-actions"><button class="btn grey" id="ltest">Test local model</button></div>
       <div class="section-title">Providers, in order (max ${MAXP})</div>
-      <div class="set">${Array.from({ length: MAXP }, (_, i) => { const p = list[i]; return p ? `<div class="r slot" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${SIGN.includes(p.kind) ? (p.credId ? `signed in${p.account ? ' as ' + esc(p.account) : ''}` : '⚠ not signed in') : p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel || 'automatic model')}</small></span>
+      <div class="set">${Array.from({ length: MAXP }, (_, i) => { const p = list[i]; return p ? `<div class="r slot" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${SIGN.includes(p.kind) ? (p.needsReauth ? 'Reconnect needed' : p.hasKey ? `signed in${p.account ? ' as ' + esc(p.account) : ''}` : '⚠ not signed in') : p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel || 'automatic model')}</small></span>
+          ${p.kind === 'chatgpt' && p.needsReauth ? `<button class="btn grey" data-a="reconnect" data-i="${i}">Reconnect</button>` : ''}
           <button class="btn grey" aria-label="Move ${esc(p.label)} up" data-a="up" data-i="${i}">▲</button><button class="btn grey" aria-label="Move ${esc(p.label)} down" data-a="down" data-i="${i}">▼</button><button class="btn grey" data-a="test" data-i="${i}">Test</button><button class="btn grey" aria-label="Remove ${esc(p.label)}" data-a="del" data-i="${i}">✕</button></div>` : `<div class="r slot empty"><span class="grow muted">${i + 1}. — empty —</span></div>`; }).join('')}</div>
       <div class="section-title">Add a provider</div>
       <select id="nkind" class="ta">${groups.map(([g, ids]) => `<optgroup label="${g}">${ids.filter(kindOf).map((id) => `<option value="${id}">${esc(kindOf(id).label)}</option>`).join('')}</optgroup>`).join('')}</select>
       <div id="gptrow" style="display:none;margin-top:10px"><button class="btn blue" id="gptbtn">Sign in with ChatGPT</button>
         <div class="muted small" id="gptstat" style="margin-top:6px">Uses your ChatGPT Plus/Pro plan — no API key. A browser tab opens; approve there and come back here.</div>
-        <div id="gptpaste" style="display:none;margin-top:8px"><p class="small muted">If the browser says it can’t open the 127.0.0.1 page, copy the whole address from the browser’s address bar and paste it here.</p><input id="gptaddr" class="ta" type="text" autocapitalize="none" placeholder="Paste the address the browser ended on (http://127.0.0.1:1455/auth/callback?code=…)"><div class="row-actions"><button class="btn grey" id="gptfin">Finish sign-in</button></div></div></div>
+        <div id="gptpaste" style="display:none;margin-top:8px"><p class="small muted">If the browser can’t open the local callback page, copy the full address and paste it here.</p><input id="gptaddr" class="ta" type="url" autocomplete="off" autocapitalize="none" placeholder="Paste the ChatGPT callback address"><div class="row-actions"><button class="btn grey" id="gptfin">Finish sign-in</button></div></div></div>
       <div id="xairow" style="display:none;margin-top:10px"><button class="btn blue" id="xaibtn">Sign in with Grok</button>
         <div class="muted small" id="xaistat" style="margin-top:6px">Uses your SuperGrok / X Premium plan. A page on x.ai opens; type the code shown here, approve, and come back.</div></div>
       <input id="nkey" class="ta" type="password" autocapitalize="none" autocomplete="off" placeholder="API key" style="margin-top:8px">
@@ -1481,16 +1484,29 @@ route(/^\/ai$/, async () => {
   const keep = () => { const v = { u: $('#lurl').value, m: $('#lmodel').value }; return v; };
   const bind = () => {
     const hint = () => { const k = kindOf($('#nkind').value); $('#nhint').innerHTML = SIGN.includes(k.id) ? 'Model is chosen automatically; leave it empty.' : k.id === 'anthropic' ? 'Experimental. Needs a paid API key — a Claude subscription cannot be used here. Get a key at console.anthropic.com' : k.keyUrl ? `Get a key at ${esc(new URL(k.keyUrl).host)}` : 'For an OpenAI-compatible server (leave the key empty if it needs none)'; $('#nmodel').placeholder = k.model ? `Model (default ${k.model})` : 'Model (optional — automatic)'; $('#nurl').placeholder = `Server address (default ${k.baseUrl})`; };
-    let gpt = null; let poll = null;
     const gptOn = () => $('#nkind').value === 'chatgpt';
     const xaiOn = () => $('#nkind').value === 'xaisignin';
     let xai = null; let xpoll = null;
     const showKind = () => { const si = gptOn() || xaiOn(); $('#gptrow').style.display = gptOn() ? '' : 'none'; $('#xairow').style.display = xaiOn() ? '' : 'none'; $('#nkey').style.display = si ? 'none' : ''; $('#nurl').style.display = si ? 'none' : ''; };
     $('#nkind').onchange = () => { hint(); showKind(); }; hint(); showKind();
-    const signedIn = (r) => { gpt = { credId: r.credId, email: r.email }; $('#gptstat').innerHTML = `✓ Signed in${r.email ? ' as ' + esc(r.email) : ''}. Now press Add to list.`; $('#gptpaste').style.display = 'none'; };
-    $('#gptbtn').onclick = async () => {
+    const signedIn = (r) => {
+      const saved = list.filter((p) => p.kind === 'chatgpt' && p.credId === r.credId);
+      if (saved.length) {
+        const v = keep();
+        saved.forEach((p) => Object.assign(p, { account: r.email, needsReauth: false, hasKey: true }));
+        draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m;
+        out('ChatGPT reconnected.');
+      } else {
+        gpt = { credId: r.credId, email: r.email };
+        $('#gptstat').innerHTML = `✓ Signed in${r.email ? ' as ' + esc(r.email) : ''}. Now press Add to list.`;
+        $('#gptpaste').style.display = 'none';
+      }
+    };
+    const startGpt = async (credential) => {
+      $('#nkind').value = 'chatgpt';
+      hint(); showKind();
       try {
-        const r = await api('/api/ai/chatgpt/start', {});
+        const r = await api('/api/ai/chatgpt/start', credential ? { credId: credential } : {});
         $('#gptstat').textContent = 'Approve in the browser tab that opened, then return to this app…';
         if (!r.listening) $('#gptpaste').style.display = '';
         // Offer the paste fallback too in case the browser can't reach the app's page.
@@ -1500,10 +1516,17 @@ route(/^\/ai$/, async () => {
         poll = setInterval(async () => {
           if (!$('#gptstat')) return clearInterval(poll);
           if (Date.now() - t0 > 10 * 60000) { clearInterval(poll); $('#gptstat').textContent = 'Sign-in timed out. Try again.'; return; }
-          try { const st = await api('/api/ai/chatgpt/status', { state: r.state }); if (st.done) { clearInterval(poll); signedIn(st); } else if (st.error) { clearInterval(poll); $('#gptstat').innerHTML = `<span style="color:#ff6b6b">${esc(st.error)}</span>`; } } catch {}
+          try {
+            const st = await api('/api/ai/chatgpt/status', { state: r.state });
+            if (st.waiting) return;
+            clearInterval(poll);
+            if (st.done) signedIn(st);
+            else $('#gptstat').textContent = st.error || 'Sign-in timed out. Try again.';
+          } catch {}
         }, 2000);
       } catch (e) { $('#gptstat').innerHTML = `<span style="color:#ff6b6b">${esc(e.message)}</span>`; }
     };
+    $('#gptbtn').onclick = () => startGpt();
     $('#xaibtn').onclick = async () => {
       try {
         const r = await api('/api/ai/xai/start', {});
@@ -1518,11 +1541,18 @@ route(/^\/ai$/, async () => {
         }, 3000);
       } catch (e) { $('#xaistat').innerHTML = `<span style="color:#ff6b6b">${esc(e.message)}</span>`; }
     };
-    $('#gptfin').onclick = async () => { try { const r = await api('/api/ai/chatgpt/finish', { pasted: $('#gptaddr').value }); if (r.error) $('#gptstat').innerHTML = `<span style="color:#ff6b6b">${esc(r.error)}</span>`; else signedIn(r); } catch (e) { $('#gptstat').textContent = e.message; } };
+    $('#gptfin').onclick = async () => {
+      try {
+        const r = await api('/api/ai/chatgpt/finish', { pasted: $('#gptaddr').value });
+        if (r.done) { clearInterval(poll); signedIn(r); }
+        else $('#gptstat').textContent = r.error || r.note || 'Waiting for ChatGPT…';
+      } catch (e) { $('#gptstat').textContent = e.message; }
+    };
     document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { const v = keep(); mode = b.dataset.mode; draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; }; });
     document.querySelectorAll('[data-a]').forEach((b) => {
       b.onclick = async () => {
         const i = +b.dataset.i; const v = keep();
+        if (b.dataset.a === 'reconnect') { await startGpt(list[i].credId); return; }
         if (b.dataset.a === 'test') {
           const p = list[i]; out('Testing…');
           try { const r = await api('/api/ai/test', { id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, ...(p.credId ? { credId: p.credId } : {}), ...(p.newKey ? { key: p.newKey } : {}) }); out(r.ok ? `✓ ${esc(p.label)} works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
@@ -1549,6 +1579,7 @@ route(/^\/ai$/, async () => {
         if (list.length >= MAXP) { out(`All ${MAXP} slots are used.`); return; }
         const v = keep();
         list.push({ id: '', kind, label: kindOf(kind).label, model: $('#nmodel').value.trim(), baseUrl: '', enabled: true, hasKey: true, keyTail: '', defaultModel: '', credId: gpt.credId, account: gpt.email });
+        gpt = null;
         draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; out(`Added in slot ${list.length} — press Save to keep the list.`);
         return;
       }

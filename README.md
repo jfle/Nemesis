@@ -43,6 +43,8 @@ In **Settings › Account & sources**:
 - **AIOMetadata.** Add your TMDB API key or read access token for TMDB charts, regional streaming-service catalogs and localized title metadata. Set a country code and metadata language. Cinemeta supplies the default catalogs and episode information.
 - **Greek Subtitles.** OpenSubtitles works immediately. Select a provider in **AI subtitles** to enable AI fallback for downloads and online playback. Online Greek tracks can be retimed on the device when a release-matched reference is available. Downloads also check timing against the finished video.
 
+StremiOffline renews a saved ChatGPT session automatically. If OpenAI requires a new sign-in, StremiOffline opens the browser for that account when the app is in the foreground. The renewed account stays in its saved cloud provider slot.
+
 Connect your Stremio account if you want to sync your library and watch history. The app ignores installed Stremio add-ons and old add-on links. Online playback still requires a network connection to your selected providers.
 
 ## Storage layout (shared with the earlier Termux version)

@@ -29,6 +29,15 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private val surfaceColor = Color.rgb(17, 16, 28)
+    @Volatile private var foreground = false
+    private val checkingChatGpt = java.util.concurrent.atomic.AtomicBoolean()
+    private val chatGptHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val chatGptCheck = object : Runnable {
+        override fun run() {
+            renewChatGpt()
+            chatGptHandler.postDelayed(this, 60_000)
+        }
+    }
     private var selectedFile: ValueCallback<Array<Uri>>? = null
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedFile?.onReceiveValue(uri?.let { arrayOf(it) })
@@ -152,10 +161,45 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        foreground = true
         Core.startServer()
         Core.cfg.refreshDir(); Core.library.invalidate()
         web.evaluateJavascript("window.appResume && window.appResume()", null)
         HomeChannel.refresh(this)
+        chatGptHandler.post(chatGptCheck)
+    }
+
+    override fun onPause() {
+        foreground = false
+        chatGptHandler.removeCallbacks(chatGptCheck)
+        super.onPause()
+    }
+
+    private fun renewChatGpt() {
+        val store = Core.ai.store
+        if (store.mode == "off") return
+        val accounts = store.entries.filter { it.enabled && it.kind == "chatgpt" && it.credId.isNotBlank() }
+            .map { it.credId }.distinct()
+        if (accounts.isEmpty() || !checkingChatGpt.compareAndSet(false, true)) return
+        Thread({
+            try {
+                for (id in accounts) {
+                    if (!foreground) break
+                    runCatching { Core.gpt.accessToken(id) }
+                    if (!foreground || store.entries.none { it.enabled && it.kind == "chatgpt" && it.credId == id }) continue
+                    val reconnect = runCatching { Core.gpt.startAutomatic(id) }.getOrNull() ?: continue
+                    if (reconnect.optBoolean("listening")) runOnUiThread {
+                        if (!foreground || isFinishing || isDestroyed) return@runOnUiThread
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(reconnect.getString("url")))) }.onFailure {
+                            android.widget.Toast.makeText(this, el("Reconnect ChatGPT in Settings → AI subtitles."), android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    break
+                }
+            } finally {
+                checkingChatGpt.set(false)
+            }
+        }, "chatgpt-renew").start()
     }
 
     override fun onDestroy() {

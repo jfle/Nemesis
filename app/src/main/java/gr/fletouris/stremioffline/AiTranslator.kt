@@ -71,7 +71,9 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
             val k = AiKinds.all[e.kind] ?: continue
             val key = store.keyOf(e)
             if (!store.usable(e)) continue
-            out += Prov(e.id, e.kind, k.type, e.model.ifBlank { k.model }, e.baseUrl.ifBlank { k.baseUrl }.trimEnd('/'), key, false, e.credId)
+            if (e.kind == "chatgpt" && chatgpt?.summary(e.credId)?.optBoolean("needsReauth") == true) continue
+            val base = if (e.kind == "chatgpt") ChatGptAuth.RESOURCE else e.baseUrl.ifBlank { k.baseUrl }.trimEnd('/')
+            out += Prov(e.id, e.kind, k.type, e.model.ifBlank { k.model }, base, key, false, e.credId)
         }
         return out
     }
@@ -221,11 +223,26 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
 
     private val gptModel = ConcurrentHashMap<String, String>()
 
+    internal fun chatGptReconnected(credential: String) {
+        gptModel.remove(credential)
+        store.entries.filter { it.kind == "chatgpt" && it.credId == credential }.forEach { cool.remove(it.id) }
+    }
+
+    private fun chatGptRequest(client: OkHttpClient, request: Request, credential: String): okhttp3.Response {
+        val auth = chatgpt ?: throw AiError("ChatGPT sign-in is not available")
+        val token = auth.accessToken(credential)
+        fun execute(bearer: String) = client.newCall(request.newBuilder().header("Authorization", "Bearer $bearer").build()).execute()
+        val first = execute(token)
+        if (first.code != 401) return first
+        first.close()
+        return execute(auth.accessToken(credential, rejectedToken = token))
+    }
+
     /** Models the signed-in plan can use; picks a small fast one when none is chosen. */
     fun chatgptModels(p: Prov): List<String> {
-        val auth = chatgpt ?: throw AiError("ChatGPT sign-in is not available")
-        val client = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
-        client.newCall(Request.Builder().url("${p.baseUrl}/models").header("Authorization", "Bearer ${auth.accessToken(p.cred)}").build()).execute().use { r ->
+        val client = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
+        val request = Request.Builder().url("${ChatGptAuth.RESOURCE}/models").build()
+        chatGptRequest(client, request, p.cred).use { r ->
             val text = r.body?.string().orEmpty()
             if (!r.isSuccessful) throw AiError("HTTP ${r.code}: ${text.take(200)}", r.code, text)
             val j = JSONObject(text)
@@ -236,25 +253,22 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
     }
 
     private fun chatChatgpt(p: Prov, system: String, user: String, keys: List<String>): String {
-        val auth = chatgpt ?: throw AiError("ChatGPT sign-in is not available")
         val model = p.model.ifBlank { gptModel.getOrPut(p.cred) { chatgptModels(p).let { l -> l.firstOrNull { Regex("mini|luna|flash", RegexOption.IGNORE_CASE).containsMatchIn(it) } ?: l.firstOrNull() } ?: throw AiError("No model available on this ChatGPT plan") } }
         val body = JSONObject().put("model", model).put("instructions", system).put("store", false).put("stream", true)
             .put("input", JSONArray().put(JSONObject().put("type", "message").put("role", "user").put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", user)))))
             .put("reasoning", JSONObject().put("effort", "low"))
         if (keys.isNotEmpty()) body.put("text", JSONObject().put("format", JSONObject().put("type", "json_schema").put("name", "subtitle_translations").put("strict", true).put("schema", schema(keys))))
+        val client = http.newBuilder().callTimeout(300, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS).followRedirects(false).build()
         var attempt = 0
         while (attempt < 6) {
-            val token = auth.accessToken(p.cred)
-            val client = http.newBuilder().callTimeout(300, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS).build()
-            val req = Request.Builder().url("${p.baseUrl}/responses").header("Authorization", "Bearer $token").header("Accept", "text/event-stream")
+            val req = Request.Builder().url("${ChatGptAuth.RESOURCE}/responses").header("Accept", "text/event-stream")
                 .post(body.toString().toRequestBody(JSON)).build()
             try {
-                client.newCall(req).execute().use { r ->
+                chatGptRequest(client, req, p.cred).use { r ->
                     if (r.isSuccessful) return readResponsesStream(r.body!!.source())
                     val text = r.body?.string().orEmpty()
                     when {
-                        r.code == 401 && attempt == 0 -> { auth.accessToken(p.cred, force = true) }
-                        Regex("usage_limit|subscription_sharing").containsMatchIn(text) -> throw AiError("Your ChatGPT plan usage limit for this app is reached. Raise the limit in ChatGPT settings or try later.", 429, text)
+                        r.code == 429 && text.contains("usage_limit") -> throw AiError("Your ChatGPT plan usage limit for this app is reached. Check ChatGPT settings or try later.", 429, text)
                         r.code == 400 && Regex("reasoning", RegexOption.IGNORE_CASE).containsMatchIn(text) && body.has("reasoning") -> body.remove("reasoning")
                         r.code == 400 && Regex("text\\.format|json_schema|response_format", RegexOption.IGNORE_CASE).containsMatchIn(text) && body.has("text") -> body.remove("text")
                         (r.code == 429 || r.code >= 500) && attempt < 5 -> Thread.sleep(minOf(30_000L, 2000L shl attempt))
@@ -404,7 +418,10 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
                 last = e
                 // the local server stopped answering (not just a bad answer): offline for the rest of the session check
                 if (p.local && e is java.io.IOException) markLocalDown("stopped answering (${e.javaClass.simpleName})")
-                if (!(p.local && e is AiError && e.message?.startsWith("Local model") == true)) cool[p.id] = System.currentTimeMillis() + coolMs
+                val reconnect = e is ChatGptAuth.AuthError && e.fatal
+                if (!reconnect && !(p.local && e is AiError && e.message?.startsWith("Local model") == true)) {
+                    cool[p.id] = System.currentTimeMillis() + coolMs
+                }
                 synchronized(errors) { if (errors.size < 20) errors += "${p.label}: ${e.message}" }
             }
         }

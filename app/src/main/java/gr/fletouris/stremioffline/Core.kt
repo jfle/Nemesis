@@ -43,9 +43,10 @@ object Core {
         val aiStore = AiStore(File(app.filesDir, "ai-providers.json"))
         gpt = ChatGptAuth(File(app.filesDir, "ai-creds"), client.http)
         xai = XaiAuth(File(app.filesDir, "ai-creds"), client.http)
-        aiStore.describe = { id -> (gpt.summary(id) ?: xai.summary(id))?.optString("email")?.takeIf { it.isNotEmpty() } }
+        aiStore.describe = { entry -> if (entry.kind == "chatgpt") gpt.summary(entry.credId) else xai.summary(entry.credId) }
         ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai), library,
             File(app.cacheDir, "ai-subtitles")) { dl.notice(it) }.also { dl.ai = it }
+        gpt.onReauthorized = ai.translator::chatGptReconnected
         browse = Browse(cfg, client, library, cands, dl)
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
         account = StremioAccount(cfg, client)

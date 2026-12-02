@@ -84,7 +84,7 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
 
     fun keyOf(e: Entry): String = unseal(e.sealedKey)
     /** Shows who is signed in for sign-in providers (set by Core). */
-    @Volatile var describe: (String) -> String? = { null }
+    @Volatile var describe: (Entry) -> JSONObject? = { null }
     fun usable(e: Entry): Boolean = e.enabled && (e.kind == "custom" || (e.kind in AiKinds.SIGNIN && e.credId.isNotEmpty()) || keyOf(e).isNotEmpty())
     fun hasAnyProvider(): Boolean = localUrl.isNotBlank() || entries.any { usable(it) }
 
@@ -107,8 +107,11 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         .put("providers", JSONArray(entries.map { e ->
             val k = keyOf(e)
             val kind = AiKinds.all[e.kind]!!
+            val connection = if (e.kind in AiKinds.SIGNIN && e.credId.isNotBlank()) describe(e) else null
             JSONObject().put("id", e.id).put("kind", e.kind).put("label", kind.label).put("model", e.model).put("baseUrl", e.baseUrl).put("enabled", e.enabled)
-                .put("hasKey", k.isNotEmpty() || e.credId.isNotEmpty()).put("keyTail", if (k.length >= 4) k.takeLast(4) else "").put("credId", e.credId).put("account", describe(e.credId) ?: JSONObject.NULL)
+                .put("hasKey", k.isNotEmpty() || connection != null).put("keyTail", if (k.length >= 4) k.takeLast(4) else "").put("credId", e.credId)
+                .put("account", connection?.str("email") ?: JSONObject.NULL)
+                .put("needsReauth", connection?.optBoolean("needsReauth") == true)
                 .put("defaultModel", kind.model).put("defaultBaseUrl", kind.baseUrl)
         }))
         .put("kinds", JSONArray(AiKinds.all.map { (id, k) -> JSONObject().put("id", id).put("label", k.label).put("model", k.model).put("baseUrl", k.baseUrl).put("keyUrl", k.keyUrl) }))
