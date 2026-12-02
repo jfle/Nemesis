@@ -192,7 +192,8 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
                     v = SyncVerdict(prev.optString("status"), prev.optDouble("a", 1.0), prev.optLong("b"), max(v.conf, prev.optDouble("conf", 0.0)),
                         prev.str("reference"), prev.optString("note"))
                         .copy(status = "kept:" + prev.optString("status"))
-                val source = if (f.name.substringAfter("$base.$code.").startsWith("ai")) "ai" else prev?.str("source") ?: "addon"
+                val source = if (f.name.substringAfter("$base.$code.").startsWith("ai")) "ai"
+                    else prev?.str("source") ?: meta.optJSONObject(f.name)?.str("source") ?: "addon"
                 entries += Entry(f, cues, v, source, i, partial)
             }
             if (entries.isEmpty()) continue

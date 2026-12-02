@@ -26,6 +26,7 @@ import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
+import java.io.File
 import java.util.Locale
 
 /** VLC engine for saved video and direct URLs. Both built-in engines write to the same resume store. */
@@ -47,7 +48,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     private lateinit var introCtl: IntroController
     private var onlineSubtitles: OnlineSubtitlePicker? = null
     private var casting: CastPlayback? = null
-    private val attachedSubtitles = mutableSetOf<java.io.File>()
+    private val attachedSubtitles = mutableMapOf<File, Int>()
     private var selectedAddonSubtitle: java.io.File? = null
     private var selectedAddonLanguage: String? = null
     private var playbackReady = false
@@ -100,7 +101,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             return
         }
 
-        onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) }
+        onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) } ?: local?.let { OnlineSubtitlePicker(this, id, it) }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -206,6 +207,7 @@ class VlcPlayerActivity : AppCompatActivity() {
                 // Hardware decoding: fast HEVC and clean frames after a seek (VLC falls back to software by itself).
                 media.setHWDecoderEnabled(true, false)
                 media.addOption(":no-avcodec-corrupted")
+                if (local != null) media.addOption(":no-sub-autodetect-file")
                 media.addOption(":audio-language=${AudioLanguages.allowed(Core.cfg.audioLanguage).joinToString(",")}")
                 media.addOption(":sub-language=${Core.cfg.subtitleLangs.joinToString(",")}")
                 for ((name, value) in PlaybackLauncher.headers(online)) {
@@ -213,9 +215,6 @@ class VlcPlayerActivity : AppCompatActivity() {
                         "user-agent" -> media.addOption(":http-user-agent=$value")
                         "referer" -> media.addOption(":http-referrer=$value")
                     }
-                }
-                local?.subs?.forEach { subtitle ->
-                    media.addSlave(IMedia.Slave(IMedia.Slave.Type.Subtitle, 4, Uri.fromFile(subtitle.file).toString()))
                 }
                 controller.media = media
             } finally {
@@ -245,7 +244,9 @@ class VlcPlayerActivity : AppCompatActivity() {
                             OnlinePlayback.remember(online)
                         }
                         ui.setPlaying(play, true)
+                        val firstStart = !playbackReady
                         playbackReady = true
+                        if (firstStart) local?.subs?.firstOrNull()?.let { attachSubtitleFile(controller, it.file, it.lang, false) }
                         pendingSubtitle?.let { (file, track) -> attachSubtitle(controller, file, track, false) }
                         pendingSubtitle = null
                         if (resume > 0 && controller.isSeekable) {
@@ -278,7 +279,7 @@ class VlcPlayerActivity : AppCompatActivity() {
                 }
             }
             controller.play()
-            if (Core.cfg.autoOnlineSubs) onlineSubtitles?.selectPreferred { file, track ->
+            if (online != null && Core.cfg.autoOnlineSubs) onlineSubtitles?.selectPreferred { file, track ->
                 attachSubtitle(controller, file, track, false)
             }
             handler.post(ticker)
@@ -339,43 +340,72 @@ class VlcPlayerActivity : AppCompatActivity() {
     private fun tracks(audio: Boolean) {
         val current = player ?: return
         val choices = (if (audio) current.audioTracks else current.spuTracks).orEmpty()
-        val picker = if (audio) null else onlineSubtitles
-        if (choices.isEmpty() && picker == null) {
-            Toast.makeText(this, if (audio) "No audio tracks available" else "No subtitles available", Toast.LENGTH_SHORT).show()
+        if (!audio) {
+            showSubtitleMenu(this, buildList {
+                onlineSubtitles?.let { picker -> add("Find subtitles" to {
+                    pendingSubtitle = null
+                    picker.show { file, track -> attachSubtitle(current, file, track, true) }
+                }) }
+                add(StreamSubSync.MENU_LABEL to { subSync.now() })
+                add("Subtitle timing" to ::subtitleTiming)
+                val local = if (key == null) Core.library.find(id) else null
+                val saved = local?.subs.orEmpty()
+                for (sub in saved) {
+                    val prefix = if (selectedAddonSubtitle == sub.file) "✓ " else ""
+                    add((prefix + subtitleLanguage(sub.lang) + " · ${sub.n}") to {
+                        onlineSubtitles?.cancelAutomatic()
+                        attachSubtitleFile(current, sub.file, sub.lang, true)
+                    })
+                }
+                for (track in choices.filter { it.id >= 0 && it.id !in attachedSubtitles.filterKeys { file -> saved.any { it.file == file } }.values }) {
+                    add((if (track.id == current.spuTrack) "✓ ${track.name}" else track.name) to { selectNativeSubtitle(current, track.id) })
+                }
+                add("Off" to { selectNativeSubtitle(current, -1) })
+            })
             return
         }
-        val selected = if (audio) current.audioTrack else current.spuTrack
-        val dialog = AlertDialog.Builder(this).setTitle(if (audio) "Audio tracks" else "Subtitles")
-            .setSingleChoiceItems(elAll(choices.map { it.name }.toTypedArray()), choices.indexOfFirst { it.id == selected }) { dialog, index ->
-                if (audio) current.setAudioTrack(choices[index].id)
-                else {
-                    onlineSubtitles?.cancelAutomatic()
-                    pendingSubtitle = null
-                    current.setSpuTrack(choices[index].id)
-                    selectedAddonSubtitle = null
-                    selectedAddonLanguage = null
-                }
-                dialog.dismiss()
-            }.setNegativeButton(el("Close"), null)
-        if (picker != null) dialog.setNeutralButton(el("Online subtitles")) { _, _ ->
-            pendingSubtitle = null
-            picker.show { file, track -> attachSubtitle(current, file, track, true) }
+        if (choices.isEmpty()) {
+            Toast.makeText(this, "No audio tracks available", Toast.LENGTH_SHORT).show()
+            return
         }
-        if (choices.isEmpty() && picker != null) dialog.setMessage(el("Choose an online subtitle track."))
-        dialog.show()
+        AlertDialog.Builder(this).setTitle("Audio tracks")
+            .setSingleChoiceItems(elAll(choices.map { it.name }.toTypedArray()), choices.indexOfFirst { it.id == current.audioTrack }) { dialog, index ->
+                current.setAudioTrack(choices[index].id)
+                dialog.dismiss()
+            }.setNegativeButton(el("Close"), null).show()
     }
+
+    private fun selectNativeSubtitle(current: MediaPlayer, track: Int) {
+        onlineSubtitles?.cancelAutomatic()
+        pendingSubtitle = null
+        current.setSpuTrack(track)
+        val file = attachedSubtitles.entries.firstOrNull { it.value == track }?.key
+        selectedAddonSubtitle = file
+        selectedAddonLanguage = file?.let { attachedLanguages[it] }
+        if (file != null) subSync.watch(file) else subSync.clear()
+    }
+
+    private val attachedLanguages = mutableMapOf<File, String>()
 
     private fun attachSubtitle(current: MediaPlayer, file: java.io.File, track: Subtitles.OnlineTrack, manual: Boolean) {
         if (!playbackReady && !manual) {
             pendingSubtitle = file to track
             return
         }
-        if (file in attachedSubtitles) {
-            if (manual) tracks(false)
-        } else if (current.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(file), true)) {
-            attachedSubtitles += file
+        attachSubtitleFile(current, file, track.lang, manual)
+    }
+
+    private fun attachSubtitleFile(current: MediaPlayer, file: File, lang: String, manual: Boolean) {
+        val known = attachedSubtitles[file]
+        val before = current.spuTrack
+        val loaded = if (known == null) current.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(file), true)
+            else current.setSpuTrack(known)
+        if (loaded) {
+            val after = current.spuTrack
+            if (after >= 0 && after != before) attachedSubtitles[file] = after
+            attachedLanguages[file] = lang
             selectedAddonSubtitle = file
-            selectedAddonLanguage = track.lang
+            selectedAddonLanguage = lang
             subSync.watch(file)
             if (manual) Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
         } else if (manual) {
@@ -416,11 +446,13 @@ class VlcPlayerActivity : AppCompatActivity() {
     }
     private fun playbackMenu() {
         val options = listOf("Playback speed", "Picture fit", "Switch player", "Subtitle timing") +
-            (if (key != null) listOf("Choose another stream") else emptyList()) + StreamSubSync.MENU_LABEL
+            (if (key != null) listOf("Choose another stream") else emptyList()) + StreamSubSync.MENU_LABEL +
+            (if (U.parseId(id).isEpisode) listOf(IntroController.MENU_LABEL) else emptyList())
         AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, index ->
             if (options[index] == StreamSubSync.MENU_LABEL) { subSync.now(); return@setItems }
+            if (options[index] == IntroController.MENU_LABEL) { introCtl.showOpeningOptions(this); return@setItems }
             if (index == 3) { subtitleTiming(); return@setItems }
-            if (index == 4) {
+            if (options[index] == "Choose another stream") {
                 key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }
                 return@setItems
             }

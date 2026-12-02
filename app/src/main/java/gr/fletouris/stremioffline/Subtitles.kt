@@ -25,39 +25,49 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         val verified get() = hash || score >= 40
     }
 
-    data class OnlineTrack(val match: Match, val source: String, val rank: Int, val reference: Match? = null, val ai: Boolean = false) {
+    data class OnlineTrack(
+        val match: Match, val source: String, val rank: Int, val reference: Match? = null, val ai: Boolean = false,
+        val localSource: File? = null, val embeddedTrack: Int? = null,
+    ) {
         val lang get() = match.lang
     }
-    data class OnlineResult(val tracks: List<OnlineTrack>, val failed: Boolean)
+    data class OnlineResult(val tracks: List<OnlineTrack>, val translations: List<OnlineTrack>, val failed: Boolean)
 
-    fun matches(type: String, id: String, filename: String?, hash: String?, size: Long): List<Match> {
+    fun matches(type: String, id: String, filename: String?, hash: String?, size: Long, includeCatalog: Boolean = false): List<Match> {
         val release = Release.parse(filename)
         val validHash = hash?.takeIf(OS_HASH::matches)
-        val rows = client.subtitles(OPENSUBTITLES, type, id, filename, validHash, size, timeoutMs = 7_000)
-        return rows.mapNotNull { item ->
-            val url = item.str("url") ?: return@mapNotNull null
-            if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return@mapNotNull null
+        val matched = runCatching { client.subtitles(OPENSUBTITLES, type, id, filename, validHash, size, timeoutMs = 7_000) }
+        val extras = if (includeCatalog && (filename != null || validHash != null)) runCatching { catalog(type, id) } else null
+        if (matched.isFailure && extras?.isSuccess != true) throw matched.exceptionOrNull()!!
+        fun parse(item: JSONObject, hashQuery: Boolean): Match? {
+            val url = item.str("url") ?: return null
+            if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return null
             val subName = item.optString("subtitleFileName")
             val name = listOf(item.optString("movieReleaseName"), subName).filter(String::isNotBlank).joinToString(" ")
-            if (INCOMPLETE.containsMatchIn(subName.ifBlank { item.optString("movieReleaseName") })) return@mapNotNull null
+            if (INCOMPLETE.containsMatchIn(subName.ifBlank { item.optString("movieReleaseName") })) return null
             val lang = AudioLanguages.code(item.optString("lang"))
-            if (lang == "und") return@mapNotNull null
+            if (lang == "und") return null
             val fps = item.optInt("fpsMilli").takeIf { it > 0 }?.let { it / 1000.0 }
-            val hashMatch = validHash != null && size > 0 && item.optString("m") == "h"
-            Match(url, lang, name, fps, hashMatch, ReleaseMatch.score(release, Release.parse(name), fps, hashMatch))
-        }.distinctBy { it.url to it.lang }.sortedWith(compareByDescending<Match> { it.hash }.thenByDescending { it.score })
+            val hashMatch = hashQuery && validHash != null && size > 0 && item.optString("m") == "h"
+            return Match(url, lang, name, fps, hashMatch, ReleaseMatch.score(release, Release.parse(name), fps, hashMatch))
+        }
+        return (matched.getOrDefault(emptyList()).mapNotNull { parse(it, true) } +
+            extras?.getOrDefault(emptyList()).orEmpty().mapNotNull { parse(it, false) })
+            .distinctBy { it.url to it.lang }.sortedWith(compareByDescending<Match> { it.hash }.thenByDescending { it.score })
     }
 
-    fun onlineTracks(stream: JSONObject): OnlineResult {
+    fun onlineTracks(stream: JSONObject, downloaded: File? = null): OnlineResult {
         val type = stream.getString("type")
         val id = stream.getString("stremioId")
-        if (type !in setOf("movie", "series")) return OnlineResult(emptyList(), false)
+        if (type !in setOf("movie", "series")) return OnlineResult(emptyList(), emptyList(), false)
         val filename = stream.str("filename") ?: stream.str("label")?.lineSequence()?.firstOrNull()
-        val matches = runCatching { matches(type, id, filename, stream.str("videoHash"), stream.optLong("videoSize")) }
+        val hash = downloaded?.let { runCatching { OsHash.of(it) }.getOrNull() } ?: stream.str("videoHash")
+        val matches = runCatching { matches(type, id, filename, hash, downloaded?.length() ?: stream.optLong("videoSize"), includeCatalog = true) }
         val candidates = matches.getOrDefault(emptyList())
         val ai = Core.ai
         val target = ai.targetLang()
-        val translationSource = translationSources(candidates, target).firstOrNull()
+        val sources = translationSources(candidates, target)
+        val translationSource = sources.firstOrNull()
         val reference = translationSource?.takeIf { it.verified }
         val preferred = cfg.subtitleLangs.toList()
         val native = candidates.groupBy { it.lang }.values.flatMap { entries ->
@@ -69,22 +79,50 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                 }
             }
         }
-        val aiTrack = if (ai.autoFallback() && translationSource != null && target in preferred) {
-            OnlineTrack(translationSource.copy(lang = target), "AI translation",
-                if (translationSource.verified) 2 else 4, translationSource, ai = true)
-        } else null
+        val translations = if (ai.store.mode != "off" && ai.store.hasAnyProvider()) {
+            val local = downloaded?.let { Core.library.find(id) }?.takeIf { it.video == downloaded }
+            val saved = local?.let { savedTranslationOptions(it, target) }.orEmpty()
+            saved + translationOptions(sources, target)
+        } else emptyList()
+        val aiTrack = translations.firstOrNull()?.takeIf { downloaded == null && ai.autoFallback() && target in preferred }
         val tracks = (native + listOfNotNull(aiTrack)).sortedWith(compareBy(
             { preferred.indexOf(it.lang).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }, { it.rank }, { -it.match.score }
         )).take(100)
-        return OnlineResult(tracks, matches.isFailure)
+        return OnlineResult(tracks, translations, matches.isFailure)
     }
 
-    fun saveOnlineTrack(track: OnlineTrack, dir: File, verifiedOnly: Boolean = false): File {
+    fun saveTrackForDownload(video: File, track: OnlineTrack, cached: File): File {
+        require(video.isFile && U.isInside(Core.library.root, video)) { "This download is no longer available." }
+        val text = cached.readText()
+        val saved = Core.library.saveSubtitle(video, track.lang, text, if (track.ai) "ai" else "OpenSubtitles")
+        cached.delete()
+        return saved
+    }
+
+    private fun savedTranslationOptions(local: Library.Local, target: String): List<OnlineTrack> {
+        fun track(file: File, lang: String, label: String, embedded: Int? = null): OnlineTrack {
+            val match = Match(file.toURI().toString(), lang, label, null, false, 40)
+            return OnlineTrack(match.copy(lang = target), "AI translation", 2, match, true, file, embedded)
+        }
+        val sidecars = local.subs.filter { it.lang != target && it.file.isFile && U.isInside(local.video.parentFile!!, it.file) }
+            .map { track(it.file, it.lang, it.file.name) }
+        val embedded = runCatching { if (Mkv.isMkv(local.video)) Mkv.read(local.video, withCues = false)?.textTracks else null }.getOrNull()
+            .orEmpty().filter { !it.forced && U.normLang(it.lang.substringBefore('-')) != target }
+            .map { track(local.video, U.normLang(it.lang.substringBefore('-')), it.name ?: "Embedded track ${it.number}", it.number) }
+        return sidecars + embedded
+    }
+
+    fun saveOnlineTrack(track: OnlineTrack, dir: File, verifiedOnly: Boolean = false, fresh: Boolean = false): File {
         var cues: List<Cue>
         if (track.ai) {
             val ref = requireNotNull(track.reference)
-            cues = usableCues(ref, 30) ?: throw IllegalArgumentException("The source subtitle could not be loaded.")
-            cues = Core.ai.translateOnline(cues, track.lang)
+            val source = track.localSource
+            val raw = if (source == null) usableCues(ref, 5)
+                else if (track.embeddedTrack != null) Mkv.read(source)?.textTracks?.firstOrNull { it.number == track.embeddedTrack }?.cues
+                else source.inputStream().use(::readBounded).let { SubText.parse(decode(it, ref.lang).first) }
+            cues = raw?.takeIf { it.size >= 5 && SubText.translationProgress(it) == null }
+                ?: throw IllegalArgumentException("The source subtitle could not be loaded.")
+            cues = Core.ai.translateOnline(cues, track.lang, fresh)
         } else {
             cues = usableCues(track.match) ?: throw IllegalArgumentException("This subtitle could not be loaded.")
             if (!track.match.verified && track.reference != null) {
@@ -255,6 +293,11 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     }
 
     companion object {
+        internal fun translationOptions(sources: List<Match>, target: String): List<OnlineTrack> =
+            sources.distinctBy { it.url }.take(12).map { source ->
+                OnlineTrack(source.copy(lang = target), "AI translation", if (source.verified) 2 else 4, source, ai = true)
+            }
+
         const val OPENSUBTITLES = "https://opensubtitles-v3.strem.io/manifest.json"
         private val OS_HASH = Regex("[0-9a-f]{16}", RegexOption.IGNORE_CASE)
         private val INCOMPLETE = Regex("""(?:^|[. _-])(?:forced|(?:cd|disc)[ ._-]*[12])(?:$|[. _-])""", RegexOption.IGNORE_CASE)

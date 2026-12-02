@@ -48,7 +48,7 @@ internal class ClaudeSubtitleExchange(
         val fingerprint = U.readJson(receipt(id))?.takeIf { it.optString("video") == version }?.str("timing")
         val translation = validateTranslation(subs.decode(input, "ell").first, fingerprint)
         require(video.isFile && version(video) == version) { "This download changed. Export its subtitle again." }
-        return writeTranslation(video, translation).also { library.invalidate() }
+        return library.saveSubtitle(video, "ell", translation, "Claude")
     }
 
     private fun videoFor(id: String): Library.Local {
@@ -105,7 +105,7 @@ internal class ClaudeSubtitleExchange(
             return SubText.toSrt(cues)
         }
 
-        fun writeTranslation(video: File, text: String): File {
+        fun writeTranslation(video: File, text: String, lang: String = "ell"): File {
             val folder = video.parentFile ?: throw IOException("The download folder is unavailable.")
             val temp = Files.createTempFile(folder.toPath(), ".claude-subtitle-", ".tmp")
             try {
@@ -113,8 +113,10 @@ internal class ClaudeSubtitleExchange(
                 val base = video.nameWithoutExtension
                 var index = 1
                 while (true) {
-                    val suffix = if (index == 1) ".el.srt" else ".el.$index.srt"
+                    val code = U.lang2(lang)
+                    val suffix = if (index == 1) ".$code.srt" else ".$code.$index.srt"
                     val target = File(folder, "$base$suffix")
+                    if (target.isFile && runCatching { target.readText() == text }.getOrDefault(false)) return target
                     try {
                         Files.move(temp, target.toPath())
                         return target

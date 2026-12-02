@@ -24,6 +24,17 @@ class Library(private val cfg: Config, private val client: AddonClient) {
 
     @Synchronized fun invalidate() { cache = null }
 
+    @Synchronized fun saveSubtitle(video: File, lang: String, text: String, source: String): File {
+        val saved = ClaudeSubtitleExchange.writeTranslation(video, text, lang)
+        val dir = saved.parentFile!!
+        val base = video.nameWithoutExtension
+        val meta = SubMeta.read(dir, base)
+        meta.put(saved.name, (meta.optJSONObject(saved.name) ?: JSONObject()).put("source", source))
+        SubMeta.write(dir, base, meta)
+        invalidate()
+        return saved
+    }
+
     private fun info(dir: File) = U.readJson(File(dir, "info.json"))
     private fun writeInfo(dir: File, j: JSONObject) = U.writeAtomic(File(dir, "info.json"), j.toString(2))
 

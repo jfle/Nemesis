@@ -19,7 +19,7 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
 
     fun targetLang(): String = cfg.subtitleLangs.firstOrNull { it != "eng" && it in AiKinds.languages } ?: "ell"
 
-    fun translateOnline(cues: List<Cue>, code: String): List<Cue> {
+    fun translateOnline(cues: List<Cue>, code: String, fresh: Boolean = false): List<Cue> {
         val language = AiKinds.languages[code] ?: throw IllegalArgumentException("This subtitle language is unavailable.")
         val key = OnlinePlayback.sourceKey("$code:\n${SubText.toSrt(cues)}")
         val file = File(cache, "$key.srt")
@@ -28,7 +28,7 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
         val task = online.computeIfAbsent(key) {
             mine = true
             FutureTask {
-                file.takeIf { it.isFile && it.lastModified() >= expiry }?.let {
+                file.takeIf { !fresh && it.isFile && it.lastModified() >= expiry }?.let {
                     runCatching { SubText.parse(it.readText()) }.getOrNull()?.takeIf { it.size == cues.size }
                 } ?: translator.translate(cues, language).let { translated ->
                     if (translated.failed != 0) throw IllegalArgumentException(incomplete(translated.failed, cues.size))

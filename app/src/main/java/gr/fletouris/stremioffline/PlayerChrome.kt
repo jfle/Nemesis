@@ -23,11 +23,23 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import java.util.Date
 import java.util.Locale
 
 /** Interface text in the language chosen in Settings (English or Greek). */
 internal fun tr(en: String, el: String): String = if (Core.cfg.uiLanguage == "el") el else en
+internal fun subtitleLanguage(lang: String?): String = when (AudioLanguages.code(lang)) {
+    "ell" -> tr("Greek", "Ελληνικά")
+    "eng" -> tr("English", "Αγγλικά")
+    else -> AudioLanguages.display(lang)
+}
+
+internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> Unit>>) {
+    AlertDialog.Builder(context).setTitle(el("Subtitles"))
+        .setItems(items.map { el(it.first) }.toTypedArray()) { _, index -> items[index].second() }
+        .setNegativeButton(el("Close"), null).show()
+}
 
 internal const val STREMIO_ACCENT = 0xFF7B5BF5.toInt()
 
@@ -343,6 +355,13 @@ private val EL_PLAYER = mapOf(
     "White" to "Λευκό", "Yellow" to "Κίτρινο", "Cyan" to "Κυανό", "Green" to "Πράσινο", "Magenta" to "Ματζέντα", "None" to "Κανένα",
     "Semi-transparent" to "Ημιδιαφανές", "Black" to "Μαύρο", "Shadow" to "Σκιά", "Later +0.5 s" to "Αργότερα +0,5 δ", "Earlier −0.5 s" to "Νωρίτερα −0,5 δ",
     "Online subtitles" to "Διαδικτυακοί υπότιτλοι", "Looking for subtitles…" to "Αναζήτηση υποτίτλων…",
+    "Find subtitles" to "Εύρεση υποτίτλων", "Translate a source subtitle" to "Μετάφραση υποτίτλου πηγής",
+    "AI translation" to "Μετάφραση AI", "Use saved translation" to "Χρήση αποθηκευμένης μετάφρασης", "Translate again" to "Επανάληψη μετάφρασης",
+    "File match" to "Αντιστοιχεί στο αρχείο", "Refresh" to "Ανανέωση", "Subtitle unavailable" to "Ο υπότιτλος δεν είναι διαθέσιμος",
+    "Choose another" to "Επιλογή άλλου", "Back" to "Πίσω", "Subtitles inside the video" to "Ενσωματωμένοι υπότιτλοι",
+    "Sync subtitles with video" to "Συγχρονισμός υποτίτλων με το βίντεο",
+    "Opening titles" to "Τίτλοι αρχής", "Opening titles detected" to "Εντοπίστηκαν τίτλοι αρχής",
+    "Skip automatically" to "Αυτόματη παράλειψη", "Show Skip intro button" to "Εμφάνιση παράλειψης εισαγωγής",
     "No subtitles found" to "Δεν βρέθηκαν υπότιτλοι", "Subtitle selected" to "Επιλέχθηκε υπότιτλος", "Open with" to "Άνοιγμα με",
     "External player" to "Εξωτερικό πρόγραμμα", "Use Media3" to "Χρήση Media3", "Fit" to "Προσαρμογή", "Fill" to "Γέμισμα", "Zoom" to "Μεγέθυνση", "Stretch" to "Τέντωμα",
     "Sync subtitles with the sound" to "Συγχρονισμός υποτίτλων με τον ήχο", "Choose online subtitles" to "Επιλογή διαδικτυακών υποτίτλων",

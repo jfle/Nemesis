@@ -1,6 +1,9 @@
 package gr.fletouris.stremioffline
 
 import android.os.SystemClock
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONObject
 
 /**
  * Drives the recap and opening skip for one player screen. The screen supplies the position, a seek, and a button;
@@ -35,18 +38,32 @@ class IntroController(
     fun creditsStart(): Long = credits
 
     fun load(id: String) {
-        val g = ++generation
-        this.id = id; refreshed = false; refreshTries = 0; nextRefresh = 0
+        generation++
+        this.id = id
+        refreshed = !U.parseId(id).isEpisode; refreshTries = 0; nextRefresh = 0; lastLive = 0
         seg = null; recap = null; credits = 0; done.clear(); undoUntil = 0; reset()
-        if (Core.cfg.introSkip == "off" || !U.parseId(id).isEpisode) return
-        Thread {
-            val s = runCatching { Core.intros.known(id) ?: Core.intros.lookupOnline(id) }.getOrNull()
-            if (g == generation) pull(id, s)
-            android.util.Log.d("IntroSkip", "$id: loaded -> opening ${describe(seg)}, recap ${describe(recap)}, credits ${if (credits > 0) "${credits / 1000}s" else "-"}")
-        }.start()
+        if (Core.cfg.introSkip != "off" && !refreshed) pull(id, Core.intros.known(id))
     }
 
-    private fun describe(s: IntroSkip.Seg?) = s?.let { "${it.start / 1000}s-${it.end / 1000}s ${it.src}" } ?: "-"
+    fun showOpeningOptions(activity: AppCompatActivity) {
+        val modes = listOf("auto", "button", "off")
+        val labels = arrayOf(el("Skip automatically"), el("Show Skip intro button"), el("Off"))
+        val title = if (seg == null) el("Opening titles") else el("Opening titles detected")
+        val dialog = AlertDialog.Builder(activity).setTitle(title)
+            .setSingleChoiceItems(labels, modes.indexOf(Core.cfg.introSkip)) { popup, index ->
+                val changed = modes[index] != Core.cfg.introSkip
+                Core.cfg.update(JSONObject().put("introSkip", modes[index]))
+                if (changed) load(id)
+                popup.dismiss()
+            }.setNegativeButton(el("Close"), null)
+        val opening = seg
+        if (opening != null && inSegment(opening, position(), duration())) {
+            dialog.setNeutralButton(el("Skip intro")) { _, _ ->
+                if (inSegment(opening, position(), duration())) { done += "opening"; seek(opening.end); reset() }
+            }
+        }
+        dialog.show()
+    }
 
     /** Takes what is stored for this episode (the lookups write there) into the live state. */
     private fun pull(cur: String, found: IntroSkip.Seg?) {
@@ -107,7 +124,7 @@ class IntroController(
         if (state == 2 && now > undoUntil) reset()
         var active: Pair<String, IntroSkip.Seg>? = null
         for ((kind, s) in listOf("recap" to recap, "opening" to seg)) {
-            if (s != null && pos >= s.start - 300 && pos < s.end - 1500) { active = kind to s; break }
+            if (s != null && inSegment(s, pos, len)) { active = kind to s; break }
         }
         if (active == null) { if (state == 1) reset(); return }
         val (kind, s) = active
@@ -120,5 +137,12 @@ class IntroController(
             state = 1; shown = kind
             show(if (kind == "recap") "Skip recap" else "Skip intro", true) { done += kind; seek(s.end); reset() }
         }
+    }
+
+    companion object {
+        const val MENU_LABEL = "Opening titles"
+
+        internal fun inSegment(seg: IntroSkip.Seg, position: Long, length: Long): Boolean =
+            length > 0 && seg.end < length && position >= seg.start - 300 && position < seg.end - 1500
     }
 }

@@ -257,9 +257,13 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun playbackDialog() {
         val options = listOf("Playback speed", "Picture fit", "Switch player") +
-            if (streamKey != null) listOf("Choose another stream") else emptyList()
+            (if (streamKey != null) listOf("Choose another stream") else emptyList()) +
+            (if (U.parseId(id).isEpisode) listOf(IntroController.MENU_LABEL) else emptyList())
         AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, which ->
-            if (which == 3) {
+            if (options[which] == IntroController.MENU_LABEL) {
+                introCtl.showOpeningOptions(this); return@setItems
+            }
+            if (options[which] == "Choose another stream") {
                 streamKey?.let { onlinePlayback.recover(id, it, player?.currentPosition, automatic = false) }
                 return@setItems
             }
@@ -343,7 +347,7 @@ class PlayerActivity : AppCompatActivity() {
         ui.resolutionProvider = { player?.videoSize?.height ?: 0 }
         nextIcon.visibility = if (nextId != null || candidate != null && OnlinePlayback.isEpisode(id)) View.VISIBLE else View.GONE
         this.local = local
-        onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) }
+        onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) } ?: local?.let { OnlineSubtitlePicker(this, id, it) }
         addonSubtitle = null
         addonSubtitleLabel = null
         addonSubtitleLanguage = null
@@ -456,7 +460,7 @@ class PlayerActivity : AppCompatActivity() {
             })
             pl.prepare(); pl.playWhenReady = true
         }
-        if (Core.cfg.autoOnlineSubs && subChoice != "off") onlineSubtitles?.selectPreferred(::selectAddonSubtitle)
+        if (online != null && Core.cfg.autoOnlineSubs && subChoice != "off") onlineSubtitles?.selectPreferred(::selectAddonSubtitle)
         handler.removeCallbacks(ticker); handler.postDelayed(ticker, 5000)
         handler.removeCallbacks(subTicker); handler.post(subTicker)
         introCtl.load(id)
@@ -510,6 +514,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun selectAddonSubtitle(file: java.io.File, track: Subtitles.OnlineTrack) {
+        if (streamKey == null) {
+            runCatching { Core.library.find(id) }.getOrNull()?.let { local = it }
+            subOffset = 0
+            applyChoice(file.name)
+            return
+        }
+        if (addonSubtitle != file) subOffset = 0
         addonSubtitle = file
         addonSubtitleLanguage = track.lang
         addonSubtitleLabel = "${AudioLanguages.display(track.lang)} · ${track.source}"
@@ -575,6 +586,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun applyChoice(choice: String?) {
         if (choice != "addon") onlineSubtitles?.cancelAutomatic()
+        listening?.let { handler.removeCallbacks(it) }
+        listening = null
         val builtin = choice == "builtin"
         subChoice = choice
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !builtin).build() }
@@ -582,9 +595,26 @@ class PlayerActivity : AppCompatActivity() {
         loadCues(); renderCues(); savePref()
     }
 
-    private fun savePref() { if (onlineSubtitles != null) return; val cur = id; val c = subChoice; val o = subOffset; Thread { runCatching { Core.progress.setSubPref(cur, c, o) } }.start() }
+    private fun savePref() { if (streamKey != null) return; val cur = id; val c = subChoice; val o = subOffset; Thread { runCatching { Core.progress.setSubPref(cur, c, o) } }.start() }
 
-    private fun hasBuiltinText(): Boolean = player?.currentTracks?.groups?.any { it.type == C.TRACK_TYPE_TEXT } == true
+    private fun builtinTextTracks() = player?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_TEXT }
+        .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
+
+    private fun chooseBuiltinSubtitle() {
+        val current = player ?: return
+        val tracks = builtinTextTracks()
+        if (tracks.isEmpty()) return
+        val labels = tracks.mapIndexed { index, (group, i) ->
+            val format = group.getTrackFormat(i)
+            listOfNotNull("Track ${index + 1}", AudioLanguages.display(format.language), format.label).distinct().joinToString(" · ")
+        }.toTypedArray()
+        choose("Subtitles inside the video", labels, tracks.indexOfFirst { (group, i) -> group.isTrackSelected(i) }) { index ->
+            val (group, i) = tracks[index]
+            applyChoice("builtin")
+            current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)).build()
+        }
+    }
 
     private fun subtitleDialog() {
         val pad = (16 * resources.displayMetrics.density).toInt()
@@ -606,10 +636,11 @@ class PlayerActivity : AppCompatActivity() {
             val same = byLang[s.lang]?.size ?: 1
             val idx = byLang[s.lang]?.indexOf(s) ?: 0
             val o = syncRec?.optJSONObject(s.file.name)
-            add(subLabel(s, idx, same), SubSyncer.badge(o) ?: "Timing not checked yet", s.file.name)
+            val source = o?.str("source") ?: local?.video?.let { SubMeta.read(it.parentFile!!, it.nameWithoutExtension).optJSONObject(s.file.name)?.str("source") }
+            val provenance = when (source) { "ai" -> "AI translation"; "OpenSubtitles", "Claude" -> source; else -> null }
+            add(listOfNotNull(subLabel(s, idx, same), provenance).joinToString(" · "), SubSyncer.badge(o) ?: "Timing not checked yet", s.file.name)
         }
-        addonSubtitleLabel?.let { add("Add-on subtitle", it, "addon") }
-        if (hasBuiltinText()) add("Subtitles inside the video", null, "builtin")
+        addonSubtitleLabel?.let { add(it, null, "addon") }
         add("Off", null, "off")
         box.addView(group)
 
@@ -634,8 +665,11 @@ class PlayerActivity : AppCompatActivity() {
         val dialog = AlertDialog.Builder(this).setTitle(el("Subtitles")).setView(scroll)
             .setNeutralButton(el("Appearance")) { _, _ -> captionAppearance() }
             .setPositiveButton(el("Done"), null).create()
-        box.addView(playerButton("Sync with the audio (listens ~90 s)") { dialog.dismiss(); listenAndSync() })
-        if (picker != null) box.addView(playerButton("Online subtitles") {
+        box.addView(playerButton(el(StreamSubSync.MENU_LABEL)) { dialog.dismiss(); listenAndSync() }, 0)
+        if (builtinTextTracks().isNotEmpty()) box.addView(playerButton(el("Subtitles inside the video")) {
+            dialog.dismiss(); chooseBuiltinSubtitle()
+        }, 0)
+        if (picker != null) box.addView(playerButton(el("Find subtitles")) {
             dialog.dismiss()
             picker.show { file, track ->
                 selectAddonSubtitle(file, track)

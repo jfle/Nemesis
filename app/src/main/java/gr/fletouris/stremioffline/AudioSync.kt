@@ -34,15 +34,24 @@ internal class StreamSubSync(
     private var file: File? = null
     private var tries = 0
     private var busy = false
+    private var revision = 0
     @Volatile private var closed = false
     private var gaveUp = false
     private val automatic = Runnable { attempt(auto = true) }
 
     /** An add-on subtitle was attached: check its timing by itself once playback has settled. */
     fun watch(subtitle: File) {
+        if (file == subtitle) return
+        revision++
         file = subtitle; tries = 0; gaveUp = false
         handler.removeCallbacks(automatic)
         handler.postDelayed(automatic, 20_000)
+    }
+
+    fun clear() {
+        revision++
+        file = null
+        handler.removeCallbacks(automatic)
     }
 
     /** "Sync subtitles with the sound" from the player menu. */
@@ -55,8 +64,11 @@ internal class StreamSubSync(
     private fun attempt(auto: Boolean) {
         if (closed || (auto && gaveUp)) return
         val subtitle = file
-        if (subtitle == null) { if (!auto) toast("Choose an add-on subtitle first"); return }
-        if (busy) { if (!auto) toast("Already listening…"); return }
+        if (subtitle == null) { if (!auto) toast("Choose a subtitle file first"); return }
+        if (busy) {
+            if (auto) handler.postDelayed(automatic, 15_000) else toast("Already listening…")
+            return
+        }
         if (auto && !canAuto()) { if (tries < 3) handler.postDelayed(automatic, 15_000); return }
         listener.refusal(auto)?.let { refused ->
             gaveUp = true
@@ -64,6 +76,7 @@ internal class StreamSubSync(
             return
         }
         busy = true
+        val selected = revision
         if (auto) tries++ else toast("Listening for about ${lengthMs / 1000} s — keep watching, don't skip")
         val from = position().coerceAtLeast(0)
         Thread {
@@ -75,7 +88,7 @@ internal class StreamSubSync(
             android.util.Log.i("StremiSync", "auto=$auto cues=${cues.size} heard=${win?.spans?.size} match=${match?.first}/${match?.second} unavailable=${err?.message}")
             activity.runOnUiThread {
                 busy = false
-                if (closed || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (closed || selected != revision || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 when {
                     cues.size < 20 -> if (!auto) toast("This subtitle is too short to time")
                     err != null -> { gaveUp = true; if (!auto) err.message?.let(::toast) }
@@ -94,10 +107,10 @@ internal class StreamSubSync(
         }.apply { name = "subtitle-sync"; priority = Thread.MIN_PRIORITY }.start()
     }
 
-    private fun toast(text: String) = Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
+    private fun toast(text: String) = Toast.makeText(activity, el(text), Toast.LENGTH_LONG).show()
 
     companion object {
-        const val MENU_LABEL = "Sync subtitles with the sound"
+        const val MENU_LABEL = "Sync subtitles with video"
 
         /**
          * VLC and mpv: decode the same file or stream separately (neither hands over its decoded sound; the FFmpeg in

@@ -28,8 +28,12 @@ import java.util.Locale
 
 /** mpv engine (libmpv). Shares the resume store, intro/recap skip, online recovery and subtitle add-ons with the other players. */
 class MpvPlayerActivity : AppCompatActivity() {
-    private class Track(val id: Int, val type: String, val lang: String, val title: String, val selected: Boolean) {
-        val label: String get() = listOf(title, lang).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Track $id" }
+    private class Track(val id: Int, val type: String, val lang: String, val title: String, val selected: Boolean, val file: File?) {
+        val label: String get() {
+            val language = lang.takeIf(String::isNotBlank)?.let(::subtitleLanguage)
+            if (title.isBlank()) return language ?: "Track $id"
+            return if (language == null || title.startsWith(language, ignoreCase = true)) title else "$title · $language"
+        }
     }
 
     private var id = ""
@@ -150,7 +154,7 @@ class MpvPlayerActivity : AppCompatActivity() {
             finish()
             return
         }
-        onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) }
+        onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) } ?: local?.let { OnlineSubtitlePicker(this, id, it) }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -381,16 +385,17 @@ class MpvPlayerActivity : AppCompatActivity() {
     private fun startPlayback() {
         val path = local?.video?.absolutePath ?: online!!.getString("url")
         m.command(arrayOf("loadfile", path))
-        local?.subs?.forEachIndexed { i, subtitle ->
-            m.command(arrayOf("sub-add", subtitle.file.absolutePath, if (i == 0) "select" else "auto", subtitle.lang, subtitle.lang))
-        }
-        if (Core.cfg.autoOnlineSubs) onlineSubtitles?.selectPreferred { file, track -> attachSubtitle(file, track, false) }
+        if (online != null && Core.cfg.autoOnlineSubs) onlineSubtitles?.selectPreferred { file, track -> attachSubtitle(file, track, false) }
         handler.post(ticker)
         introCtl.load(id)
     }
 
     private fun onLoaded() {
         loaded = true
+        local?.subs?.forEachIndexed { i, subtitle ->
+            m.command(arrayOf("sub-add", subtitle.file.absolutePath, if (i == 0) "select" else "auto",
+                subtitleLanguage(subtitle.lang) + " · ${subtitle.n}", subtitle.lang))
+        }
         applyPlayback()
         (num("container-fps") ?: num("estimated-vf-fps"))?.let { FrameRate.match(this, it.toFloat()) }
         val audio = trackList().filter { it.type == "audio" }
@@ -441,7 +446,8 @@ class MpvPlayerActivity : AppCompatActivity() {
                     m.getPropertyInt("track-list/$i/id") ?: return@mapNotNull null, type,
                     m.getPropertyString("track-list/$i/lang").orEmpty(),
                     m.getPropertyString("track-list/$i/title").orEmpty(),
-                    m.getPropertyBoolean("track-list/$i/selected") == true
+                    m.getPropertyBoolean("track-list/$i/selected") == true,
+                    runCatching { m.getPropertyString("track-list/$i/external-filename") }.getOrNull()?.let(::File),
                 )
             } catch (_: Throwable) { null }
         }
@@ -488,38 +494,55 @@ class MpvPlayerActivity : AppCompatActivity() {
     private fun tracks(audio: Boolean) {
         if (!mpvReady) return
         val choices = trackList().filter { it.type == if (audio) "audio" else "sub" }
-        val picker = if (audio) null else onlineSubtitles
-        if (choices.isEmpty() && picker == null) {
-            Toast.makeText(this, if (audio) "No audio tracks available" else "No subtitles available", Toast.LENGTH_SHORT).show()
+        if (!audio) {
+            showSubtitleMenu(this, buildList {
+                onlineSubtitles?.let { picker -> add("Find subtitles" to {
+                    pendingSubtitle = null
+                    picker.show { file, track -> attachSubtitle(file, track, true) }
+                }) }
+                add(StreamSubSync.MENU_LABEL to ::syncSelectedSubtitle)
+                add("Subtitle timing" to ::subtitleTiming)
+                for (track in choices) add((if (track.selected) "✓ " else "") + track.label to { selectSubtitleTrack(track) })
+                add("Off" to { selectSubtitleTrack(null) })
+            })
             return
         }
-        val labels = (choices.map { it.label } + if (!audio) listOf("Off") else emptyList()).toTypedArray()
-        val checked = choices.indexOfFirst { it.selected }.let { if (it < 0 && !audio) choices.size else it }
-        val dialog = AlertDialog.Builder(this).setTitle(if (audio) "Audio tracks" else "Subtitles")
-            .setSingleChoiceItems(elAll(labels), checked) { d, index ->
-                if (audio) m.setPropertyInt("aid", choices[index].id)
-                else {
-                    onlineSubtitles?.cancelAutomatic()
-                    pendingSubtitle = null
-                    if (index >= choices.size) m.setPropertyString("sid", "no") else m.setPropertyInt("sid", choices[index].id)
-                    selectedAddonSubtitle = null
-                    selectedAddonLanguage = null
-                }
-                d.dismiss()
-            }.setNegativeButton(el("Close"), null)
-        if (picker != null) dialog.setNeutralButton(el("Online subtitles")) { _, _ ->
-            pendingSubtitle = null
-            picker.show { file, track -> attachSubtitle(file, track, true) }
+        if (choices.isEmpty()) {
+            Toast.makeText(this, "No audio tracks available", Toast.LENGTH_SHORT).show()
+            return
         }
-        dialog.show()
+        AlertDialog.Builder(this).setTitle("Audio tracks")
+            .setSingleChoiceItems(elAll(choices.map { it.label }.toTypedArray()), choices.indexOfFirst { it.selected }) { d, index ->
+                m.setPropertyInt("aid", choices[index].id)
+                d.dismiss()
+            }.setNegativeButton(el("Close"), null).show()
+    }
+
+    private fun selectSubtitleTrack(track: Track?) {
+        onlineSubtitles?.cancelAutomatic()
+        pendingSubtitle = null
+        if (track == null) m.setPropertyString("sid", "no") else m.setPropertyInt("sid", track.id)
+        selectedAddonSubtitle = track?.file
+        selectedAddonLanguage = track?.lang
+        val file = track?.file
+        if (file != null && file.isFile) subSync.watch(file) else subSync.clear()
+    }
+
+    private fun syncSelectedSubtitle() {
+        val file = trackList().firstOrNull { it.type == "sub" && it.selected }?.file?.takeIf { it.isFile }
+            ?: selectedAddonSubtitle
+        if (file != null) subSync.watch(file) else subSync.clear()
+        subSync.now()
     }
 
     private fun attachSubtitle(file: File, track: Subtitles.OnlineTrack, manual: Boolean) {
-        if (!loaded && !manual) {
+        if (!loaded) {
             pendingSubtitle = file to track
             return
         }
-        m.command(arrayOf("sub-add", file.absolutePath, "select", track.lang, track.lang))
+        val existing = trackList().firstOrNull { it.type == "sub" && it.file == file }
+        if (existing != null) m.setPropertyInt("sid", existing.id)
+        else m.command(arrayOf("sub-add", file.absolutePath, "select", "${subtitleLanguage(track.lang)} · ${el(track.source)}", track.lang))
         selectedAddonSubtitle = file
         selectedAddonLanguage = track.lang
         subSync.watch(file)
@@ -563,10 +586,12 @@ class MpvPlayerActivity : AppCompatActivity() {
     }
     private fun playbackMenu() {
         val options = listOf("Playback speed", "Picture fit", "Subtitle size", "Subtitle timing", "Switch player") +
-            (if (key != null) listOf("Choose another stream") else emptyList()) + StreamSubSync.MENU_LABEL
+            (if (key != null) listOf("Choose another stream") else emptyList()) + StreamSubSync.MENU_LABEL +
+            (if (U.parseId(id).isEpisode) listOf(IntroController.MENU_LABEL) else emptyList())
         AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, picked ->
             when (options[picked]) {
-                StreamSubSync.MENU_LABEL -> { subSync.now(); return@setItems }
+                StreamSubSync.MENU_LABEL -> { syncSelectedSubtitle(); return@setItems }
+                IntroController.MENU_LABEL -> { introCtl.showOpeningOptions(this); return@setItems }
                 "Choose another stream" -> { key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }; return@setItems }
                 "Switch player" -> { choosePlayer(); return@setItems }
                 "Subtitle timing" -> { subtitleTiming(); return@setItems }
