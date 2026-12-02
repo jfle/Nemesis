@@ -117,6 +117,10 @@ class VlcPlayerActivity : AppCompatActivity() {
         val episodeInfo = if (parsed.isEpisode) Core.library.title(parsed.imdbId)?.episodes?.get("${parsed.season}:${parsed.episode}") else null
         ui = StremioChrome(this) { finish() }
         ui.mediaId = id
+        ui.source = if (onlineKey == null) "downloaded" else "online"
+        ui.playerKind = "vlc"
+        ui.progressProvider = { lastPosition to duration }
+        ui.resolutionProvider = { runCatching { player?.currentVideoTrack?.height ?: 0 }.getOrDefault(0) }
         ui.setTitles(title.ifBlank { tr("Online playback", "Online αναπαραγωγή") }, listOf(episode, episodeInfo?.title.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
         ui.setPlayer("VLC")
         header = ui.header

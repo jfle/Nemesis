@@ -9,6 +9,8 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import org.json.JSONObject
 import android.text.TextUtils
 import android.text.format.DateFormat
 import android.view.Gravity
@@ -100,7 +102,7 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
     val left = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
     val right = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
     private val clockTick = object : Runnable {
-        override fun run() { updateClock(); handler.postDelayed(this, 15_000) }
+        override fun run() { updateClock(); heartbeat(); handler.postDelayed(this, 15_000) }
     }
 
     init {
@@ -127,7 +129,7 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
             override fun onViewDetachedFromWindow(v: View) {
                 handler.removeCallbacks(clockTick)
                 StreamStats.end()
-                if (mediaId.isNotEmpty()) HomeAssistant.playback("stopped", mediaId, title.text.toString(), episodeLine())
+                if (started) report("stopped", force = true)
             }
         })
     }
@@ -159,6 +161,7 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
     fun loading(on: Boolean) {
         spinner.visibility = if (on) View.VISIBLE else View.GONE
         if (on) StreamStats.buffering()
+        if (started && on != buffering) { buffering = on; report(currentState()) }
     }
 
     fun addTo(root: FrameLayout) {
@@ -229,12 +232,53 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
         }
     }
 
+    // ---------------------------------------------------------------- Home Assistant reporting
     /** The episode or movie on screen, for Home Assistant events. */
     var mediaId = ""
-    private fun episodeLine() = subtitle.text?.toString().orEmpty()
+    /** "downloaded" or "online". */
+    var source = ""
+    var playerKind = ""
+    /** Current position and duration in ms, read when an event is sent. */
+    var progressProvider: (() -> Pair<Long, Long>)? = null
+    /** Video height in pixels (1080, 2160…), 0 when unknown. */
+    var resolutionProvider: (() -> Int)? = null
+    private var reportedPlaying = false
+    private var started = false
+    private var buffering = false
+    private var lastHeartbeat = 0L
+
+    private fun report(state: String, force: Boolean = false) {
+        if (mediaId.isEmpty()) return
+        runCatching {
+            val p = U.parseId(mediaId)
+            val (pos, dur) = progressProvider?.invoke() ?: (-1L to -1L)
+            val line = subtitle.text?.toString().orEmpty()
+            val data = JSONObject().put("state", state).put("id", mediaId).put("imdb_id", p.imdbId)
+                .put("media_type", if (p.isEpisode) "episode" else "movie")
+                .put("title", title.text.toString()).put("episode", line)
+                .put("episode_title", line.substringAfter(" · ", "").trim())
+                .put("source", source).put("player", playerKind)
+            if (p.isEpisode) data.put("season", p.season).put("episode_number", p.episode)
+            if (pos >= 0) data.put("position", pos / 1000)
+            if (dur > 0) data.put("duration", dur / 1000).put("progress", (pos.coerceAtLeast(0) * 1000 / dur) / 10.0)
+            resolutionProvider?.invoke()?.takeIf { it > 0 }?.let { data.put("resolution", "${it}p") }
+            HomeAssistant.playback(data, force)
+            lastHeartbeat = SystemClock.elapsedRealtime()
+        }
+    }
+
+    private fun currentState() = if (buffering) "buffering" else if (reportedPlaying) "playing" else "paused"
+
+    /** Called about every 15 s: a heartbeat once a minute while playing, so Home Assistant sees the position move. */
+    private fun heartbeat() {
+        if (started && (reportedPlaying || buffering) && SystemClock.elapsedRealtime() - lastHeartbeat >= 60_000) report(currentState(), force = true)
+    }
 
     fun setPlaying(button: ImageButton, playing: Boolean) {
-        if (mediaId.isNotEmpty()) HomeAssistant.playback(if (playing) "playing" else "paused", mediaId, title.text.toString(), episodeLine())
+        if (playing) started = true
+        val changed = playing != reportedPlaying
+        reportedPlaying = playing
+        if (started && changed) report(currentState())
         button.setImageResource(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play)
         button.contentDescription = if (playing) tr("Pause", "Παύση") else tr("Play", "Αναπαραγωγή")
     }

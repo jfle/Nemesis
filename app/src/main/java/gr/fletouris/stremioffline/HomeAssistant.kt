@@ -20,14 +20,18 @@ object HomeAssistant {
 
     fun configured() = Core.cfg.homeAssistantUrl != null && Core.cfg.homeAssistantToken != null
 
-    fun playback(state: String, id: String, title: String, episode: String, positionMs: Long = -1) {
+    /**
+     * Sends a stremioffline_playback event. Repeats of the same state for the same title are skipped unless [force]
+     * is set (the once-a-minute heartbeat while playing, and the final "stopped").
+     */
+    fun playback(data: JSONObject, force: Boolean = false) {
         if (!runCatching { configured() }.getOrDefault(false)) return
-        val key = "$state|$id"
-        if (key == last) return
+        val key = data.optString("state") + "|" + data.optString("id")
+        if (!force && key == last) return
         last = key
-        val data = JSONObject().put("state", state).put("id", id).put("title", title).put("episode", episode)
-            .put("device", Core.cfg.homeAssistantDevice.ifBlank { android.os.Build.MODEL }).put("player", Core.cfg.player)
-        if (positionMs >= 0) data.put("position", positionMs / 1000)
+        data.put("device", Core.cfg.homeAssistantDevice.ifBlank { android.os.Build.MODEL })
+            .put("player", data.optString("player").ifBlank { Core.cfg.player })
+            .put("app_version", BuildConfig.VERSION_NAME)
         exec.execute { runCatching { fire("stremioffline_playback", data) }.onFailure { android.util.Log.w("HomeAssistant", "event failed: ${it.message}") } }
     }
 

@@ -167,6 +167,10 @@ class MpvPlayerActivity : AppCompatActivity() {
         val episodeInfo = if (parsed.isEpisode) Core.library.title(parsed.imdbId)?.episodes?.get("${parsed.season}:${parsed.episode}") else null
         ui = StremioChrome(this) { finish() }
         ui.mediaId = id
+        ui.source = if (onlineKey == null) "downloaded" else "online"
+        ui.playerKind = "mpv"
+        ui.progressProvider = { lastPosition to duration }
+        ui.resolutionProvider = { if (mpvReady) runCatching { m.getPropertyInt("height") ?: 0 }.getOrDefault(0) else 0 }
         ui.setTitles(title.ifBlank { tr("Online playback", "Online αναπαραγωγή") }, listOf(episode, episodeInfo?.title.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
         ui.setPlayer("mpv")
         header = ui.header

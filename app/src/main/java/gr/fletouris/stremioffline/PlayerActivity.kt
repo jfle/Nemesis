@@ -337,6 +337,10 @@ class PlayerActivity : AppCompatActivity() {
         if (title == null) ui.loadOnlineTitles(id)
         ui.mediaId = id
         ui.isPaused = { player?.playWhenReady != true }
+        ui.source = if (local != null) "downloaded" else "online"
+        ui.playerKind = "media3"
+        ui.progressProvider = { player?.let { it.currentPosition to it.duration } ?: (-1L to -1L) }
+        ui.resolutionProvider = { player?.videoSize?.height ?: 0 }
         nextIcon.visibility = if (nextId != null || candidate != null && OnlinePlayback.isEpisode(id)) View.VISIBLE else View.GONE
         this.local = local
         onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) }
@@ -423,6 +427,8 @@ class PlayerActivity : AppCompatActivity() {
                         Toast.makeText(this@PlayerActivity, el("No preferred or English audio in this download. Tap Audio to check tracks."), Toast.LENGTH_LONG).show()
                     }
                 }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { ui.setPlaying(play, playWhenReady) }
 
                 override fun onPlaybackStateChanged(state: Int) {
                     ui.loading(state == Player.STATE_BUFFERING)
