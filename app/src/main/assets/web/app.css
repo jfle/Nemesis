@@ -234,6 +234,16 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .filter-bar label { display:grid; flex:1 1 105px; max-width:230px; gap:4px; color:var(--muted); font-size:.85rem; }
 .filter-bar select { width:100%; min-height:44px; margin:0; padding:7px 10px; border:1px solid var(--line); border-radius:10px; background:var(--bg2); color:var(--text); font:inherit; }
 .discover-grid .poster { display:block; width:100%; }
+.discover-preview { padding:0 20px 20px; }
+.preview-background { display:block; width:100%; aspect-ratio:3/1; object-fit:cover; border-radius:12px; margin:0 0 16px; }
+.preview-summary { display:flex; align-items:center; gap:14px; }
+.preview-poster { width:52px; aspect-ratio:2/3; object-fit:cover; border-radius:6px; flex:none; }
+#sheet .preview-summary h3 { margin:0; }
+.preview-meta { margin:5px 0 0; }
+.preview-description { margin:14px 0; line-height:1.55; }
+.preview-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.preview-actions .btn { flex:1 0 auto; justify-content:center; width:auto; }
+.preview-actions .btn[aria-busy="true"] { opacity:.65; }
 .poster .ph { position:absolute; inset:0; z-index:0; }
 .poster img { position:relative; z-index:1; }
 .poster .badge, .poster .cap, .poster .prog { z-index:2; }

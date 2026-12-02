@@ -110,7 +110,15 @@ function pageHeader(title, { brand = false, back = '', backLabel = 'Back', actio
 // ---------------------------------------------------------------- state
 let LIB = null; // /api/library
 let pollTimer = null;
-async function loadLibrary() { LIB = await api('/api/library'); applyInterface(LIB.settings); return LIB; }
+let lastNoticeTime;
+async function loadLibrary() {
+  LIB = await api('/api/library');
+  applyInterface(LIB.settings);
+  const notice = LIB.notices?.[0];
+  if (notice && lastNoticeTime !== undefined && notice.time > lastNoticeTime) toast(notice.text);
+  lastNoticeTime = notice?.time ?? lastNoticeTime ?? 0;
+  return LIB;
+}
 function progressOf(id) { return (LIB && LIB.progress && LIB.progress[id]) || null; }
 function findLocal(id) {
   if (!LIB) return null;
@@ -244,12 +252,15 @@ function storageAvailable(disk) {
 
 route(/^\/activity$/, async () => {
   $('#app').innerHTML = `${pageHeader('Download activity', { back: '#/downloads', backLabel: 'Back to Downloads' })}
-    <div class="page"><div id="activity-storage"></div><section><h2>Active</h2><div id="activity-active"></div></section><section><h2>Completed</h2><div id="activity-completed"></div></section></div>`;
+    <div class="page"><div id="activity-storage"></div><section id="activity-notices" hidden><h2>${t('RECENT_NOTICES')}</h2><div></div></section><section><h2>Active</h2><div id="activity-active"></div></section><section><h2>Completed</h2><div id="activity-completed"></div></section></div>`;
   async function updateActivity() {
     try {
-      const { jobs, disk, library } = await loadLibrary();
+      const { jobs, disk, library, notices = [] } = await loadLibrary();
       if (location.hash !== '#/activity' || $('#app').inert) return;
       $('#activity-storage').innerHTML = storageAvailable(disk);
+      const news = $('#activity-notices');
+      news.hidden = !notices.length;
+      $('div', news).innerHTML = notices.slice(0, 5).map((notice) => `<p class="storage-available">${esc(notice.text)}</p>`).join('');
       const completed = jobs.filter((job) => job.status === 'done').sort((a, b) => b.finishedAt - a.finishedAt);
       const active = jobs.filter((job) => ['queued', 'downloading', 'paused', 'error'].includes(job.status));
       const activeList = $('#activity-active');
@@ -362,11 +373,13 @@ function localMenu(id) {
     ${APP ? `<button class="opt" data-a="open-with">${ICON.play}<span>Open with…</span></button>` : `<button class="opt" data-a="vlc">${ICON.vlc}<span>Open in VLC<span class="sub">For formats the built-in player can't play</span></span></button>`}
     <button class="opt" data-a="subs">${ICON.cc}<span>Check subtitles<span class="sub">${esc(subLine(f.item.subs))}</span></span></button>
     <button class="opt" data-a="audiosync">${ICON.cc}<span>Sync subtitles with the audio<span class="sub">Listens to the speech and fixes the timing</span></span></button>
-    <button class="opt" data-a="ai">${ICON.cc}<span>Generate AI subtitles<span class="sub">Translate a subtitle for this video</span></span></button>
+    <button class="opt" data-a="ai">${ICON.cc}<span>${t('RETRY_SUBTITLE_TRANSLATION')}<span class="sub">${t('RETRY_SUBTITLE_TRANSLATION_DESC')}</span></span></button>
+    ${APP && window.Android.exportSubtitleForClaude ? `<button class="opt" data-a="claude">${ICON.cc}<span>${t('CLAUDE_SUBTITLES')}</span></button>` : ''}
     ${subList(f.item.subs)}
     <button class="opt" data-a="del" style="color:#ff6b6b">${ICON.trash}<span>Delete download<span class="sub">${fmt(f.item.size)}</span></span></button>`);
   document.querySelectorAll('#sheet [data-a]').forEach((b) => {
     b.onclick = async () => {
+      if (b.dataset.a === 'claude') return claudeSubtitleSheet(id, name);
       closeSheet();
       if (b.dataset.a === 'play') location.hash = `#/play/${id}`;
       if (b.dataset.a === 'open-with') window.Android.choosePlayer(id);
@@ -378,13 +391,24 @@ function localMenu(id) {
         try { await api('/api/library/subsync', { stremioId: id, audio: true }); toast('Listening to the audio — this takes a few minutes'); } catch (e) { toast(e.message); }
       }
       if (b.dataset.a === 'ai') {
-        try { await api('/api/library/ai-subs', { stremioId: id }); toast('Translating on this tablet — you will get a notice when it is done'); } catch (e) { toast(e.message); }
+        try { await api('/api/library/ai-subs', { stremioId: id }); toast(t('SUBTITLE_RETRY_STARTED')); } catch (e) { toast(e.message); }
       }
       if (b.dataset.a === 'del') {
         try { await api('/api/library/delete', { stremioId: id }); toast('Download deleted'); render(); } catch (e) { toast(e.message); }
       }
     };
   });
+}
+
+function claudeSubtitleSheet(id, name) {
+  sheet(`<h3>${t('CLAUDE_SUBTITLES')}</h3>
+    <div class="sheet-copy"><strong>${esc(name)}</strong><p class="muted small">${t('CLAUDE_SUBTITLES_DESC')}</p></div>
+    <button class="opt" data-claude="export">${ICON.down}<span>${t('CLAUDE_EXPORT')}</span></button>
+    <button class="opt" data-claude="import">${ICON.cc}<span>${t('CLAUDE_IMPORT')}</span></button>
+    <button class="opt" data-claude="paste">${ICON.cc}<span>${t('CLAUDE_PASTE')}</span></button>`);
+  $('[data-claude="export"]', actionSheet).onclick = () => window.Android.exportSubtitleForClaude(id);
+  $('[data-claude="import"]', actionSheet).onclick = () => { closeSheet(); window.Android.importSubtitleFromClaude(id, false); };
+  $('[data-claude="paste"]', actionSheet).onclick = () => { closeSheet(); window.Android.importSubtitleFromClaude(id, true); };
 }
 
 function vlcIntent(item) {
@@ -583,6 +607,15 @@ route(/^\/discover$/, async () => {
   let request = 0;
   let results = [];
   let offset = 0;
+  box.addEventListener('click', (event) => {
+    const poster = event.target.closest('.discover-grid .poster');
+    if (!poster || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    const item = results.find((entry) => poster.getAttribute('href') === `#/title/${entry.type}/${entry.id}`);
+    if (!item) return;
+    event.preventDefault();
+    poster.focus({ preventScroll: true });
+    discoverPreview(item);
+  });
   function drawFilters() {
     const available = catalogs.filter((catalog) => catalog.type === DISCOVER.type);
     if (!available.length) {
@@ -683,6 +716,76 @@ route(/^\/discover$/, async () => {
   drawFilters();
   await loadPage(true);
 });
+
+async function discoverPreview(item) {
+  const { id, type } = item;
+  const show = `#/title/${encodeURIComponent(type)}/${encodeURIComponent(id)}`;
+  const metadata = (m) => [m.year, m.runtime, m.rating && `★ ${m.rating}`, ...(m.genres || []).slice(0, 3)].filter(Boolean).join(' · ');
+  const thumb = item.poster ? `<img class="preview-poster" src="${esc(item.poster)}" alt="" onerror="this.remove()">` : '';
+  sheet(`<div class="discover-preview">
+    <div class="preview-summary">${thumb}<div><h3>${esc(item.name)}</h3><p class="preview-meta muted small">${esc(metadata(item))}</p></div></div>
+    <p class="preview-description muted" aria-live="polite">${t('PREVIEW_LOADING')}</p>
+    <div class="preview-actions"><a class="btn blue" href="${show}">${t('PREVIEW_SHOW')}</a></div>
+    </div>`);
+  const panel = $('.discover-preview', actionSheet);
+  const current = () => !actionSheet.hidden && panel.isConnected && location.hash === '#/discover';
+  const actions = $('.preview-actions', panel);
+  $('a', actions).onclick = () => { window.titleSource = 'discover'; closeSheet(); };
+  try {
+    const details = await api(`/api/title/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
+    if (!current()) return;
+    $('h3', panel).textContent = details.name || item.name;
+    actionSheet.setAttribute('aria-label', details.name || item.name);
+    $('.preview-meta', panel).textContent = metadata({ ...item, ...details });
+    const description = $('.preview-description', panel);
+    description.hidden = !details.description;
+    description.textContent = details.description || '';
+    if (details.background) {
+      const art = new Image();
+      art.className = 'preview-background';
+      art.alt = '';
+      art.onload = () => { if (current()) panel.prepend(art); };
+      art.src = details.background;
+    }
+    if (details.trailer && /^[A-Za-z0-9_-]{6,20}$/.test(details.trailer)) {
+      actions.insertAdjacentHTML('beforeend', `<button class="btn grey" data-preview-trailer>${ICON.play}<span>${t('PREVIEW_TRAILER')}</span></button>`);
+      $('[data-preview-trailer]', actions).onclick = () => {
+        if (APP && window.Android.openTrailer) window.Android.openTrailer(details.trailer);
+        else window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(details.trailer)}`, '_blank', 'noopener');
+      };
+    }
+    let saved = details.saved;
+    let watched = details.watch?.status === 'watched';
+    const addAction = (icon, label, action, toggle) => {
+      const button = document.createElement('button');
+      button.className = 'btn grey';
+      button.innerHTML = `${icon}<span></span>`;
+      const update = () => { button.lastElementChild.textContent = t(label()); };
+      update();
+      actions.append(button);
+      button.onclick = async () => {
+        if (button.hasAttribute('aria-busy')) return;
+        button.setAttribute('aria-busy', 'true');
+        try {
+          await api('/api/library/item', { id, type, action: action() });
+          SLIB = null;
+          forceLibraryRefresh = true;
+          toggle();
+          update();
+        } catch (error) {
+          if (current()) toast(error.message);
+        } finally { button.removeAttribute('aria-busy'); }
+      };
+    };
+    addAction(ICON.plus, () => saved ? 'PREVIEW_REMOVE' : 'PREVIEW_SAVE', () => saved ? 'remove' : 'add', () => { saved = !saved; });
+    if (type === 'movie') {
+      addAction(ICON.ok, () => watched ? 'PREVIEW_UNWATCHED' : 'PREVIEW_WATCHED',
+        () => watched ? 'unwatched' : 'watched', () => { watched = !watched; });
+    }
+  } catch {
+    if (current()) $('.preview-description', panel).textContent = t('PREVIEW_UNAVAILABLE');
+  }
+}
 
 function filterSelect(id, label, options, value) {
   return `<label for="${id}">${label}<select id="${id}" aria-label="${esc(label)}">${options.map(([key, name]) =>

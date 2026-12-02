@@ -112,6 +112,27 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         downloadText(match.url, match.lang, 12_000)?.let(SubText::parse)
             ?.takeIf { it.size >= minLines && SubText.translationProgress(it) == null }
 
+    fun localTranslationSource(local: Library.Local, target: String): List<Cue>? {
+        val embedded = runCatching {
+            if (!Mkv.isMkv(local.video)) return@runCatching null
+            Mkv.read(local.video)?.let { info ->
+                val avoid = info.textTracks.map { it.lang.lowercase().substringBefore('-') }
+                    .filter { U.normLang(it) == target }.toSet()
+                Mkv.referenceTrack(info, avoid)?.cues
+            }
+        }.getOrNull()
+        if (!embedded.isNullOrEmpty()) return embedded
+
+        return local.subs.asSequence().filter { it.lang == "eng" && it.lang != target }.firstNotNullOfOrNull { sidecar ->
+            runCatching {
+                if (!U.isInside(local.video.parentFile!!, sidecar.file)) return@runCatching null
+                val data = sidecar.file.inputStream().use(::readBounded)
+                SubText.parse(decode(data, sidecar.lang).first)
+                    .takeIf { it.size >= 5 && SubText.translationProgress(it) == null }
+            }.getOrNull()
+        }
+    }
+
     fun translationSources(matches: List<Match>, target: String): List<Match> {
         fun languageOrder(language: String) = when (language) { "eng" -> 0; "deu" -> 1; "fra" -> 2; else -> 3 }
         return matches.filter { it.lang != target && it.score >= 0 }

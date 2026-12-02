@@ -7,7 +7,6 @@ import android.util.Log
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -20,8 +19,8 @@ import kotlin.math.max
  * Results go to "<video base>.subsync.json"; the best subtitle per language becomes "<base>.<lang>.srt".
  */
 class SubSyncer(private val cfg: Config, private val subs: Subtitles, private val library: Library) {
-    private val running = ConcurrentHashMap.newKeySet<String>()
-    private val again = ConcurrentHashMap.newKeySet<String>()
+    private data class Request(val fetch: Boolean, val audio: Boolean, val newTranslation: String?)
+    private val pending = HashMap<String, Request?>()
 
     data class Media(val durationMs: Long, val fps: Double?, val mkv: MkvInfo?)
 
@@ -74,17 +73,39 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
     }
 
     /** Runs the whole pass; returns the record written (or null if a pass for this file is already running → re-run queued). */
-    fun process(type: String, stremioId: String, video: File, filename: String?, fetch: Boolean = true, audio: Boolean = false): JSONObject? {
+    fun process(type: String, stremioId: String, video: File, filename: String?, fetch: Boolean = true,
+                audio: Boolean = false, newTranslation: String? = null): JSONObject? {
         val key = video.absolutePath
-        if (!running.add(key)) { again += key; return null }
+        var request = Request(fetch, audio, newTranslation)
+        synchronized(pending) {
+            if (pending.containsKey(key)) {
+                val old = pending[key]
+                pending[key] = Request(fetch || old?.fetch == true, audio || old?.audio == true,
+                    newTranslation ?: old?.newTranslation)
+                return null
+            }
+            pending[key] = null
+        }
         try {
-            var rec: JSONObject
-            do { again.remove(key); rec = pass(type, stremioId, video, filename, fetch, audio) } while (again.remove(key))
-            return rec
-        } finally { running.remove(key); library.invalidate() }
+            while (true) {
+                val rec = pass(type, stremioId, video, filename, request)
+                synchronized(pending) {
+                    val next = pending[key]
+                    if (next == null) {
+                        pending.remove(key)
+                        return rec
+                    }
+                    request = next
+                    pending[key] = null
+                }
+            }
+        } catch (error: Throwable) {
+            synchronized(pending) { pending.remove(key) }
+            throw error
+        } finally { library.invalidate() }
     }
 
-    private fun pass(type: String, stremioId: String, video: File, filename: String?, fetch: Boolean, forceAudio: Boolean): JSONObject {
+    private fun pass(type: String, stremioId: String, video: File, filename: String?, request: Request): JSONObject {
         val t0 = System.currentTimeMillis()
         val dir = video.parentFile!!; val base = video.nameWithoutExtension
         val recFile = File(dir, "$base.subsync.json")
@@ -97,7 +118,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
         var refs: List<String> = emptyList()
         var translating = 0
         var fetchErr: String? = null
-        if (fetch) runCatching {
+        if (request.fetch) runCatching {
             val r = subs.fetchFor(type, stremioId, dir, base, filename, hash, video.length(), extraSlots = 2)
             refs = r.refs
             if (r.errors.isNotEmpty() && r.found == 0) fetchErr = r.errors[0]
@@ -122,14 +143,16 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
                     v.changes && v.conf >= 0.4 -> { ref = v.apply(english.first) to "${english.second}, corrected to the audio"; refNote = "English reference: ${v.note}" }
                     else -> audioWins = wins // the English subtitle doesn't fit this video: use the speech itself
                 }
-            } else if (english != null && !forceAudio) ref = english
+            } else if (english != null && !request.audio) ref = english
             else if (wins != null) audioWins = wins
         }
         val speechRef: List<Cue>? = audioWins?.takeIf { AudioSpeech.isFull(it, media.durationMs) }?.let { AudioSpeech.spans(it) }
         val refName: String? = if (audioWins != null) "the audio track" else ref?.second
         val meta = SubMeta.read(dir, base)
 
-        val wanted = cfg.subtitleLangs.toList()
+        val wanted = cfg.subtitleLangs.toMutableList()
+        request.newTranslation?.substringAfter("$base.")?.substringBefore('.')?.let(U::normLang)
+            ?.takeIf { it != "und" && it !in wanted }?.let(wanted::add)
         val files = JSONObject()
         val changed = mutableListOf<String>()
         val dropped = org.json.JSONArray()
@@ -169,13 +192,18 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
                     v = SyncVerdict(prev.optString("status"), prev.optDouble("a", 1.0), prev.optLong("b"), max(v.conf, prev.optDouble("conf", 0.0)),
                         prev.str("reference"), prev.optString("note"))
                         .copy(status = "kept:" + prev.optString("status"))
-                entries += Entry(f, cues, v, "addon", i, partial)
+                val source = if (f.name.substringAfter("$base.$code.").startsWith("ai")) "ai" else prev?.str("source") ?: "addon"
+                entries += Entry(f, cues, v, source, i, partial)
             }
             if (entries.isEmpty()) continue
             val good = entries.any { it.verdict.status != "rejected" }
             val complete = entries.any { it.verdict.status != "rejected" && it.partial == null }
             val sorted = entries.filter { !(good && it.verdict.status == "rejected") && !(complete && it.partial != null) }
-                .sortedWith(compareBy<Entry>({ rank(it.verdict.copy(status = it.verdict.status.removePrefix("kept:"))) + (if (it.partial != null) 5 else 0) }, { -it.verdict.conf }, { it.n }))
+                .sortedWith(compareBy<Entry>(
+                    { rank(it.verdict.copy(status = it.verdict.status.removePrefix("kept:"))) + (if (it.partial != null) 5 else 0) },
+                    { if (it.file?.name == request.newTranslation && request.newTranslation != null) 0 else 1 },
+                    { -it.verdict.conf }, { it.n },
+                ))
             // drop near-duplicates (same lines, same timing after correction)
             val keep = ArrayList<Entry>()
             for (e in sorted) {

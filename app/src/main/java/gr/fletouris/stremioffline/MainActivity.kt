@@ -2,12 +2,16 @@ package gr.fletouris.stremioffline
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.content.pm.PackageManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -15,12 +19,15 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import android.app.SearchManager
 import android.speech.RecognizerIntent
 import org.json.JSONObject
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -42,6 +49,15 @@ class MainActivity : AppCompatActivity() {
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedFile?.onReceiveValue(uri?.let { arrayOf(it) })
         selectedFile = null
+    }
+    private var subtitleImportId: String? = null
+    private val openSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val id = subtitleImportId
+        subtitleImportId = null
+        if (uri != null && id != null) importClaudeSubtitle(id) {
+            val stream = contentResolver.openInputStream(uri) ?: error("The subtitle could not be opened.")
+            stream.use(ClaudeSubtitleExchange::readBounded)
+        }
     }
     private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
@@ -70,6 +86,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        subtitleImportId = savedInstanceState?.getString("claudeSubtitleId")
         Core.init(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = surfaceColor
@@ -124,6 +141,11 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("claudeSubtitleId", subtitleImportId)
     }
 
     private fun openStart(intent: Intent) {
@@ -213,7 +235,110 @@ class MainActivity : AppCompatActivity() {
             .onFailure { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
     }
 
+    private fun exportClaudeSubtitle(id: String) {
+        Toast.makeText(this, el("Preparing subtitle…"), Toast.LENGTH_SHORT).show()
+        Thread({
+            val result = runCatching {
+                val export = Core.claudeSubtitles.prepare(id)
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, export.name)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Could not save the export in Downloads.")
+                try {
+                    val stream = contentResolver.openOutputStream(uri) ?: error("Could not open the export file.")
+                    stream.use { it.write(export.text.toByteArray(Charsets.UTF_8)) }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    check(contentResolver.update(uri, values, null, null) == 1) { "Could not finish saving the export." }
+                    Core.claudeSubtitles.rememberExport(id, export)
+                    uri
+                } catch (error: Exception) {
+                    runCatching { contentResolver.delete(uri, null, null) }
+                    throw error
+                }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onFailure { Toast.makeText(this, it.message ?: "Subtitle export failed.", Toast.LENGTH_LONG).show() }
+                    .onSuccess(::showClaudeExport)
+            }
+        }, "claude-subtitle-export").start()
+    }
+
+    private fun showClaudeExport(uri: Uri) {
+        AlertDialog.Builder(this)
+            .setTitle(tr("Subtitle saved in Downloads", "Ο υπότιτλος αποθηκεύτηκε στις Λήψεις"))
+            .setMessage(tr("Attach the text file in Claude and ask it to follow the instructions in the file.",
+                "Επισυνάψτε το αρχείο κειμένου στο Claude και ζητήστε του να ακολουθήσει τις οδηγίες του αρχείου."))
+            .setPositiveButton(tr("Open Claude", "Άνοιγμα Claude")) { _, _ ->
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/new"))) }
+                    .onFailure { Toast.makeText(this, tr("Open claude.ai on another device.", "Ανοίξτε το claude.ai σε άλλη συσκευή."), Toast.LENGTH_LONG).show() }
+            }
+            .setNeutralButton(tr("Share file", "Κοινοποίηση αρχείου")) { _, _ ->
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newRawUri("Subtitle", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching { startActivity(Intent.createChooser(send, tr("Share subtitle", "Κοινοποίηση υποτίτλου"))) }
+                    .onFailure { Toast.makeText(this, tr("Find the file in Downloads.", "Βρείτε το αρχείο στις Λήψεις."), Toast.LENGTH_LONG).show() }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun importClaudeSubtitle(id: String, read: () -> ByteArray) {
+        Thread({
+            val result = runCatching { Core.claudeSubtitles.importTranslation(id, read()) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val message = result.fold(
+                    { tr("Greek subtitle added to this download.", "Ο ελληνικός υπότιτλος προστέθηκε στη λήψη.") },
+                    { it.message ?: "Subtitle import failed." },
+                )
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                if (result.isSuccess) web.evaluateJavascript("window.appResume && window.appResume()", null)
+            }
+        }, "claude-subtitle-import").start()
+    }
+
+    private fun pasteClaudeSubtitle(id: String) {
+        val field = EditText(this).apply {
+            hint = tr("Paste SRT text", "Επικόλληση κειμένου SRT")
+            minLines = 4
+            maxLines = 10
+        }
+        AlertDialog.Builder(this)
+            .setTitle(tr("Import Greek subtitle", "Εισαγωγή ελληνικού υποτίτλου"))
+            .setView(field)
+            .setPositiveButton(tr("Import", "Εισαγωγή")) { _, _ ->
+                val text = field.text.toString()
+                importClaudeSubtitle(id) { text.toByteArray(Charsets.UTF_8) }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     inner class Bridge {
+        @JavascriptInterface fun exportSubtitleForClaude(id: String) = runOnUiThread { exportClaudeSubtitle(id) }
+
+        @JavascriptInterface fun importSubtitleFromClaude(id: String, paste: Boolean) = runOnUiThread {
+            if (paste) {
+                pasteClaudeSubtitle(id)
+            } else if (subtitleImportId == null) {
+                subtitleImportId = id
+                runCatching { openSubtitle.launch(arrayOf("*/*")) }.onFailure {
+                    subtitleImportId = null
+                    pasteClaudeSubtitle(id)
+                }
+            }
+        }
+
         @JavascriptInterface fun play(id: String) = runOnUiThread {
             PlaybackLauncher.open(this@MainActivity, id)
         }

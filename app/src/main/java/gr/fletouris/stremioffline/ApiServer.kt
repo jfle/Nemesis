@@ -249,7 +249,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/ai/chatgpt/status" -> return json(Core.gpt.status(b.optString("state")))
             "/api/ai/chatgpt/finish" -> return try { json(Core.gpt.finishPasted(b.optString("pasted"))) } catch (e: Exception) { json(JSONObject().put("error", e.message ?: "Sign-in failed")) }
             "/api/ai/chatgpt/signout" -> { Core.gpt.delete(b.optString("credId")); return json(JSONObject().put("ok", true)) }
-            "/api/library/ai-subs" -> { Core.ai.generateFor(b.optString("stremioId")); return json(JSONObject().put("ok", true)) }
+            "/api/library/ai-subs" -> { Core.ai.retryFor(b.optString("stremioId")); return json(JSONObject().put("ok", true)) }
             "/api/library/subsync" -> { Core.dl.refreshSubs(b.optString("stremioId"), b.optBoolean("audio")); return json(JSONObject().put("ok", true)) }
             "/api/library/subs" -> { Core.dl.refreshSubs(b.optString("stremioId"), b.optBoolean("audio")); return json(JSONObject().put("ok", true)) }
         }

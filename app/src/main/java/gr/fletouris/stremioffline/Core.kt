@@ -23,6 +23,7 @@ object Core {
     lateinit var history: History; private set
     lateinit var intros: IntroSkip; private set
     lateinit var ai: AiSubs; private set
+    internal lateinit var claudeSubtitles: ClaudeSubtitleExchange; private set
     lateinit var gpt: ChatGptAuth
     lateinit var xai: XaiAuth; private set
     private var server: ApiServer? = null
@@ -36,6 +37,7 @@ object Core {
         client = AddonClient(cfg)
         library = Library(cfg, client)
         subs = Subtitles(cfg, client)
+        claudeSubtitles = ClaudeSubtitleExchange(library, subs, File(data, "claude-exports"))
         cands = Candidates(data)
         dl = Downloader(data, cfg, client, library, subs) { startService() }
         syncer = SubSyncer(cfg, subs, library).also { dl.syncer = it }
@@ -44,7 +46,7 @@ object Core {
         gpt = ChatGptAuth(File(app.filesDir, "ai-creds"), client.http)
         xai = XaiAuth(File(app.filesDir, "ai-creds"), client.http)
         aiStore.describe = { entry -> if (entry.kind == "chatgpt") gpt.summary(entry.credId) else xai.summary(entry.credId) }
-        ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai), library,
+        ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai), library, syncer,
             File(app.cacheDir, "ai-subtitles")) { dl.notice(it) }.also { dl.ai = it }
         gpt.onReauthorized = ai.translator::chatGptReconnected
         browse = Browse(cfg, client, library, cands, dl)
