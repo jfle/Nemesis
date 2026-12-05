@@ -44,7 +44,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             } else null
         }
         val loaded = try {
-            workers.invokeAll(listOf(tasks.first(), minis) + tasks.drop(1), 12, java.util.concurrent.TimeUnit.SECONDS)
+            workers.invokeAll(listOf(tasks.first(), minis) + tasks.drop(1), 20, java.util.concurrent.TimeUnit.SECONDS)
                 .mapNotNull { runCatching { it.get() }.getOrNull() }
         } finally {
             workers.shutdownNow()

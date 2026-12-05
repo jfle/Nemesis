@@ -35,6 +35,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     )
     private val imdbPattern = Regex("tt\\d+")
     private val workers = Executors.newFixedThreadPool(6)
+    private val miniseriesWorkers = Executors.newFixedThreadPool(8)
 
     private fun objects(value: JSONArray?): List<JSONObject> =
         (0 until (value?.length() ?: 0)).mapNotNull { value?.optJSONObject(it) }
@@ -181,28 +182,17 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         return workers.invokeAll(tasks, 10, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
     }
 
-    /**
-     * Complete mini-series: TMDB "Miniseries" or "Scripted" shows whose status is Ended (not Cancelled, so they have
-     * a real ending), with one season of at most [filter]'s episode count (default 10). TMDB cannot filter by episode
-     * count, so each result's details are checked (cached for a day). Up to 4 TMDB pages are read per call so a page
-     * of the app is never empty just because most results were long shows.
-     */
     private fun miniseriesPage(filter: String, skip: Int): Page {
         val cap = Regex("\\d+").find(filter)?.value?.toIntOrNull()?.coerceIn(3, 30) ?: 10
-        var page = skip / 20 + 1
-        var lastPage = 1
-        var fetched = 0
-        val found = mutableListOf<JSONObject>()
-        while (found.size < 12 && fetched < 4 && (fetched == 0 || page <= lastPage)) {
+        return fillMiniseriesPage(skip) { offset ->
+            val page = offset / 20 + 1
             val response = tmdb("discover/tv", "language" to cfg.catalogLanguage, "page" to page.toString(),
-                "with_type" to "2|4", "with_status" to "3", "sort_by" to "popularity.desc",
-                "vote_count.gte" to "25", "include_adult" to "false")
-            lastPage = minOf(500, response.optInt("total_pages"))
-            found += miniseriesRows(response.optJSONArray("results"), cap)
-            page++; fetched++
+                "with_type" to "2", "with_status" to "3", "sort_by" to "popularity.desc",
+                "include_adult" to "false")
+            val items = miniseriesRows(response.optJSONArray("results"), cap)
+            val nextSkip = if (page < minOf(500, response.optInt("total_pages"))) page * 20 else null
+            Page(items, nextSkip)
         }
-        val items = found.distinctBy { it.optString("id") }
-        return Page(items, if (page <= lastPage) (page - 1) * 20 else null)
     }
 
     private fun miniseriesRows(rows: JSONArray?, cap: Int): List<JSONObject> {
@@ -227,7 +217,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                     .put("episodes", episodes)
             }
         }
-        return workers.invokeAll(tasks, 15, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+        return miniseriesWorkers.invokeAll(tasks, 15, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
     }
 
     fun search(type: String, query: String): List<JSONObject> {
@@ -271,6 +261,23 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     companion object {
         private const val CINEMETA = "https://v3-cinemeta.strem.io"
         private const val TMDB = "https://api.themoviedb.org/3"
+        private const val MINISERIES_PAGE_TARGET = 24
+        private const val MINISERIES_SCAN_LIMIT = 6
+
+        // Keep TMDB's unfiltered offset. Include all matches from the last page so the next request cannot skip any.
+        internal fun fillMiniseriesPage(skip: Int, fetch: (Int) -> Page): Page {
+            val items = linkedMapOf<String, JSONObject>()
+            var nextSkip: Int? = skip
+            repeat(MINISERIES_SCAN_LIMIT) {
+                val offset = nextSkip ?: return Page(items.values.toList(), null)
+                val page = fetch(offset)
+                for (item in page.items) items.putIfAbsent(item.getString("id"), item)
+                nextSkip = page.nextSkip
+                if (items.size >= MINISERIES_PAGE_TARGET) return Page(items.values.toList(), nextSkip)
+            }
+            return Page(items.values.toList(), nextSkip)
+        }
+
         /** Discover catalog and Home row for complete mini-series; the option is the maximum number of episodes. */
         val MINISERIES = Catalog("series", "tmdb.miniseries", "Mini-series (complete)",
             listOf("Up to 10 episodes", "Up to 6 episodes", "Up to 8 episodes", "Up to 12 episodes", "Up to 15 episodes"),
