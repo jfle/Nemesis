@@ -99,6 +99,7 @@ data class DeviceCaps(
     val hdrDisplay: Boolean,
     val dts: Boolean,
     val truehd: Boolean,
+    val hdrFormats: Set<String> = emptySet(),
 ) {
     /** The resolution that fills this screen without wasting storage: 1080p up to ~1600 px, 4K above. */
     val bestRes: String get() = when { screenShort >= 1600 -> "2160p"; screenShort >= 1000 -> "1080p"; screenShort >= 700 -> "720p"; else -> "480p" }
@@ -108,6 +109,22 @@ data class DeviceCaps(
 /** Ranks downloadable streams for this device and for subtitle fit. Pure (unit-tested). */
 object StreamRank {
     val LADDER = listOf("2160p", "1440p", "1080p", "720p", "480p")
+    private val dolbyVisionLabel = Regex("""(?i)(?<![a-z0-9])(?:dolby[ ._-]*vision|dovi|dv|dvhe(?:[.0-9]+)?|dvh1(?:[.0-9]+)?)(?![a-z0-9])""")
+    private val hdr10PlusLabel = Regex("""(?i)\bhdr10(?:\+|[ ._-]*plus)""")
+    private val hdr10Label = Regex("""(?i)\bhdr(?:10)?\b|\bpq\b""")
+    private val hlgLabel = Regex("""(?i)\bhlg\b""")
+
+    fun automaticVideoSafe(label: String, filename: String?, caps: DeviceCaps): Boolean {
+        val text = "$label ${filename.orEmpty()}"
+        if (dolbyVisionLabel.containsMatchIn(text)) return false
+        val requiredHdr = when {
+            hdr10PlusLabel.containsMatchIn(text) -> "hdr10plus"
+            hlgLabel.containsMatchIn(text) -> "hlg"
+            hdr10Label.containsMatchIn(text) -> "hdr10"
+            else -> null
+        }
+        return requiredHdr == null || requiredHdr in caps.hdrFormats
+    }
 
     data class Input(
         val label: String, val filename: String?, val tokens: Set<String>, val res: String?, val size: Long?, val order: Int,

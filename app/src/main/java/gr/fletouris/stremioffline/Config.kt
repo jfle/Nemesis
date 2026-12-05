@@ -16,6 +16,7 @@ class Config(private val ctx: Context) {
     @Volatile var catalogLanguage = "en-US"; private set
     @Volatile var player = "media3"
     @Volatile var autoOnlineSubs = true
+    @Volatile var safeAutoStreams = true
     @Volatile var seekSeconds = 10
     @Volatile var progressiveSeek = true
     @Volatile var playerFallback = true   // retry a failed stream in the next built-in player
@@ -39,6 +40,8 @@ class Config(private val ctx: Context) {
     @Volatile var introSkip = "auto"      // opening credits: "auto" (skip with Undo), "button" or "off"
     @Volatile var audioLanguage = "eng"
     var subtitleLangs = mutableListOf("ell")
+    @Volatile var translationLanguage: String? = null
+    @Volatile var launchOnBoot = false
     var maxSubsPerLang = 2
     var maxConcurrent = 1
     // Travel-friendly downloads
@@ -50,6 +53,9 @@ class Config(private val ctx: Context) {
     @Volatile var homeAssistantUrl: String? = null   // e.g. http://192.168.1.128:8123
     @Volatile var homeAssistantToken: String? = null // long-lived access token (kept on the device only)
     @Volatile var homeAssistantDevice = ""    // name used in Home Assistant events
+    @Volatile var mqttBroker: String? = null
+    @Volatile var mqttUser: String? = null
+    @Volatile var mqttPassword: String? = null
     @Volatile var myApps = emptyList<String>(); private set   // 4.1: package names shown on My Apps, in order
     @Volatile var myAppsHidden = emptySet<String>(); private set   // 4.1: apps in myApps shown only after the PIN
     private var appsPinSalt: String? = null
@@ -80,6 +86,10 @@ class Config(private val ctx: Context) {
 
     @Synchronized fun load() {
         val j = U.readJson(file) ?: return
+        read(j)
+    }
+
+    private fun read(j: JSONObject) {
         j.str("downloadDir")?.let { downloadDir = File(it) }
         streamProviders = list(j.optJSONArray("streamProviders")).mapNotNull(EmbeddedStreams::manifestUrl).distinct().take(EmbeddedStreams.MAX_PROVIDERS)
         tmdbKey = j.str("tmdbKey")
@@ -87,6 +97,7 @@ class Config(private val ctx: Context) {
         catalogLanguage = j.optString("catalogLanguage").takeIf { LANGUAGE.matches(it) } ?: "en-US"
         player = PlaybackLauncher.preference(j.optString("player"))
         autoOnlineSubs = j.optBoolean("autoOnlineSubs", true)
+        safeAutoStreams = j.optBoolean("safeAutoStreams", true)
         seekSeconds = j.optInt("seekSeconds", 10).takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) } ?: 10
         progressiveSeek = j.optBoolean("progressiveSeek", true)
         playerFallback = j.optBoolean("playerFallback", true)
@@ -108,12 +119,15 @@ class Config(private val ctx: Context) {
         introSkip = j.optString("introSkip", "auto").takeIf { it in setOf("auto", "button", "off") } ?: "auto"
         audioLanguage = AudioLanguages.preference(j.optString("audioLanguage"))
         j.optJSONArray("subtitleLangs")?.let { a -> subtitleLangs = MutableList(a.length()) { a.getString(it) } }
+        translationLanguage = j.str("translationLanguage")?.takeIf { it in AiKinds.languages }
+        launchOnBoot = j.optBoolean("launchOnBoot")
         maxSubsPerLang = j.optInt("maxSubsPerLang", maxSubsPerLang)
         maxConcurrent = j.optInt("maxConcurrent", maxConcurrent)
         wifiOnly = j.optBoolean("wifiOnly", false); nightOnly = j.optBoolean("nightOnly", false)
         nightStart = j.optInt("nightStart", 1).coerceIn(0, 23); nightEnd = j.optInt("nightEnd", 7).coerceIn(0, 23)
         storageLimitGb = j.optInt("storageLimitGb", 0).coerceIn(0, 4000)
         homeAssistantUrl = j.str("homeAssistantUrl"); homeAssistantToken = j.str("homeAssistantToken"); homeAssistantDevice = j.optString("homeAssistantDevice", "")
+        mqttBroker = j.str("mqttBroker"); mqttUser = j.str("mqttUser"); mqttPassword = j.str("mqttPassword")
         myApps = list(j.optJSONArray("myApps")).filter(MyApps::validPackage).distinct().take(MyApps.MAX)
         appsPinSalt = j.str("appsPinSalt"); appsPinHash = j.str("appsPinHash")
         if (appsPinSalt == null) appsPinHash = null
@@ -126,6 +140,17 @@ class Config(private val ctx: Context) {
         episodeAlerts = j.optBoolean("episodeAlerts", false)
         deleteWatched = j.optBoolean("deleteWatched", deleteWatched)
         stremioAuthKey = j.str("stremioAuthKey"); stremioEmail = j.str("stremioEmail")
+    }
+
+    @Synchronized fun sharedSnapshot(): JSONObject = toJson().apply {
+        DEVICE_SETTINGS.forEach(::remove)
+    }
+
+    @Synchronized fun applySharedSnapshot(shared: JSONObject) {
+        val merged = toJson()
+        shared.keys().forEach { key -> if (key !in DEVICE_SETTINGS && merged.has(key)) merged.put(key, shared.get(key)) }
+        read(merged)
+        save()
     }
 
     @Synchronized fun setAccount(key: String, email: String) { stremioAuthKey = key; stremioEmail = email; save() }
@@ -148,6 +173,7 @@ class Config(private val ctx: Context) {
         put("catalogRegion", catalogRegion); put("catalogLanguage", catalogLanguage)
         put("player", player)
         put("autoOnlineSubs", autoOnlineSubs)
+        put("safeAutoStreams", safeAutoStreams)
         put("seekSeconds", seekSeconds)
         put("progressiveSeek", progressiveSeek)
         put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough)
@@ -159,9 +185,13 @@ class Config(private val ctx: Context) {
         put("episodeAlerts", episodeAlerts)
         put("audioLanguage", audioLanguage)
         put("subtitleLangs", JSONArray(subtitleLangs))
+        put("translationLanguage", translationLanguage ?: JSONObject.NULL)
+        put("translationLanguages", JSONObject(AiKinds.languages))
+        put("launchOnBoot", launchOnBoot)
         put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
         put("wifiOnly", wifiOnly); put("nightOnly", nightOnly); put("nightStart", nightStart); put("nightEnd", nightEnd); put("storageLimitGb", storageLimitGb)
         put("homeAssistantUrl", homeAssistantUrl ?: JSONObject.NULL); put("homeAssistantToken", homeAssistantToken ?: JSONObject.NULL); put("homeAssistantDevice", homeAssistantDevice)
+        put("mqttBroker", mqttBroker ?: JSONObject.NULL); put("mqttUser", mqttUser ?: JSONObject.NULL); put("mqttPassword", mqttPassword ?: JSONObject.NULL)
         put("myApps", JSONArray(myApps)); put("myAppsHidden", JSONArray(myAppsHidden.toList()))
         put("appsPinSalt", appsPinSalt ?: JSONObject.NULL); put("appsPinHash", appsPinHash ?: JSONObject.NULL)
         put("quality", quality); put("v3", true)
@@ -172,6 +202,7 @@ class Config(private val ctx: Context) {
     /** What the UI may see (no auth token). */
     @Synchronized fun publicJson(): JSONObject = toJson().apply {
         remove("stremioAuthKey"); remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
+        remove("mqttPassword"); put("hasMqttPassword", mqttPassword != null)
         remove("myApps"); remove("myAppsHidden"); remove("appsPinSalt"); remove("appsPinHash")   // only through /api/apps
         put("hasAppsPin", appsPinHash != null)
         put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null)
@@ -242,6 +273,7 @@ class Config(private val ctx: Context) {
         if (p.has("catalogLanguage")) p.optString("catalogLanguage").takeIf(LANGUAGE::matches)?.let { catalogLanguage = it }
         if (p.has("player")) player = PlaybackLauncher.preference(p.optString("player"))
         if (p.has("autoOnlineSubs")) autoOnlineSubs = p.optBoolean("autoOnlineSubs", autoOnlineSubs)
+        if (p.has("safeAutoStreams")) safeAutoStreams = p.optBoolean("safeAutoStreams", safeAutoStreams)
         if (p.has("seekSeconds")) p.optInt("seekSeconds").takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) }?.let { seekSeconds = it }
         if (p.has("progressiveSeek")) progressiveSeek = p.optBoolean("progressiveSeek", progressiveSeek)
         if (p.has("playerFallback")) playerFallback = p.optBoolean("playerFallback", playerFallback)
@@ -263,6 +295,8 @@ class Config(private val ctx: Context) {
         if (p.has("subOutline") && p.optString("subOutline") in SUB_OUTLINES) subOutline = p.optString("subOutline")
         if (p.has("audioLanguage")) audioLanguage = AudioLanguages.preference(p.optString("audioLanguage"))
         if (p.has("subtitleLangs")) subtitleLangs = list(p.get("subtitleLangs")).map { U.normLang(it) }.filter { it != "und" }.distinct().toMutableList().ifEmpty { mutableListOf("ell") }
+        if (p.has("translationLanguage")) translationLanguage = p.str("translationLanguage")?.takeIf { it in AiKinds.languages }
+        if (p.has("launchOnBoot")) launchOnBoot = p.optBoolean("launchOnBoot")
         if (p.has("maxSubsPerLang")) maxSubsPerLang = p.optInt("maxSubsPerLang", 2).coerceIn(1, 5)
         if (p.has("maxConcurrent")) maxConcurrent = p.optInt("maxConcurrent", 1).coerceIn(1, 4)
         if (p.has("wifiOnly")) wifiOnly = p.optBoolean("wifiOnly")
@@ -273,6 +307,14 @@ class Config(private val ctx: Context) {
         if (p.has("homeAssistantUrl")) homeAssistantUrl = p.optString("homeAssistantUrl").trim().trimEnd('/').takeIf { Regex("^https?://[^\\s]+$").matches(it) }
         if (p.has("homeAssistantToken")) homeAssistantToken = p.optString("homeAssistantToken").trim().takeIf { it.isNotEmpty() && it != "null" }
         if (p.has("homeAssistantDevice")) homeAssistantDevice = p.optString("homeAssistantDevice").trim().take(40)
+        if (p.has("mqttBroker")) mqttBroker = p.str("mqttBroker")?.trim()?.takeIf {
+            runCatching { java.net.URI(it) }.getOrNull()?.let { uri ->
+                uri.scheme in setOf("tcp", "ssl") && uri.host != null && uri.userInfo == null &&
+                    uri.path.isNullOrEmpty() && uri.query == null && uri.fragment == null && uri.port in 1..65535
+            } == true
+        }
+        if (p.has("mqttUser")) mqttUser = p.str("mqttUser")?.trim()
+        if (p.has("mqttPassword")) mqttPassword = p.str("mqttPassword")
         if (p.has("quality") && p.optString("quality") in U.RES) quality = p.optString("quality")
         if (p.has("preferCompatible")) preferCompatible = p.optBoolean("preferCompatible")
         if (p.has("smartDownloads")) smartDownloads = p.optBoolean("smartDownloads")
@@ -282,6 +324,7 @@ class Config(private val ctx: Context) {
     }
 
     companion object {
+        private val DEVICE_SETTINGS = setOf("homeAssistantDevice", "downloadDir", "translationLanguages")
         private val REGION = Regex("[A-Z]{2}")
         private val LANGUAGE = Regex("[a-z]{2}-[A-Z]{2}")
         val UI_LANGUAGES = setOf("en", "el")

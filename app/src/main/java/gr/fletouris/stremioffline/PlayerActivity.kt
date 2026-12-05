@@ -86,12 +86,12 @@ class PlayerActivity : AppCompatActivity() {
     private var listening: Runnable? = null
     private var autoDone = false
     private var autoTries = 0
-    /** Streams: the add-on's retimed subtitle may belong to another cut, so check it against the sound that is actually played. */
+    /** Check sidecars without verified timing against the sound that is actually played. */
     private val autoSyncRun = object : Runnable {
         override fun run() {
             val p = player ?: return
-            if (autoDone || autoTries >= 3 || subChoice != "addon" || subOffset != 0L) return
-            if (listening != null || !p.isPlaying || cues.size < 20) { handler.postDelayed(this, 10_000); return }
+            if (autoDone || autoTries >= 3 || cues.size < 20 || subOffset != 0L) return
+            if (listening != null || !p.isPlaying) { handler.postDelayed(this, 10_000); return }
             autoTries++
             listenAndSync(auto = true)
             handler.postDelayed(this, 100_000)
@@ -206,37 +206,6 @@ class PlayerActivity : AppCompatActivity() {
             change(index)
             dialog.dismiss()
         }.setNegativeButton(el("Cancel"), null).show()
-    }
-
-    private fun captionAppearance() {
-        val labels = arrayOf("Size", "Text color", "Background", "Outline", "Reset appearance")
-        AlertDialog.Builder(this).setTitle(el("Subtitle appearance")).setItems(elAll(labels)) { _, which ->
-            when (which) {
-                0 -> captionChoice("Size", "subSize", arrayOf("Small", "Medium", "Large", "Extra large", "Largest"), (0..4).map { it }, Core.cfg.subSize)
-                1 -> captionChoice("Text color", "subColor", arrayOf("White", "Yellow", "Cyan", "Green", "Magenta"),
-                    listOf("#FFFFFF", "#FFFF00", "#00FFFF", "#00FF00", "#FF00FF"), Core.cfg.subColor)
-                2 -> captionChoice("Background", "subBackground", arrayOf("None", "Semi-transparent", "Black"), listOf("none", "semi", "solid"), Core.cfg.subBackground)
-                3 -> captionChoice("Outline", "subOutline", arrayOf("None", "Shadow", "Outline"), listOf("none", "shadow", "outline"), Core.cfg.subOutline)
-                else -> {
-                    Core.cfg.update(org.json.JSONObject().put("subSize", 1).put("subColor", "#FFFFFF").put("subBackground", "semi").put("subOutline", "shadow"))
-                    applyCaptionStyle()
-                }
-            }
-        }.setNegativeButton(el("Close"), null).show()
-    }
-
-    /** Subtitle style lives in the shared settings (Settings > Player > Subtitles), so all three players match. */
-    private fun captionChoice(title: String, key: String, labels: Array<String>, values: List<Any>, current: Any) {
-        choose(title, labels, values.indexOf(current).coerceAtLeast(0)) {
-            Thread { Core.cfg.update(org.json.JSONObject().put(key, values[it])) }.start()
-            when (key) {
-                "subSize" -> Core.cfg.subSize = values[it] as Int
-                "subColor" -> Core.cfg.subColor = values[it] as String
-                "subBackground" -> Core.cfg.subBackground = values[it] as String
-                "subOutline" -> Core.cfg.subOutline = values[it] as String
-            }
-            applyCaptionStyle()
-        }
     }
 
     private fun applyCaptionStyle() {
@@ -361,6 +330,7 @@ class PlayerActivity : AppCompatActivity() {
             else -> local?.subs?.firstOrNull()?.file?.name ?: "builtin"
         }
         loadCues()
+        watchSubtitleSound()
         val url = online?.optString("url")
         configureCast(online)
         val item = MediaItem.Builder().setUri(if (local != null) Uri.fromFile(local.video) else Uri.parse(url)).build()
@@ -401,6 +371,7 @@ class PlayerActivity : AppCompatActivity() {
                 private var rejectedAudio = false
                 private var rememberedSource = false
                 private var fpsChecked = false
+                private var checkedSubtitles = false
                 override fun onRenderedFirstFrame() {
                     if (fpsChecked) return
                     fpsChecked = true
@@ -412,6 +383,24 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 override fun onTracksChanged(tracks: Tracks) {
+                    if (!checkedSubtitles && online != null && Core.cfg.autoOnlineSubs &&
+                        tracks.containsType(C.TRACK_TYPE_VIDEO)) {
+                        checkedSubtitles = true
+                        if (subChoice == "builtin") {
+                            val greek = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                                .firstNotNullOfOrNull { group ->
+                                    (0 until group.length).firstOrNull { index ->
+                                        val format = group.getTrackFormat(index)
+                                        group.isTrackSupported(index) && AudioLanguages.code(format.language) == "ell" &&
+                                            format.selectionFlags and C.SELECTION_FLAG_FORCED == 0
+                                    }?.let { TrackSelectionOverride(group.mediaTrackGroup, it) }
+                                }
+                            if (greek == null) {
+                                pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                onlineSubtitles?.selectPreferred({ pl.duration }, ::selectAddonSubtitle)
+                            } else pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon().setOverrideForType(greek).build()
+                        }
+                    }
                     tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->
                         (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { FrameRate.match(this@PlayerActivity, g.getTrackFormat(it).frameRate) }
                     }
@@ -432,7 +421,11 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
 
-                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { ui.setPlaying(play, playWhenReady) }
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    ui.setPlaying(play, playWhenReady)
+                    if (playWhenReady) onlinePlayback.resume(id, streamKey, pl.currentPosition)
+                    else onlinePlayback.paused()
+                }
 
                 override fun onPlaybackStateChanged(state: Int) {
                     ui.loading(state == Player.STATE_BUFFERING)
@@ -460,7 +453,6 @@ class PlayerActivity : AppCompatActivity() {
             })
             pl.prepare(); pl.playWhenReady = true
         }
-        if (online != null && Core.cfg.autoOnlineSubs && subChoice != "off") onlineSubtitles?.selectPreferred(::selectAddonSubtitle)
         handler.removeCallbacks(ticker); handler.postDelayed(ticker, 5000)
         handler.removeCallbacks(subTicker); handler.post(subTicker)
         introCtl.load(id)
@@ -525,7 +517,6 @@ class PlayerActivity : AppCompatActivity() {
         addonSubtitleLanguage = track.lang
         addonSubtitleLabel = "${AudioLanguages.display(track.lang)} · ${track.source}"
         applyChoice("addon")
-        if (onlineSubtitles != null && subOffset == 0L) { autoDone = false; autoTries = 0; handler.removeCallbacks(autoSyncRun); handler.postDelayed(autoSyncRun, 20_000) }
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -593,6 +584,18 @@ class PlayerActivity : AppCompatActivity() {
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !builtin).build() }
         if (!builtin) view.subtitleView?.setCues(emptyList())
         loadCues(); renderCues(); savePref()
+        watchSubtitleSound()
+    }
+
+    private fun watchSubtitleSound() {
+        handler.removeCallbacks(autoSyncRun)
+        autoDone = false
+        autoTries = 0
+        if (subOffset != 0L || cues.size < 20) return
+        val status = subChoice?.let { syncRec?.optJSONObject(it)?.optString("status") }
+        if (status !in setOf("embedded", "ok", "synced", "split")) {
+            handler.postDelayed(autoSyncRun, 20_000)
+        }
     }
 
     private fun savePref() { if (streamKey != null) return; val cur = id; val c = subChoice; val o = subOffset; Thread { runCatching { Core.progress.setSubPref(cur, c, o) } }.start() }
@@ -663,7 +666,7 @@ class PlayerActivity : AppCompatActivity() {
         val picker = onlineSubtitles
         val scroll = ScrollView(this).apply { addView(box) }
         val dialog = AlertDialog.Builder(this).setTitle(el("Subtitles")).setView(scroll)
-            .setNeutralButton(el("Appearance")) { _, _ -> captionAppearance() }
+            .setNeutralButton(el("Appearance")) { _, _ -> showSubtitleAppearance(this, ::applyCaptionStyle) }
             .setPositiveButton(el("Done"), null).create()
         box.addView(playerButton(el(StreamSubSync.MENU_LABEL)) { dialog.dismiss(); listenAndSync() }, 0)
         if (builtinTextTracks().isNotEmpty()) box.addView(playerButton(el("Subtitles inside the video")) {
@@ -696,6 +699,7 @@ class PlayerActivity : AppCompatActivity() {
                         listening = null
                         val win = speechTap.result()
                         val m = win?.let { AudioSpeech.matchWindow(cues, it) }
+                        android.util.Log.i("StremiSync", "engine=media3 auto=$auto cues=${cues.size} heard=${win?.spans?.size} match=${m?.first}/${m?.second}")
                         if (m == null) { if (!auto) Toast.makeText(this@PlayerActivity, el("Couldn't match the subtitle to the speech. Try again in a talkative scene."), Toast.LENGTH_LONG).show() }
                         else {
                             autoDone = true; val shift = -m.first + 400  // the audio sink runs ~0.4 s ahead of what is heard (calibrated on an in-sync title)
@@ -742,6 +746,9 @@ class PlayerActivity : AppCompatActivity() {
         onlinePlayback.close()
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(subTicker)
+        handler.removeCallbacks(autoSyncRun)
+        listening?.let { handler.removeCallbacks(it) }
+        listening = null
         handler.removeCallbacks(introTick)
         introCtl.persist()
         player?.release()

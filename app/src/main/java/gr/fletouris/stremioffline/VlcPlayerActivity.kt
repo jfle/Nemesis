@@ -135,7 +135,7 @@ class VlcPlayerActivity : AppCompatActivity() {
 
         chrome = ui.bottom
         ui.left.addView(ui.icon(R.drawable.ic_player_rewind, "−${Core.cfg.seekSeconds}s") { seek(lastPosition - SeekControls.stepMs) })
-        play = ui.icon(R.drawable.ic_player_pause, tr("Pause", "Παύση"), big = true) { player?.let { current -> if (current.isPlaying) current.pause() else current.play() } }
+        play = ui.icon(R.drawable.ic_player_pause, tr("Pause", "Παύση"), big = true) { togglePlayback() }
         ui.left.addView(play)
         ui.left.addView(ui.icon(R.drawable.ic_player_forward, "+${Core.cfg.seekSeconds}s") { seek(lastPosition + SeekControls.stepMs) })
         if (onlineKey != null && OnlinePlayback.isEpisode(id)) ui.left.addView(ui.icon(R.drawable.ic_player_next, tr("Next episode", "Επόμενο επεισόδιο")) {
@@ -224,6 +224,7 @@ class VlcPlayerActivity : AppCompatActivity() {
                 when (event.type) {
                     MediaPlayer.Event.Buffering -> ui.loading(event.buffering < 100f)
                     MediaPlayer.Event.Playing -> {
+                        onlinePlayback.resume(id, onlineKey, lastPosition)
                         ui.loading(false)
                         if (!playbackReady && online != null && onlineKey != null) {
                             val media = controller.media
@@ -246,6 +247,20 @@ class VlcPlayerActivity : AppCompatActivity() {
                         ui.setPlaying(play, true)
                         val firstStart = !playbackReady
                         playbackReady = true
+                        if (firstStart && online != null && Core.cfg.autoOnlineSubs) {
+                            val media = controller.media
+                            val greek = try {
+                                (0 until (media?.trackCount ?: 0)).mapNotNull { media?.getTrack(it) as? IMedia.SubtitleTrack }
+                                    .firstOrNull { AudioLanguages.code(it.language) == "ell" }
+                            } finally { media?.release() }
+                            if (greek != null) controller.setSpuTrack(greek.id)
+                            else {
+                                controller.setSpuTrack(-1)
+                                onlineSubtitles?.selectPreferred({ duration.takeIf { it > 0 } ?: controller.length }) { file, track ->
+                                    attachSubtitle(controller, file, track, false)
+                                }
+                            }
+                        }
                         if (firstStart) local?.subs?.firstOrNull()?.let { attachSubtitleFile(controller, it.file, it.lang, false) }
                         pendingSubtitle?.let { (file, track) -> attachSubtitle(controller, file, track, false) }
                         pendingSubtitle = null
@@ -255,7 +270,10 @@ class VlcPlayerActivity : AppCompatActivity() {
                         }
                         applyPlayback()
                     }
-                    MediaPlayer.Event.Paused -> ui.setPlaying(play, false)
+                    MediaPlayer.Event.Paused -> {
+                        onlinePlayback.paused()
+                        ui.setPlaying(play, false)
+                    }
                     MediaPlayer.Event.Vout -> controller.currentVideoTrack?.let { v ->
                         if (v.frameRateDen > 0 && v.frameRateNum > 0) FrameRate.match(this, v.frameRateNum.toFloat() / v.frameRateDen)
                     }
@@ -279,9 +297,6 @@ class VlcPlayerActivity : AppCompatActivity() {
                 }
             }
             controller.play()
-            if (online != null && Core.cfg.autoOnlineSubs) onlineSubtitles?.selectPreferred { file, track ->
-                attachSubtitle(controller, file, track, false)
-            }
             handler.post(ticker)
             introCtl.load(id)
         } catch (_: RuntimeException) {
@@ -322,6 +337,16 @@ class VlcPlayerActivity : AppCompatActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    private fun startPlayback(current: MediaPlayer) {
+        onlinePlayback.resume(id, key, lastPosition)
+        current.play()
+    }
+
+    private fun togglePlayback() {
+        val current = player ?: return
+        if (current.isPlaying) current.pause() else startPlayback(current)
+    }
+
     private fun seek(target: Long) {
         val current = player ?: return
         if (duration <= 0 || !current.isSeekable) return
@@ -348,6 +373,12 @@ class VlcPlayerActivity : AppCompatActivity() {
                 }) }
                 add(StreamSubSync.MENU_LABEL to { subSync.now() })
                 add("Subtitle timing" to ::subtitleTiming)
+                add("Appearance" to {
+                    showSubtitleAppearance(this@VlcPlayerActivity) {
+                        android.widget.Toast.makeText(this@VlcPlayerActivity,
+                            el("VLC applies subtitle appearance the next time playback opens."), android.widget.Toast.LENGTH_LONG).show()
+                    }
+                })
                 val local = if (key == null) Core.library.find(id) else null
                 val saved = local?.subs.orEmpty()
                 for (sub in saved) {
@@ -432,12 +463,12 @@ class VlcPlayerActivity : AppCompatActivity() {
             return true
         }
         if (event.action == android.view.KeyEvent.ACTION_DOWN && ::chrome.isInitialized) {
-            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) { player?.let { if (it.isPlaying) it.pause() else it.play() }; return true }
-            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY) { player?.play(); return true }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) { togglePlayback(); return true }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY) { player?.let(::startPlayback); return true }
             if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PAUSE) { player?.pause(); return true }
             if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_STOP) { finish(); return true }
             if (!focusShown) when (event.keyCode) {
-                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { player?.let { if (it.isPlaying) it.pause() else it.play() }; return true }
+                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { togglePlayback(); return true }
                 android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent.KEYCODE_INFO -> { showChrome(); return true }
             }
             if (!hidden) { handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000) }
@@ -445,13 +476,11 @@ class VlcPlayerActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
     private fun playbackMenu() {
-        val options = listOf("Playback speed", "Picture fit", "Switch player", "Subtitle timing") +
-            (if (key != null) listOf("Choose another stream") else emptyList()) + StreamSubSync.MENU_LABEL +
+        val options = listOf("Playback speed", "Picture fit", "Switch player") +
+            (if (key != null) listOf("Choose another stream") else emptyList()) +
             (if (U.parseId(id).isEpisode) listOf(IntroController.MENU_LABEL) else emptyList())
         AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, index ->
-            if (options[index] == StreamSubSync.MENU_LABEL) { subSync.now(); return@setItems }
             if (options[index] == IntroController.MENU_LABEL) { introCtl.showOpeningOptions(this); return@setItems }
-            if (index == 3) { subtitleTiming(); return@setItems }
             if (options[index] == "Choose another stream") {
                 key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }
                 return@setItems

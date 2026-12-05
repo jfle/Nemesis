@@ -1,6 +1,7 @@
 package gr.fletouris.stremioffline
 
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -11,6 +12,49 @@ import org.json.JSONObject
  */
 class StremioAccount(private val cfg: Config, private val client: AddonClient) {
     private val api = "https://api.strem.io/api"
+    private val linking = "https://link.stremio.com/api/v2"
+    private var linkAttempt: Pair<String, Long>? = null
+
+    private fun linkCall(method: String, code: String? = null): JSONObject {
+        val url = "$linking/$method".toHttpUrl().newBuilder()
+            .addQueryParameter("type", method.replaceFirstChar { it.uppercase() })
+        if (code != null) url.addQueryParameter("code", code)
+        val request = Request.Builder().url(url.build()).header("User-Agent", client.ua).build()
+        return client.http.newCall(request).execute().use { response ->
+            runCatching { JSONObject(response.body?.string().orEmpty()) }
+                .getOrElse { throw ApiError(502, "Stremio linking is unavailable (HTTP ${response.code}).") }
+        }
+    }
+
+    @Synchronized fun startLink(): JSONObject {
+        val result = linkCall("create").optJSONObject("result")
+            ?: throw ApiError(502, "Stremio could not create a sign-in code.")
+        val code = result.optString("code")
+        val link = result.optString("link").toHttpUrl()
+        val qr = result.optString("qrcode").toHttpUrl()
+        require(code.isNotBlank() && listOf(link, qr).all { it.isHttps && it.host == "link.stremio.com" })
+        linkAttempt = code to (android.os.SystemClock.elapsedRealtime() + 300_000)
+        return JSONObject().put("code", code).put("link", link.toString()).put("qrcode", qr.toString())
+    }
+
+    @Synchronized fun finishLink(code: String): JSONObject {
+        val attempt = linkAttempt
+        if (attempt?.first != code || android.os.SystemClock.elapsedRealtime() >= attempt.second) {
+            return JSONObject().put("expired", true)
+        }
+        val response = linkCall("read", code)
+        val error = response.optJSONObject("error")
+        if (error != null && error.optInt("code") != 101) {
+            throw ApiError(502, "Stremio could not check this sign-in.")
+        }
+        val key = response.optJSONObject("result")?.str("authKey")
+            ?: return JSONObject().put("waiting", true)
+        val user = call("getUser", JSONObject().put("type", "GetUser").put("authKey", key))
+        val email = user.str("email") ?: throw ApiError(502, "Stremio did not return the linked account.")
+        cfg.setAccount(key, email)
+        linkAttempt = null
+        return JSONObject().put("ok", true)
+    }
 
     private fun call(method: String, body: JSONObject): JSONObject {
         val req = Request.Builder().url("$api/$method").header("User-Agent", client.ua)
@@ -37,7 +81,8 @@ class StremioAccount(private val cfg: Config, private val client: AddonClient) {
         return JSONObject().put("ok", true).put("email", cfg.stremioEmail)
     }
 
-    fun logout() {
+    @Synchronized fun logout() {
+        linkAttempt = null
         cfg.stremioAuthKey?.let { k -> runCatching { call("logout", JSONObject().put("type", "Logout").put("authKey", k)) } }
         cfg.clearAccount()
     }

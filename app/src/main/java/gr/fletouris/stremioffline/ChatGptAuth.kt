@@ -360,6 +360,7 @@ class ChatGptAuth(private val dir: File, private val http: OkHttpClient, private
                 .put("expires_at", System.currentTimeMillis() + tok.optLong("expires_in", 3600) * 1000).put("needsReauth", false)
             scope?.let { c.put("scope", it) }
             save(id, c)
+            runCatching { android.util.Log.i("NemesisAuth", "ChatGPT session refreshed") }
             return access
         } catch (e: IOException) {
             if (rejectedToken == null && current.isNotBlank() && expiry > System.currentTimeMillis()) return current

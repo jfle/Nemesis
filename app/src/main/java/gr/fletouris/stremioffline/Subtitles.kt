@@ -30,8 +30,12 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         val localSource: File? = null, val embeddedTrack: Int? = null,
     ) {
         val lang get() = match.lang
+        fun sourceLabel(): String? = reference?.takeIf { ai }?.let {
+            translationSourceLabel(it.lang, it.release, embeddedTrack)
+        }
     }
     data class OnlineResult(val tracks: List<OnlineTrack>, val translations: List<OnlineTrack>, val failed: Boolean)
+    data class Source(val cues: List<Cue>, val label: String)
 
     fun matches(type: String, id: String, filename: String?, hash: String?, size: Long, includeCatalog: Boolean = false): List<Match> {
         val release = Release.parse(filename)
@@ -84,8 +88,8 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
             val saved = local?.let { savedTranslationOptions(it, target) }.orEmpty()
             saved + translationOptions(sources, target)
         } else emptyList()
-        val aiTrack = translations.firstOrNull()?.takeIf { downloaded == null && ai.autoFallback() && target in preferred }
-        val tracks = (native + listOfNotNull(aiTrack)).sortedWith(compareBy(
+        val automatic = if (downloaded == null && ai.autoFallback()) translations.take(3) else emptyList()
+        val tracks = (native + automatic).sortedWith(compareBy(
             { preferred.indexOf(it.lang).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }, { it.rank }, { -it.match.score }
         )).take(100)
         return OnlineResult(tracks, translations, matches.isFailure)
@@ -94,10 +98,13 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     fun saveTrackForDownload(video: File, track: OnlineTrack, cached: File): File {
         require(video.isFile && U.isInside(Core.library.root, video)) { "This download is no longer available." }
         val text = cached.readText()
-        val saved = Core.library.saveSubtitle(video, track.lang, text, if (track.ai) "ai" else "OpenSubtitles")
+        val saved = Core.library.saveSubtitle(video, track.lang, text, if (track.ai) "ai" else "OpenSubtitles", track.sourceLabel())
         cached.delete()
         return saved
     }
+
+    fun lastTranslationSource(video: File): String? =
+        SubMeta.read(requireNotNull(video.parentFile), video.nameWithoutExtension).str("lastTranslationSource")
 
     private fun savedTranslationOptions(local: Library.Local, target: String): List<OnlineTrack> {
         fun track(file: File, lang: String, label: String, embedded: Int? = null): OnlineTrack {
@@ -109,10 +116,17 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         val embedded = runCatching { if (Mkv.isMkv(local.video)) Mkv.read(local.video, withCues = false)?.textTracks else null }.getOrNull()
             .orEmpty().filter { !it.forced && U.normLang(it.lang.substringBefore('-')) != target }
             .map { track(local.video, U.normLang(it.lang.substringBefore('-')), it.name ?: "Embedded track ${it.number}", it.number) }
-        return sidecars + embedded
+        return (embedded + sidecars).sortedBy { sourceLanguageRank(it.reference?.lang.orEmpty()) }
     }
 
-    fun saveOnlineTrack(track: OnlineTrack, dir: File, verifiedOnly: Boolean = false, fresh: Boolean = false): File {
+    fun saveOnlineTrack(track: OnlineTrack, dir: File, verifiedOnly: Boolean = false, fresh: Boolean = false,
+                        durationMs: Long = 0): File {
+        fun checkLength(cues: List<Cue>, match: Match): List<Cue> {
+            if (durationMs <= 0 || match.hash) return cues
+            val fit = SyncEngine.durationOnly(cues, durationMs)
+            require(fit.status != "rejected") { "This subtitle does not match the video length." }
+            return if (fit.changes) fit.apply(cues) else cues
+        }
         var cues: List<Cue>
         if (track.ai) {
             val ref = requireNotNull(track.reference)
@@ -122,7 +136,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                 else source.inputStream().use(::readBounded).let { SubText.parse(decode(it, ref.lang).first) }
             cues = raw?.takeIf { it.size >= 5 && SubText.translationProgress(it) == null }
                 ?: throw IllegalArgumentException("The source subtitle could not be loaded.")
-            cues = Core.ai.translateOnline(cues, track.lang, fresh)
+            cues = Core.ai.translateOnline(checkLength(cues, ref), track.lang, fresh)
         } else {
             cues = usableCues(track.match) ?: throw IllegalArgumentException("This subtitle could not be loaded.")
             if (!track.match.verified && track.reference != null) {
@@ -134,6 +148,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                 if (fit?.changes == true && fit.conf >= 0.5) cues = fit.apply(cues)
                 else if (verifiedOnly && fit?.status != "ok") throw IllegalArgumentException("The subtitle could not be synchronized.")
             } else if (verifiedOnly && !track.match.verified) throw IllegalArgumentException("The subtitle timing could not be verified.")
+            cues = checkLength(cues, track.match)
         }
         check(dir.isDirectory || dir.mkdirs()) { "Couldn't open the subtitle cache." }
         val target = File.createTempFile("online-${track.lang}-", ".srt", dir)
@@ -150,32 +165,38 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         downloadText(match.url, match.lang, 12_000)?.let(SubText::parse)
             ?.takeIf { it.size >= minLines && SubText.translationProgress(it) == null }
 
-    fun localTranslationSource(local: Library.Local, target: String): List<Cue>? {
+    fun localTranslationSource(local: Library.Local, target: String): Source? {
         val embedded = runCatching {
             if (!Mkv.isMkv(local.video)) return@runCatching null
-            Mkv.read(local.video)?.let { info ->
-                val avoid = info.textTracks.map { it.lang.lowercase().substringBefore('-') }
-                    .filter { U.normLang(it) == target }.toSet()
-                Mkv.referenceTrack(info, avoid)?.cues
+            Mkv.read(local.video)?.textTracks.orEmpty().filter {
+                !it.forced && it.cues.size >= 5 && sourceLanguageRank(U.normLang(it.lang.substringBefore('-'))) < 3 &&
+                    U.normLang(it.lang.substringBefore('-')) != target && SubText.translationProgress(it.cues) == null
+            }.minWithOrNull(compareBy<MkvTextTrack> { sourceLanguageRank(U.normLang(it.lang.substringBefore('-'))) }
+                .thenByDescending { it.cues.size })?.let {
+                Source(it.cues, translationSourceLabel(U.normLang(it.lang.substringBefore('-')), it.name ?: "Embedded track ${it.number}", it.number))
             }
         }.getOrNull()
-        if (!embedded.isNullOrEmpty()) return embedded
+        if (embedded != null) return embedded
 
-        return local.subs.asSequence().filter { it.lang == "eng" && it.lang != target }.firstNotNullOfOrNull { sidecar ->
+        return local.subs.asSequence().filter { sourceLanguageRank(it.lang) < 3 && it.lang != target }
+            .sortedBy { sourceLanguageRank(it.lang) }.firstNotNullOfOrNull { sidecar ->
             runCatching {
                 if (!U.isInside(local.video.parentFile!!, sidecar.file)) return@runCatching null
                 val data = sidecar.file.inputStream().use(::readBounded)
                 SubText.parse(decode(data, sidecar.lang).first)
                     .takeIf { it.size >= 5 && SubText.translationProgress(it) == null }
+                    ?.let { Source(it, translationSourceLabel(sidecar.lang, sidecar.file.name)) }
             }.getOrNull()
         }
     }
 
     fun translationSources(matches: List<Match>, target: String): List<Match> {
-        fun languageOrder(language: String) = when (language) { "eng" -> 0; "deu" -> 1; "fra" -> 2; else -> 3 }
         return matches.filter { it.lang != target && it.score >= 0 }
-            .sortedWith(compareByDescending<Match> { it.verified }.thenBy { languageOrder(it.lang) }.thenByDescending { it.score })
+            .sortedWith(compareByDescending<Match> { it.hash }.thenByDescending { it.verified }
+                .thenBy { sourceLanguageRank(it.lang) }.thenByDescending { it.score })
     }
+
+    private fun sourceLanguageRank(language: String) = when (language) { "eng" -> 0; "deu" -> 1; "fra" -> 2; else -> 3 }
 
     private fun readBounded(input: InputStream): ByteArray {
         val buffer = ByteArray(8192)
@@ -293,6 +314,9 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     }
 
     companion object {
+        fun translationSourceLabel(language: String, release: String, embedded: Int? = null): String =
+            listOfNotNull(language, embedded?.let { "embedded $it" }, release.trim().takeIf(String::isNotBlank)).joinToString(" · ")
+
         internal fun translationOptions(sources: List<Match>, target: String): List<OnlineTrack> =
             sources.distinctBy { it.url }.take(12).map { source ->
                 OnlineTrack(source.copy(lang = target), "AI translation", if (source.verified) 2 else 4, source, ai = true)
@@ -309,4 +333,11 @@ object SubMeta {
     private fun file(dir: File, base: String) = File(dir, "$base.subsmeta.json")
     fun read(dir: File, base: String): JSONObject = U.readJson(file(dir, base)) ?: JSONObject()
     @Synchronized fun write(dir: File, base: String, j: JSONObject) { runCatching { U.writeAtomic(file(dir, base), j.toString()) } }
+
+    @Synchronized fun recordTranslation(dir: File, base: String, name: String, label: String) {
+        val metadata = read(dir, base)
+        metadata.put("lastTranslationSource", label)
+        metadata.put(name, (metadata.optJSONObject(name) ?: JSONObject()).put("source", "ai").put("translationSource", label))
+        write(dir, base, metadata)
+    }
 }

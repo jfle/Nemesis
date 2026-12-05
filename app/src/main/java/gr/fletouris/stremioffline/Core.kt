@@ -57,6 +57,7 @@ object Core {
         intros = IntroSkip(data, client, library)
         dl.onDownloaded = { id -> intros.analyze(id) }
         ready = true
+        ConfigReplication.start()
         // 3.0.1: every download is (re)synced once by the current engine — audio-based, split-aware
         Thread {
             Thread.sleep(20_000)

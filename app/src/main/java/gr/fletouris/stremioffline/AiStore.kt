@@ -35,8 +35,8 @@ object AiKinds {
         "fireworks" to Kind("Fireworks AI", "openai", "https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/llama-v3p3-70b-instruct", "https://fireworks.ai/account/api-keys"),
         "custom" to Kind("Custom OpenAI-compatible", "openai", "http://192.168.1.35:1234/v1", LOCAL_MODEL, ""),
     )
-    val languages = mapOf("ell" to "Greek", "bul" to "Bulgarian", "hrv" to "Croatian", "cze" to "Czech", "dut" to "Dutch", "fre" to "French",
-        "ger" to "German", "hun" to "Hungarian", "ita" to "Italian", "pol" to "Polish", "por" to "Portuguese", "rum" to "Romanian", "rus" to "Russian",
+    val languages = mapOf("ell" to "Greek", "eng" to "English", "bul" to "Bulgarian", "hrv" to "Croatian", "cze" to "Czech", "dut" to "Dutch", "fra" to "French",
+        "deu" to "German", "hun" to "Hungarian", "ita" to "Italian", "pol" to "Polish", "por" to "Portuguese", "rum" to "Romanian", "rus" to "Russian",
         "spa" to "Spanish", "swe" to "Swedish", "tur" to "Turkish", "ukr" to "Ukrainian")
 }
 
@@ -68,7 +68,7 @@ object Vault {
 }
 
 /**
- * Settings for tablet-side translation: an optional local model (always tried first) and an ordered list of
+ * Settings for on-device translation: an optional local model and an ordered list of
  * cloud providers. The order of [entries] is the order they are tried.
  */
 class AiStore(private val file: File, private val seal: (String) -> String = Vault::seal, private val unseal: (String) -> String = Vault::open) {
@@ -78,6 +78,7 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
     @Volatile var mode = "fallback"
     @Volatile var localUrl = ""
     @Volatile var localModel = AiKinds.LOCAL_MODEL
+    @Volatile var localModelFirst = true
     @Volatile var entries: List<Entry> = emptyList()
 
     init { load() }
@@ -92,6 +93,7 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         val j = U.readJson(file) ?: return
         mode = j.optString("mode", "fallback").takeIf { it in listOf("fallback", "manual", "off") } ?: "fallback"
         localUrl = j.optString("localUrl"); localModel = j.optString("localModel").ifBlank { AiKinds.LOCAL_MODEL }
+        localModelFirst = j.optBoolean("localModelFirst", true)
         val a = j.optJSONArray("providers") ?: JSONArray()
         entries = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull {
             val kind = it.optString("kind"); if (kind !in AiKinds.all) null
@@ -100,10 +102,12 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
     }
 
     @Synchronized fun save() = U.writeAtomic(file, JSONObject().put("mode", mode).put("localUrl", localUrl).put("localModel", localModel)
+        .put("localModelFirst", localModelFirst)
         .put("providers", JSONArray(entries.map { JSONObject().put("id", it.id).put("kind", it.kind).put("model", it.model).put("baseUrl", it.baseUrl).put("key", it.sealedKey).put("enabled", it.enabled).put("credId", it.credId) })).toString(2))
 
     /** What the UI may see: never a key, only its last four characters. */
     fun publicJson(): JSONObject = JSONObject().put("mode", mode).put("localUrl", localUrl).put("localModel", localModel)
+        .put("localModelFirst", localModelFirst)
         .put("providers", JSONArray(entries.map { e ->
             val k = keyOf(e)
             val kind = AiKinds.all[e.kind]!!
@@ -116,6 +120,37 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         }))
         .put("kinds", JSONArray(AiKinds.all.map { (id, k) -> JSONObject().put("id", id).put("label", k.label).put("model", k.model).put("baseUrl", k.baseUrl).put("keyUrl", k.keyUrl) }))
 
+    @Synchronized fun sharedSnapshot(): JSONObject = JSONObject().put("mode", mode).put("localUrl", localUrl)
+        .put("localModel", localModel).put("localModelFirst", localModelFirst)
+        .put("providers", JSONArray(entries.map { e ->
+            JSONObject().put("kind", e.kind).put("model", e.model).put("baseUrl", e.baseUrl).put("enabled", e.enabled)
+                .apply {
+                    if (e.kind in AiKinds.SIGNIN) put("account", describe(e)?.str("email"))
+                    else put("key", keyOf(e))
+                }
+        }))
+
+    @Synchronized fun applySharedSnapshot(shared: JSONObject) {
+        val providers = shared.optJSONArray("providers") ?: return
+        val unmatched = entries.toMutableList()
+        for (i in 0 until providers.length()) {
+            val provider = providers.optJSONObject(i) ?: continue
+            val kind = provider.optString("kind")
+            val existing = unmatched.firstOrNull {
+                it.kind == kind && if (kind in AiKinds.SIGNIN) {
+                    val wanted = provider.str("account")
+                    wanted != null && wanted.equals(describe(it)?.str("email"), ignoreCase = true)
+                } else it.baseUrl == provider.optString("baseUrl") && it.model == provider.optString("model")
+            }
+            if (existing != null) {
+                unmatched.remove(existing)
+                provider.put("id", existing.id)
+                if (kind in AiKinds.SIGNIN) provider.put("credId", existing.credId)
+            }
+        }
+        update(shared)
+    }
+
     /**
      * Replaces the whole list in the order given. A provider sent with an existing id and no "key" keeps its stored key;
      * a "key" value replaces it.
@@ -124,6 +159,7 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         if (p.has("mode")) mode = p.optString("mode").takeIf { it in listOf("fallback", "manual", "off") } ?: mode
         if (p.has("localUrl")) localUrl = p.optString("localUrl").trim().trimEnd('/').let { if (it.isEmpty() || Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(it)) it else "http://$it" }
         if (p.has("localModel")) localModel = p.optString("localModel").trim().ifBlank { AiKinds.LOCAL_MODEL }
+        if (p.has("localModelFirst")) localModelFirst = p.optBoolean("localModelFirst", localModelFirst)
         p.optJSONArray("providers")?.let { a ->
             val old = entries.associateBy { it.id }
             entries = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.take(AiKinds.MAX_PROVIDERS).mapNotNull { o ->

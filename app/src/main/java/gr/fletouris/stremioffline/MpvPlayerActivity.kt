@@ -385,7 +385,6 @@ class MpvPlayerActivity : AppCompatActivity() {
     private fun startPlayback() {
         val path = local?.video?.absolutePath ?: online!!.getString("url")
         m.command(arrayOf("loadfile", path))
-        if (online != null && Core.cfg.autoOnlineSubs) onlineSubtitles?.selectPreferred { file, track -> attachSubtitle(file, track, false) }
         handler.post(ticker)
         introCtl.load(id)
     }
@@ -396,6 +395,7 @@ class MpvPlayerActivity : AppCompatActivity() {
             m.command(arrayOf("sub-add", subtitle.file.absolutePath, if (i == 0) "select" else "auto",
                 subtitleLanguage(subtitle.lang) + " · ${subtitle.n}", subtitle.lang))
         }
+        local?.subs?.firstOrNull()?.file?.let(subSync::watch)
         applyPlayback()
         (num("container-fps") ?: num("estimated-vf-fps"))?.let { FrameRate.match(this, it.toFloat()) }
         val audio = trackList().filter { it.type == "audio" }
@@ -410,6 +410,14 @@ class MpvPlayerActivity : AppCompatActivity() {
                 return
             }
             OnlinePlayback.remember(onl)
+            if (Core.cfg.autoOnlineSubs) {
+                val greek = trackList().firstOrNull { it.type == "sub" && it.file == null && AudioLanguages.code(it.lang) == "ell" }
+                if (greek != null) m.setPropertyInt("sid", greek.id)
+                else {
+                    m.setPropertyString("sid", "no")
+                    onlineSubtitles?.selectPreferred({ duration }) { file, track -> attachSubtitle(file, track, false) }
+                }
+            }
         }
         pendingSubtitle?.let { (file, track) -> attachSubtitle(file, track, false) }
         pendingSubtitle = null
@@ -465,6 +473,7 @@ class MpvPlayerActivity : AppCompatActivity() {
 
     private fun setPause(value: Boolean) {
         if (!mpvReady || destroyed) return
+        if (value) onlinePlayback.paused() else onlinePlayback.resume(id, key, lastPosition)
         m.setPropertyBoolean("pause", value)
         paused = value
         if (::play.isInitialized) ui.setPlaying(play, !value)
@@ -502,6 +511,7 @@ class MpvPlayerActivity : AppCompatActivity() {
                 }) }
                 add(StreamSubSync.MENU_LABEL to ::syncSelectedSubtitle)
                 add("Subtitle timing" to ::subtitleTiming)
+                add("Appearance" to { showSubtitleAppearance(this@MpvPlayerActivity, ::applySubtitleStyle) })
                 for (track in choices) add((if (track.selected) "✓ " else "") + track.label to { selectSubtitleTrack(track) })
                 add("Off" to { selectSubtitleTrack(null) })
             })
@@ -585,17 +595,14 @@ class MpvPlayerActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
     private fun playbackMenu() {
-        val options = listOf("Playback speed", "Picture fit", "Subtitle size", "Subtitle timing", "Switch player") +
-            (if (key != null) listOf("Choose another stream") else emptyList()) + StreamSubSync.MENU_LABEL +
+        val options = listOf("Playback speed", "Picture fit", "Switch player") +
+            (if (key != null) listOf("Choose another stream") else emptyList()) +
             (if (U.parseId(id).isEpisode) listOf(IntroController.MENU_LABEL) else emptyList())
         AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, picked ->
             when (options[picked]) {
-                StreamSubSync.MENU_LABEL -> { syncSelectedSubtitle(); return@setItems }
                 IntroController.MENU_LABEL -> { introCtl.showOpeningOptions(this); return@setItems }
                 "Choose another stream" -> { key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }; return@setItems }
                 "Switch player" -> { choosePlayer(); return@setItems }
-                "Subtitle timing" -> { subtitleTiming(); return@setItems }
-                "Subtitle size" -> { subtitleSize(); return@setItems }
             }
             val index = picked
             val setting = if (index == 0) "speed" else "pictureFit"
@@ -608,17 +615,6 @@ class MpvPlayerActivity : AppCompatActivity() {
                     d.dismiss()
                 }.setNegativeButton(el("Cancel"), null).show()
         }.setNegativeButton(el("Close"), null).show()
-    }
-
-    /** Subtitle size, saved to Settings > Player and shown at once. */
-    private fun subtitleSize() {
-        val sizes = arrayOf("Small", "Medium", "Large", "Extra large", "Largest")
-        AlertDialog.Builder(this).setTitle(el("Subtitle size"))
-            .setSingleChoiceItems(elAll(sizes), Core.cfg.subSize.coerceIn(0, 4)) { d, value ->
-                Core.cfg.update(org.json.JSONObject().put("subSize", value))
-                applySubtitleStyle()
-                d.dismiss()
-            }.setNegativeButton(el("Cancel"), null).show()
     }
 
     private fun subtitleTiming() {

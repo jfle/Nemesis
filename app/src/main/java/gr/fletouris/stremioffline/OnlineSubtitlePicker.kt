@@ -28,34 +28,28 @@ internal class OnlineSubtitlePicker(
     private var result: Subtitles.OnlineResult? = null
     private var dialog: AlertDialog? = null
     private var automatic: kotlinx.coroutines.Job? = null
+    private var lastTranslation: Subtitles.OnlineTrack? = null
 
     fun cancelAutomatic() { automatic?.cancel(); automatic = null }
 
     /** Find a playable match in the user's language order. Manual choices always take precedence. */
-    fun selectPreferred(select: (File, Subtitles.OnlineTrack) -> Unit) {
+    fun selectPreferred(duration: () -> Long, select: (File, Subtitles.OnlineTrack) -> Unit) {
         cancelAutomatic()
-        val languages = Core.cfg.subtitleLangs.toList()
         automatic = scope.launch {
             val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream) } }.getOrNull()
                 ?: return@launch
             if (!isActive) return@launch
             result = found
-            for (language in languages) {
-                val preferred = found.tracks.filter { it.lang == language }
-                val original = preferred.filter { !it.ai }
-                val ai = preferred.firstOrNull { it.ai }
-                val attempts = original.filter { it.rank < 2 }.take(3).map { it to true } +
-                    listOfNotNull(ai?.takeIf { it.rank == 2 }?.let { it to false }) +
-                    original.take(2).map { it to false } +
-                    listOfNotNull(ai?.takeIf { it.rank > 2 }?.let { it to false })
-                for ((track, verifiedOnly) in attempts) {
-                    if (!isActive) return@launch
-                    val file = runCatching { downloadTrack(track, verifiedOnly) }.getOrNull() ?: continue
-                    if (!isActive) return@launch
-                    files[track] = file
-                    select(file, track)
-                    return@launch
-                }
+            val originals = found.tracks.filter { !it.ai && it.lang == "ell" && it.rank < 2 }.take(5)
+            val translations = if (Core.ai.autoFallback()) found.translations.filter { it.rank == 2 }.take(3) else emptyList()
+            for (track in originals + translations) {
+                if (!isActive) return@launch
+                val file = runCatching { downloadTrack(track, verifiedOnly = !track.ai, durationMs = duration()) }.getOrNull() ?: continue
+                if (!isActive) return@launch
+                files[track] = file
+                if (track.ai) lastTranslation = track
+                select(file, track)
+                return@launch
             }
         }
     }
@@ -102,8 +96,18 @@ internal class OnlineSubtitlePicker(
     private fun showTranslations(result: Subtitles.OnlineResult, select: (File, Subtitles.OnlineTrack) -> Unit) {
         val tracks = result.translations
         val target = subtitleLanguage(tracks.first().lang)
+        val savedSource = downloaded?.let(Core.subs::lastTranslationSource)
         dialog = AlertDialog.Builder(activity).setTitle(tr("Translate to $target", "Μετάφραση σε $target"))
-            .setItems(tracks.map { label(requireNotNull(it.reference), null) }.toTypedArray()) {
+            .setItems(tracks.map {
+                val origin = when {
+                    it.embeddedTrack != null -> el("Subtitles inside the video")
+                    it.localSource != null -> el("Saved subtitle")
+                    else -> "OpenSubtitles"
+                }
+                (if (lastTranslation == it || (lastTranslation == null && savedSource != null && savedSource == it.sourceLabel()))
+                    "${el("Last translated source")} · " else "") +
+                    label(requireNotNull(it.reference), origin)
+            }.toTypedArray()) {
                 _, index -> chooseTranslation(tracks[index], select)
             }
             .setNeutralButton(el("Back")) { _, _ -> showChoices(result, select) }
@@ -119,12 +123,17 @@ internal class OnlineSubtitlePicker(
         if (existing == null) { load(track, select); return }
         dialog = AlertDialog.Builder(activity).setTitle(el("AI translation"))
             .setItems(elAll(arrayOf("Use saved translation", "Translate again"))) { _, choice ->
-                if (choice == 0) select(existing, track) else load(track, select, fresh = true)
+                if (choice == 0) { lastTranslation = track; select(existing, track) }
+                else load(track, select, fresh = true)
             }.setNegativeButton(el("Close"), null).show()
     }
 
     private fun load(track: Subtitles.OnlineTrack, select: (File, Subtitles.OnlineTrack) -> Unit, fresh: Boolean = false) {
-        if (!fresh) files[track]?.takeIf { it.exists() }?.let { select(it, track); return }
+        if (!fresh) files[track]?.takeIf { it.exists() }?.let {
+            if (track.ai) lastTranslation = track
+            select(it, track)
+            return
+        }
         val lang = subtitleLanguage(track.lang)
         val loading = busy(if (track.ai) tr("Translating to $lang…", "Μετάφραση σε $lang…") else "Loading $lang subtitles…")
         val job = scope.launch {
@@ -136,6 +145,7 @@ internal class OnlineSubtitlePicker(
             loading.dismiss()
             loaded.onSuccess {
                 files.put(track, it)?.takeIf { old -> downloaded == null && old != it }?.let(retiredFiles::add)
+                if (track.ai) lastTranslation = track
                 select(it, track)
             }.onFailure { error ->
                 val text = error.cause?.message ?: (error as? IllegalArgumentException)?.message ?: "Couldn’t load that subtitle. Try another track."
@@ -153,10 +163,11 @@ internal class OnlineSubtitlePicker(
 
     private val retiredFiles = mutableListOf<File>()
 
-    private suspend fun downloadTrack(track: Subtitles.OnlineTrack, verifiedOnly: Boolean = false, fresh: Boolean = false): File = withContext(Dispatchers.IO) {
+    private suspend fun downloadTrack(track: Subtitles.OnlineTrack, verifiedOnly: Boolean = false, fresh: Boolean = false,
+                                      durationMs: Long = 0): File = withContext(Dispatchers.IO) {
         cacheParent.listFiles()?.filter { it != cache && it.lastModified() < System.currentTimeMillis() - 86_400_000 }
             ?.forEach { it.deleteRecursively() }
-        val file = Core.subs.saveOnlineTrack(track, cache, verifiedOnly, fresh)
+        val file = Core.subs.saveOnlineTrack(track, cache, verifiedOnly, fresh, durationMs)
         if (!isActive) {
             file.delete()
             cache.delete()

@@ -574,10 +574,11 @@ async function playOnline(type, id, pick = false) {
       return;
     }
     const choose = (cid) => window.Android.playOnline(id, cid);
-    if (pick) showStreamPicker({ heading: 'Choose a stream', streams: permitted, audioPolicy, choose });
+    const recommended = permitted.find((stream) => stream.recommended);
+    if (pick || !recommended) showStreamPicker({ heading: 'Choose a stream', streams: permitted, audioPolicy, choose });
     else {
       closeSheet();
-      choose((permitted.find((stream) => stream.recommended) || permitted[0]).cid);
+      choose(recommended.cid);
     }
   } catch (error) {
     if (current()) sheet(`<h3>Couldn’t load streams</h3><p class="sheet-copy muted">${esc(error.message)}</p>`);
@@ -955,10 +956,11 @@ route(/^\/library$/, async () => {
   $('#app').innerHTML = `${pageHeader('My Library', { brand: true, action: `<button class="header-action" id="librefresh" aria-label="Refresh library" title="Refresh library">${ICON.refresh}</button>` })}<div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid" aria-label="Loading library">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
   const refreshButton = $('#librefresh');
   refreshButton.onclick = () => { toast('Refreshing from Stremio…'); loadStremioLib(true); };
-  const cfg = await api('/api/config');
-  if (location.hash && location.hash !== '#/library') return;
-  if (cfg && !cfg.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Connect your Stremio account to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
   if (SLIB) drawLibrary();
+  const preview = await api('/api/stremio-library?preview=1');
+  if (!refreshButton.isConnected) return;
+  if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Connect your Stremio account to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
+  if (!SLIB) { SLIB = preview; drawLibrary(); }
   const refresh = forceLibraryRefresh;
   forceLibraryRefresh = false;
   await loadStremioLib(refresh);
@@ -968,8 +970,8 @@ route(/^\/library$/, async () => {
 let titleSeason = {};
 route(/^\/title\/(movie|series)\/(tt\d+)$/, async (type, id) => {
   $('#app').innerHTML = `<div class="mdetails"><div class="mtop"></div><p class="muted" style="padding:0 40px">${t('LOADING')}</p></div>`;
-  await loadLibrary().catch(() => {});
-  let T = await api(`/api/title/${type}/${id}`);
+  const [detail] = await Promise.all([api(`/api/title/${type}/${id}`), loadLibrary().catch(() => {})]);
+  let T = detail;
   if (location.hash !== `#/title/${type}/${id}`) return;
   drawTitle(T);
   pollTimer = setInterval(async () => {
@@ -1560,7 +1562,7 @@ function drawSettings() {
   const link = (href, title, desc) => `<a class="r" href="${href}"><span class="grow"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span>${ICON.chev}</a>`;
   const group = (title, rows) => `<section class="settings-section"><h2 class="section-title">${title}</h2><div class="set">${rows.join('')}</div></section>`;
   const secs = (n) => n === 1 ? t('SECOND') : t('SECONDS', { n });
-  const tabs = [['general', 'SETTINGS_NAV_GENERAL'], ['player', 'SETTINGS_NAV_PLAYER'], ['streaming', 'SETTINGS_NAV_STREAMING'], ['downloads', 'SETTINGS_NAV_OFFLINE'], ['integrations', 'SETTINGS_NAV_INTEGRATIONS'], ['apps', 'SETTINGS_NAV_APPS'], ['about', 'SETTINGS_ABOUT']];
+  const tabs = [['general', 'SETTINGS_NAV_GENERAL'], ['player', 'SETTINGS_NAV_PLAYER'], ['subtitles', 'SETTINGS_SECTION_SUBTITLES'], ['streaming', 'SETTINGS_NAV_STREAMING'], ['downloads', 'SETTINGS_NAV_OFFLINE'], ['integrations', 'SETTINGS_NAV_INTEGRATIONS'], ['apps', 'SETTINGS_NAV_APPS'], ['about', 'SETTINGS_ABOUT']];
   const subPreview = () => {
     const bg = { none: 'transparent', semi: 'rgba(0,0,0,.6)', solid: '#000' }[s.subBackground || 'semi'];
     const edge = { none: 'none', shadow: '2px 2px 3px #000', outline: '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000' }[s.subOutline || 'shadow'];
@@ -1576,13 +1578,19 @@ function drawSettings() {
       sel('uiZoom', t('SETTINGS_UI_ZOOM'), t('SETTINGS_UI_ZOOM_DESC'), [[90, '90%'], [100, '100%'], [115, '115%'], [130, '130%']], s.uiZoom || 100, true),
       sw('showTitles', t('SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS'), '', false),
       sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
+      sw('launchOnBoot', 'Open StremiOffline at startup', 'Try to open the app after Android finishes starting.', false),
+      ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin StremiOffline' : 'Pin StremiOffline to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
+      link('#/config-master', 'Config Master', 'Share settings with other StremiOfflines on your local network.'),
     ]),
     group(t('SETTINGS_ACCOUNT'), [link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? `${esc(s.stremioEmail)}` : s.hasSources ? 'AIOStreams configured' : 'Configure AIOStreams')]),
   ].join('');
-  else if (settingsTab === 'player') body = [
+  else if (settingsTab === 'subtitles') body = [
     group(t('SETTINGS_SECTION_SUBTITLES'), [
-      link('#/sources', t('SETTINGS_SUBTITLES_LANGUAGE'), (s.subtitleLangs || []).map((code) => (I18N[UI_LANG][`LANG_${code}`] || I18N.en[`LANG_${code}`] || code)).join(', ')),
+      ...[['ell', 'Greek'], ['eng', 'English'], ['deu', 'German'], ['fra', 'French']].map(([code, label]) =>
+        `<button class="r setting-action" data-subtitle-code="${code}" aria-pressed="${s.subtitleLangs.includes(code)}"><span class="grow"><b>${label}</b></span><span class="switch ${s.subtitleLangs.includes(code) ? 'on' : ''}"></span></button>`),
       sw('autoOnlineSubs', t('SETTINGS_SUBTITLES_AUTO_SELECT'), t('SETTINGS_SUBTITLES_AUTO_DESC'), true),
+      sel('translationLanguage', 'Translate subtitles into', 'Used when you translate a source subtitle.',
+        [['', 'Use preferred subtitle language'], ...Object.entries(s.translationLanguages || {})], s.translationLanguage || ''),
       sel('subSize', t('SETTINGS_SUBTITLES_SIZE'), '', [[0, t('SIZE_SMALL')], [1, t('SIZE_MEDIUM')], [2, t('SIZE_LARGE')], [3, t('SIZE_XL')], [4, t('SIZE_XXL')]], s.subSize ?? 1, true),
       sel('subColor', t('SETTINGS_SUBTITLES_COLOR'), '', [['#FFFFFF', t('SETTINGS_SUBTITLES_COLOR_WHITE')], ['#FFFF00', t('SETTINGS_SUBTITLES_COLOR_YELLOW')], ['#00FFFF', t('SETTINGS_SUBTITLES_COLOR_CYAN')], ['#00FF00', t('SETTINGS_SUBTITLES_COLOR_GREEN')], ['#FF00FF', t('SETTINGS_SUBTITLES_COLOR_MAGENTA')]], s.subColor || '#FFFFFF'),
       sel('subBackground', t('SETTINGS_SUBTITLES_BACKGROUND'), '', [['none', t('BG_NONE')], ['semi', t('BG_SEMI')], ['solid', t('BG_SOLID')]], s.subBackground || 'semi'),
@@ -1590,6 +1598,8 @@ function drawSettings() {
       subPreview(),
       link('#/ai', t('SETTINGS_AI_SUBS'), t('SETTINGS_AI_SUBS_DESC')),
     ]),
+  ].join('');
+  else if (settingsTab === 'player') body = [
     group(t('SETTINGS_SECTION_AUDIO'), [audioLanguageField(s, true), sw('passthrough', t('SETTINGS_AUDIO_PASSTHROUGH'), t('SETTINGS_PASSTHROUGH_DESC'), false)]),
     group(t('SETTINGS_SECTION_CONTROLS'), [
       sel('seekSeconds', t('SETTINGS_REWIND_FAST_FORWARD_DURATION'), t('SETTINGS_SEEK_DESC'), [1, 2, 5, 10, 15, 20, 30].map((n) => [n, secs(n)]), s.seekSeconds || 10, true),
@@ -1617,6 +1627,7 @@ function drawSettings() {
       sw('smartDownloads', 'Smart Downloads', 'Finish an episode and the next one downloads automatically.', false),
       sw('deleteWatched', 'Delete watched episodes', 'Free up space once you finish an episode.', false),
       sw('preferCompatible', 'Prefer compatible files', 'Only pick what this device decodes in hardware.', false),
+      sw('safeAutoStreams', 'Avoid incompatible HDR in automatic playback', 'Allows compatible 4K. Skips Dolby Vision and HDR formats the display does not report.', true),
       `<div class="r"><span class="grow"><b>${t('SETTINGS_STORAGE')}</b><small>${esc(LIB.downloadDir)}${LIB.disk ? ` · ${fmt(LIB.disk.free)} free` : ''}</small></span></div>`,
       APP && window.Android.canRequestNotifications?.() ? `<button class="r setting-action" data-notifications><span class="grow"><b>Enable download notifications</b><small>See download progress in Android notifications.</small></span>${ICON.chev}</button>` : '',
     ]),
@@ -1638,6 +1649,13 @@ function drawSettings() {
       `<label class="r setting-select"><span class="grow"><b>Access token</b><small>A long-lived access token from your Home Assistant profile. Stored on this device only; leave empty to remove.</small></span><input id="ha-token" type="password" autocomplete="off" aria-label="Access token" placeholder="${s.hasHomeAssistantToken ? 'Saved' : 'eyJ…'}"></label>`,
       `<label class="r setting-select"><span class="grow"><b>Device name</b><small>Shown in the events, e.g. Living Room TV</small></span><input id="ha-device" type="text" autocomplete="off" aria-label="Device name" value="${esc(s.homeAssistantDevice || '')}"></label>`,
       s.homeAssistantUrl && s.hasHomeAssistantToken ? `<button class="r setting-action" id="ha-test"><span class="grow"><b>Send a test event</b></span>${ICON.chev}</button>` : '',
+    ]),
+    group('Home Assistant sensor discovery', [
+      `<div class="r"><span class="grow"><b>MQTT broker</b><small>Use the same broker as Home Assistant’s MQTT integration. StremiOffline publishes playback, foreground app and remote activity sensors.</small></span></div>`,
+      `<label class="r setting-select"><span class="grow"><b>Broker address</b><small>For example tcp://homeassistant.local:1883 or ssl://host:8883</small></span><input id="mqtt-url" type="url" autocomplete="off" value="${esc(s.mqttBroker || '')}"></label>`,
+      `<label class="r setting-select"><span class="grow"><b>Broker username</b></span><input id="mqtt-user" type="text" autocomplete="off" value="${esc(s.mqttUser || '')}"></label>`,
+      `<label class="r setting-select"><span class="grow"><b>Broker password</b></span><input id="mqtt-password" type="password" autocomplete="new-password" placeholder="${s.hasMqttPassword ? 'Saved' : ''}"></label>`,
+      '<button class="r setting-action" id="mqtt-save"><span class="grow"><b>Save sensor discovery settings</b></span></button>',
     ]),
   ].join('');
   else if (settingsTab === 'apps') body = `<div id="apps-settings" class="apps-settings"><p class="muted">${esc(t('LOADING'))}</p></div>`;
@@ -1662,7 +1680,20 @@ function drawSettings() {
   document.querySelectorAll('[data-settings-tab]').forEach((b) => {
     b.onclick = () => { settingsTab = b.dataset.settingsTab; drawSettings(); $(`[data-settings-tab="${settingsTab}"]`)?.focus(); };
   });
+  $('#screen-pin')?.addEventListener('click', () => window.Android.setScreenPinned(!window.Android.isScreenPinned()));
   bindAudioLanguage(s);
+  document.querySelectorAll('[data-subtitle-code]').forEach((button) => {
+    button.onclick = async () => {
+      const code = button.dataset.subtitleCode;
+      const active = s.subtitleLangs.includes(code);
+      const languages = active ? s.subtitleLangs.filter((item) => item !== code) : [...s.subtitleLangs, code];
+      try {
+        Object.assign(s, await api('/api/config', { subtitleLangs: languages }));
+        drawSettings();
+        $(`[data-subtitle-code="${code}"]`)?.focus();
+      } catch (e) { toast(e.message); }
+    };
+  });
   document.querySelectorAll('select[data-cfg]').forEach((select) => {
     select.onchange = async () => {
       const key = select.dataset.cfg;
@@ -1697,6 +1728,19 @@ function drawSettings() {
     if (input) input.onchange = async () => { try { Object.assign(s, await api('/api/config', { [key]: input.value.trim() })); toast('Saved'); } catch (e) { toast(e.message); } };
   }
   const haToken = $('#ha-token');
+  if ($('#mqtt-save')) $('#mqtt-save').onclick = async () => {
+    const broker = $('#mqtt-url').value.trim();
+    const password = $('#mqtt-password').value;
+    try {
+      const saved = await api('/api/config', { mqttBroker: broker, mqttUser: $('#mqtt-user').value.trim(),
+        ...(password || !broker ? { mqttPassword: password } : {}) });
+      if (broker && !saved.mqttBroker) { toast('Enter a broker address with a scheme and port.'); return; }
+      Object.assign(s, saved);
+      drawSettings();
+      $('#mqtt-save')?.focus();
+      toast(t('TOAST_SAVED'));
+    } catch (e) { toast(e.message); }
+  };
   if (haToken) haToken.onchange = async () => {
     try {
       const saved = await api('/api/config', { homeAssistantToken: haToken.value.trim() });
@@ -1730,7 +1774,7 @@ function drawSettings() {
   document.querySelectorAll('[data-t]').forEach((b) => {
     b.onclick = async () => {
       const k = b.dataset.t;
-      const defaultOn = ['autoOnlineSubs', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'stremioProgressSync', 'autoUpdate'].includes(k);
+      const defaultOn = ['autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'stremioProgressSync', 'autoUpdate'].includes(k);
       const enabled = defaultOn ? LIB.settings[k] === false : !LIB.settings[k];
       try {
         await api('/api/config', { [k]: enabled });
@@ -1745,6 +1789,48 @@ function drawSettings() {
     b.onclick = async () => { try { await api('/api/config', { quality: b.dataset.q }); await loadLibrary(); drawSettings(); } catch (e) { toast(e.message); } };
   });
 }
+
+route(/^\/config-master$/, async () => {
+  $('#app').innerHTML = `${pageHeader('Config Master', { back: '#/settings' })}<div class="page" id="config-master-content"></div>`;
+  const box = $('#config-master-content');
+  const endpoint = '/api/config-replication';
+  const show = (s) => {
+    if (!box.isConnected) return;
+    box.innerHTML = `<div class="set">
+      <div class="r"><span class="grow"><b>${s.mode === 'master' ? 'Sharing settings' : s.mode === 'follower' ? 'Following ' + esc(s.server) : 'Settings sharing is off'}</b><small id="config-sync-result" role="status">${esc(s.status)}</small></span></div>
+      ${s.mode === 'master' ? `<div class="r"><span class="grow"><b>Current IP</b><small>${esc(s.addresses.join(' · ') || 'Connect to your local network')}</small></span></div>
+        <div class="r"><span class="grow"><b>Pairing key</b><small>Enter this once on each other TV. Share it only with people allowed to copy your settings.</small></span><input id="master-key" type="password" class="ta" readonly value="${esc(s.pairingKey)}"><button class="btn grey" id="reveal-key">Show</button></div>` : ''}
+      </div>
+      ${s.mode === 'master' ? '' : `<form class="set" id="follow-master">
+        <div class="r"><label for="master-ip" class="grow">Config Master IP</label><input id="master-ip" class="ta" type="text" inputmode="decimal" value="${esc(s.server)}" placeholder="192.168.1.38" required></div>
+        <div class="r"><label for="follower-key" class="grow">Pairing key</label><input id="follower-key" class="ta" type="password" autocomplete="off" ${s.mode === 'follower' ? 'placeholder="Stored on this TV"' : 'required'}></div>
+        <div class="row-actions"><button class="btn primary" type="submit">${s.mode === 'follower' ? 'Save and sync' : 'Follow Config Master'}</button></div>
+      </form>`}
+      <div class="row-actions">
+        ${s.mode === 'off' ? '<button class="btn grey" id="enable-master">Make this the Config Master</button>' : '<button class="btn grey" id="stop-config-sync">Turn off sharing</button>'}
+        ${s.mode === 'master' ? '<button class="btn grey" id="rotate-master-key">Replace pairing key</button>' : ''}
+        ${s.mode === 'follower' ? '<button class="btn grey" id="sync-master-now">Sync now</button>' : ''}
+      </div>
+      <p class="muted small">A follower keeps its own device name, download location and device-bound sign-ins.</p>`;
+    const send = async (path, body) => {
+      try { show(await api(path, body)); } catch (e) { $('#config-sync-result', box).textContent = e.message; }
+    };
+    $('#follow-master', box)?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      send(endpoint, { mode: 'follower', server: $('#master-ip', box).value, pairingKey: $('#follower-key', box).value });
+    });
+    $('#enable-master', box)?.addEventListener('click', () => send(endpoint, { mode: 'master' }));
+    $('#stop-config-sync', box)?.addEventListener('click', () => send(endpoint, { mode: 'off' }));
+    $('#rotate-master-key', box)?.addEventListener('click', () => send(endpoint, { mode: 'master', rotate: true }));
+    $('#sync-master-now', box)?.addEventListener('click', () => send(endpoint + '/pull', {}));
+    $('#reveal-key', box)?.addEventListener('click', (e) => {
+      const field = $('#master-key', box);
+      field.type = field.type === 'password' ? 'text' : 'password';
+      e.currentTarget.textContent = field.type === 'password' ? 'Show' : 'Hide';
+    });
+  };
+  try { show(await api(endpoint + '/status', {})); } catch (e) { if (box.isConnected) box.textContent = e.message; }
+});
 
 // ---------------------------------------------------------------- About
 route(/^\/about$/, async () => {
@@ -1777,15 +1863,16 @@ route(/^\/ai$/, async () => {
   const kindOf = (id) => c.kinds.find((k) => k.id === id);
   const modes = [['fallback', 'Automatic', 'Translate when a usable Greek track is unavailable.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
   let mode = c.mode;
+  let localModelFirst = c.localModelFirst !== false;
   let gpt = null;
   let poll = null;
   const draw = () => {
   const restore = navigation.remember($('#app'));
     $('#app').innerHTML = `${pageHeader('AI subtitles', { back: '#/settings' })}<div class="page">
-      <p class="muted small">The app tries your local model first, then your configured providers in order. It stores keys encrypted on this device.</p>
       <div class="section-title">When to translate</div>
       <div class="set">${modes.map(([k, t, d]) => `<button class="r" data-mode="${k}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${mode === k ? 'on' : ''}"></span></button>`).join('')}</div>
-      <div class="section-title">Local model (always first)</div>
+      <div class="section-title">Local model</div>
+      <label class="r"><span class="grow"><b>Try the local model first</b><small>Turn this off to use your listed providers first.</small></span><input id="local-model-first" type="checkbox" ${localModelFirst ? 'checked' : ''}></label>
       <label class="small muted">Server address — e.g. http://192.168.1.35:1234/v1 (leave empty for none)</label>
       <input id="lurl" class="ta" type="text" autocapitalize="none" value="${esc(c.localUrl)}" placeholder="http://192.168.1.35:1234/v1">
       <label class="small muted" style="display:block;margin-top:10px">Model name</label>
@@ -1814,10 +1901,11 @@ route(/^\/ai$/, async () => {
     bind();
   };
   const out = (html) => { $('#out').innerHTML = html; };
-  const payload = () => ({ mode, localUrl: $('#lurl').value, localModel: $('#lmodel').value,
+  const payload = () => ({ mode, localModelFirst, localUrl: $('#lurl').value, localModel: $('#lmodel').value,
     providers: list.map((p) => ({ id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, enabled: p.enabled, ...(p.credId ? { credId: p.credId } : {}), ...(p.newKey ? { key: p.newKey } : {}) })) });
   const keep = () => { const v = { u: $('#lurl').value, m: $('#lmodel').value }; return v; };
   const bind = () => {
+    $('#local-model-first').onchange = (event) => { localModelFirst = event.target.checked; };
     const hint = () => { const k = kindOf($('#nkind').value); $('#nhint').innerHTML = SIGN.includes(k.id) ? 'Model is chosen automatically; leave it empty.' : k.id === 'anthropic' ? 'Experimental. Needs a paid API key — a Claude subscription cannot be used here. Get a key at console.anthropic.com' : k.keyUrl ? `Get a key at ${esc(new URL(k.keyUrl).host)}` : 'For an OpenAI-compatible server (leave the key empty if it needs none)'; $('#nmodel').placeholder = k.model ? `Model (default ${k.model})` : 'Model (optional — automatic)'; $('#nurl').placeholder = `Server address (default ${k.baseUrl})`; };
     const gptOn = () => $('#nkind').value === 'chatgpt';
     const xaiOn = () => $('#nkind').value === 'xaisignin';
@@ -1945,11 +2033,12 @@ route(/^\/(sources|setup)$/, async (view) => {
   const c = await api('/api/config');
   if (location.hash !== `#/${view}`) return;
   const hasSources = c.streamProviders.length > 0;
-  const langs = [['ell', 'Ελληνικά (Greek)'], ['eng', 'English']];
   const acct = c.signedIn
     ? `<div class="set"><div class="r"><span class="grow"><b>Signed in as ${esc(c.stremioEmail)}</b><small>Your library and watch history sync with Stremio.</small></span></div></div>
       <div class="row-actions"><button class="btn grey" id="logout">Sign out</button></div>`
-    : `<form id="connect-form" class="connect-form">
+    : `<button class="btn blue" id="stremio-qr">Sign in with QR code</button>
+      <div id="stremio-link" class="stremio-link" role="status" hidden></div>
+      <form id="connect-form" class="connect-form">
       <label for="em">Stremio email</label><input id="em" class="ta" type="email" autocomplete="username" autocapitalize="none" required>
       <label for="pw">Password</label><div class="password-field"><input id="pw" class="ta" type="password" autocomplete="current-password" required><button type="button" id="show-password" aria-controls="pw">Show password</button></div>
       <div id="login-error" class="form-error" role="alert"></div>
@@ -1986,15 +2075,40 @@ route(/^\/(sources|setup)$/, async (view) => {
     </select>
     <div class="row-actions"><button class="btn grey" id="test-tmdb">Test key</button><button class="btn white" id="save-tmdb">Save catalog settings</button>${c.hasTmdbKey ? '<button class="btn grey" id="clear-tmdb">Remove key</button>' : ''}</div>
     <p class="muted small">Metadata provided by TMDB. Streaming availability provided by JustWatch.</p>
-    <div class="section-title">Greek Subtitles</div>
-    <div class="set">
-      ${langs.map(([k, n]) => `<button class="r" style="width:100%;text-align:left" data-lang="${k}"><span class="grow"><b>${n}</b></span><span class="switch ${c.subtitleLangs.includes(k) ? 'on' : ''}"></span></button>`).join('')}
-      <a class="r" href="#/ai"><span class="grow"><b>AI subtitles</b><small>Choose a translation provider for playback and downloads.</small></span>${ICON.chev}</a>
-    </div>`}</div>`;
+    `}</div>`;
   if (setup) bindAudioLanguage(c);
-  const sel = new Set(c.subtitleLangs);
-  document.querySelectorAll('[data-lang]').forEach((b) => { b.onclick = async () => { const k = b.dataset.lang; sel.has(k) ? sel.delete(k) : sel.add(k); b.querySelector('.switch').classList.toggle('on', sel.has(k)); try { await api('/api/config', { subtitleLangs: [...sel] }); } catch (e) { toast(e.message); } }; });
   const busy = (b, t) => { b.disabled = true; b.textContent = t; };
+  if ($('#stremio-qr')) $('#stremio-qr').onclick = async () => {
+    const button = $('#stremio-qr');
+    const panel = $('#stremio-link');
+    const screen = location.hash;
+    panel.hidden = false;
+    button.disabled = true;
+    panel.textContent = 'Getting a sign-in code…';
+    try {
+      const { code, link, qrcode } = await api('/api/stremio/link/start', {});
+      if (!panel.isConnected) return;
+      panel.innerHTML = `<img width="220" height="220" src="${esc(qrcode)}" alt="Stremio sign-in QR code">
+        <p>Scan with your phone and sign in to Stremio.</p><a class="btn grey" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open sign-in link</a>`;
+      const deadline = Date.now() + 300000;
+      while (panel.isConnected && screen === location.hash && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        if (!panel.isConnected || screen !== location.hash) return;
+        const status = await api('/api/stremio/link/status', { code });
+        if (status.ok) {
+          LIB = SLIB = null;
+          if (panel.isConnected && screen === location.hash) render();
+          return;
+        }
+        if (status.expired) break;
+      }
+      if (panel.isConnected) panel.textContent = 'This code expired. Start QR sign-in again.';
+    } catch (e) {
+      if (panel.isConnected) panel.textContent = e.message;
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
+  };
   const password = $('#pw');
   if (password) $('#show-password').onclick = (event) => {
     password.type = password.type === 'password' ? 'text' : 'password';

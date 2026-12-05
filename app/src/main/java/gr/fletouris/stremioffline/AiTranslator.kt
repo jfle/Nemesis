@@ -1,6 +1,7 @@
 package gr.fletouris.stremioffline
 
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -13,11 +14,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Translates English subtitles on the tablet. Every batch goes to the local model first (when one is set and
- * its port answered the once-per-session check), then to the cloud providers in the order the user chose. A provider that fails is skipped for a
+ * Translates subtitle batches in the configured provider order. A provider that fails is skipped for a
  * few minutes so the rest of the file doesn't wait on it again.
  */
-class AiTranslator(private val store: AiStore, private val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).build(), private val chatgpt: ChatGptAuth? = null, private val xai: XaiAuth? = null) {
+class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).build(), private val chatgpt: ChatGptAuth? = null, private val xai: XaiAuth? = null) {
+    private val http = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
     data class Prov(val id: String, val kind: String, val type: String, val model: String, val baseUrl: String, val key: String, val local: Boolean, val cred: String = "") {
         val label: String get() = if (local) "Local model" else AiKinds.all[kind]?.label ?: kind
     }
@@ -29,7 +30,7 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
     @Volatile private var localCheck: Triple<String, Long, String?>? = null // url, time, error (null = fine)
 
     // ------------------------------------------------------------------ local model: one check per session
-    // The free local model (LM Studio on the home PC) is always first — when it is there. A plain TCP connect to its
+    // The local model can lead the provider list or serve as its fallback. A plain TCP connect to its
     // port (≤ 1.2 s) answers that once per app session: online stays online until a call fails outright, offline
     // is looked at again after 3 minutes (the PC may have been switched on). Away from home this costs one quick
     // check instead of a timeout on every batch.
@@ -60,12 +61,18 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
     fun localStatus(): String? {
         if (store.localUrl.isBlank()) return null
         val s = session ?: return "not checked yet"
-        return if (s.up) "online this session — used first (free)" else "offline — ${s.why}; using the cloud providers in order"
+        return if (s.up) {
+            if (store.localModelFirst) "online, used first" else "online, used after the configured providers"
+        } else "offline — ${s.why}; using the cloud providers in order"
     }
 
     fun chain(): List<Prov> {
         val out = mutableListOf<Prov>()
-        if (store.localUrl.isNotBlank() && localUp()) out += Prov("local", "custom", "openai", store.localModel.ifBlank { AiKinds.LOCAL_MODEL }, store.localUrl.trimEnd('/'), "", true)
+        val localFirst = store.localModelFirst
+        val local = if (store.localUrl.isNotBlank() && localUp()) {
+            Prov("local", "custom", "openai", store.localModel.ifBlank { AiKinds.LOCAL_MODEL }, store.localUrl.trimEnd('/'), "", true)
+        } else null
+        if (local != null && localFirst) out += local
         for (e in store.entries) {
             if (!e.enabled) continue
             val k = AiKinds.all[e.kind] ?: continue
@@ -75,6 +82,7 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
             val base = if (e.kind == "chatgpt") ChatGptAuth.RESOURCE else e.baseUrl.ifBlank { k.baseUrl }.trimEnd('/')
             out += Prov(e.id, e.kind, k.type, e.model.ifBlank { k.model }, base, key, false, e.credId)
         }
+        if (local != null && !localFirst) out += local
         return out
     }
 
@@ -369,12 +377,18 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
         return text.toString()
     }
 
-    private fun chat(p: Prov, system: String, user: String, keys: List<String>, quick: Boolean = false): String = when (p.type) {
-        "chatgpt" -> chatChatgpt(p, system, user, keys)
-        "xaisignin" -> chatXaiSignin(p, system, user, keys)
-        "anthropic" -> chatAnthropic(p, system, user)
-        "gemini" -> chatGemini(p, system, user)
-        else -> chatOpenAi(p, system, user, keys, quick)
+    private fun chat(p: Prov, system: String, user: String, keys: List<String>, quick: Boolean = false): String {
+        val endpoint = p.baseUrl.toHttpUrlOrNull() ?: throw AiError("Enter a valid translation provider URL")
+        val loopback = endpoint.host in setOf("localhost", "127.0.0.1", "::1")
+        if (endpoint.username.isNotEmpty() || endpoint.password.isNotEmpty()) throw AiError("Enter credentials in the provider settings")
+        if (!p.local && !endpoint.isHttps && !loopback) throw AiError("Cloud translation providers require HTTPS")
+        return when (p.type) {
+            "chatgpt" -> chatChatgpt(p, system, user, keys)
+            "xaisignin" -> chatXaiSignin(p, system, user, keys)
+            "anthropic" -> chatAnthropic(p, system, user)
+            "gemini" -> chatGemini(p, system, user)
+            else -> chatOpenAi(p, system, user, keys, quick)
+        }
     }
 
     /** The home model server answers and has the model loaded (LM Studio lists loaded models at /models). */
@@ -399,20 +413,23 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
     // ------------------------------------------------------------------ translation
     private fun translateLines(lines: Map<String, String>, context: List<String>, chain: List<Prov>, lang: String, extra: String,
                                used: MutableMap<String, Int>, errors: MutableList<String>): Map<String, String> {
-        val keys = lines.keys.toList()
-        val user = JSONObject().put("context", JSONArray(context)).put("lines", JSONObject(lines)).toString()
         val system = systemPrompt(lang, extra)
-        var best: Map<String, String> = emptyMap()
+        val translated = linkedMapOf<String, String>()
         var last: Exception? = null
         val now = System.currentTimeMillis()
         val ready = chain.filter { (cool[it.id] ?: 0) <= now }.ifEmpty { chain }
         for (p in ready) {
+            val pending = lines.filterKeys { it !in translated }
+            val keys = pending.keys.toList()
+            val user = JSONObject().put("context", JSONArray(context)).put("lines", JSONObject(pending)).toString()
             try {
                 if (p.local) localReady(p)?.let { why -> cool[p.id] = now + 60_000; throw AiError("Local model: $why") }
                 val res = parseModelJson(chat(p, system, user, keys, quick = p.local))
-                val got = keys.count { !res[it].isNullOrBlank() }
-                if (got == keys.size) { synchronized(used) { used.merge(p.label, 1, Int::plus) }; cool.remove(p.id); return res }
-                if (got > best.values.count { it.isNotBlank() }) best = res
+                val completed = res.filter { (key, text) -> key in pending && text.isNotBlank() }
+                val got = completed.size
+                translated.putAll(completed)
+                if (got > 0) synchronized(used) { used.merge(p.label, 1, Int::plus) }
+                if (got == keys.size) { cool.remove(p.id); return translated }
                 last = AiError("${p.label}: incomplete answer ($got/${keys.size} lines)")
             } catch (e: Exception) {
                 last = e
@@ -425,7 +442,7 @@ class AiTranslator(private val store: AiStore, private val http: OkHttpClient = 
                 synchronized(errors) { if (errors.size < 20) errors += "${p.label}: ${e.message}" }
             }
         }
-        if (best.isNotEmpty()) { synchronized(used) { used.merge("partial", 1, Int::plus) }; return best }
+        if (translated.isNotEmpty()) return translated
         throw last ?: AiError("No AI provider is set up.")
     }
 

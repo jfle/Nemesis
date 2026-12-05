@@ -17,6 +17,7 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
     private val file = File(dataDir, "history.json")
     @Volatile private var items: Map<String, JSONObject> = load()
     @Volatile private var fetchedAt = 0L
+    @Volatile private var attemptedAt = 0L
 
     private fun load(): Map<String, JSONObject> {
         val a = U.readJsonArray(file) ?: return emptyMap()
@@ -25,18 +26,25 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
 
     /** Library items keyed by imdb id; refreshed from Stremio at most every 5 minutes. */
     fun all(force: Boolean = false): Map<String, JSONObject> {
-        if (cfg.stremioAuthKey != null && (force || System.currentTimeMillis() - fetchedAt > 300_000)) {
-            runCatching {
-                val a = account.libraryItems()
-                items = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("_id").startsWith("tt") }.associateBy { it.optString("_id") }
-                fetchedAt = System.currentTimeMillis()
-                U.writeAtomic(file, JSONArray(items.values).toString())
+        val key = cfg.stremioAuthKey ?: return emptyMap()
+        fun due(now: Long) = force || (now - fetchedAt > 300_000 && now - attemptedAt > 15_000)
+        if (due(System.currentTimeMillis())) synchronized(this) {
+            if (due(System.currentTimeMillis())) {
+                attemptedAt = System.currentTimeMillis()
+                runCatching {
+                    val a = account.libraryItems()
+                    if (cfg.stremioAuthKey == key) {
+                        items = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("_id").startsWith("tt") }.associateBy { it.optString("_id") }
+                        fetchedAt = System.currentTimeMillis()
+                        U.writeAtomic(file, JSONArray(items.values).toString())
+                    }
+                }
             }
         }
         return items
     }
 
-    fun clear() { items = emptyMap(); fetchedAt = 0; file.delete() }
+    @Synchronized fun clear() { items = emptyMap(); fetchedAt = 0; attemptedAt = 0; file.delete() }
 
     private fun state(id: String) = all()[id]?.optJSONObject("state")
 
@@ -105,7 +113,11 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
         Thread { runCatching { all(force = true) } }.start()
     }
 
-    fun lastWatched(id: String): Long = all()[id]?.optJSONObject("state")?.str("lastWatched")
+    fun snapshot(): Map<String, JSONObject> = items
+
+    fun lastWatched(id: String): Long = lastWatched(all()[id])
+
+    fun lastWatched(item: JSONObject?): Long = item?.optJSONObject("state")?.str("lastWatched")
         ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
 
     private val dismissed by lazy { Core.app.getSharedPreferences("dismissed-titles", android.content.Context.MODE_PRIVATE) }

@@ -12,40 +12,52 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
     class Outcome(val file: String?, val message: String)
 
     private val running = ConcurrentHashMap.newKeySet<String>()
-    private val online = ConcurrentHashMap<String, FutureTask<List<Cue>>>()
+    private data class Translation(val cues: List<Cue>, val provider: String)
+    private val translations = ConcurrentHashMap<String, FutureTask<Translation>>()
 
     /** Automatic use after a download: only in "fallback" mode and with something configured. */
     fun autoFallback(): Boolean = store.mode == "fallback" && store.hasAnyProvider()
 
-    fun targetLang(): String = cfg.subtitleLangs.firstOrNull { it != "eng" && it in AiKinds.languages } ?: "ell"
+    fun targetLang(): String = cfg.translationLanguage ?: cfg.subtitleLangs.firstOrNull { it != "eng" && it in AiKinds.languages } ?: "ell"
 
-    fun translateOnline(cues: List<Cue>, code: String, fresh: Boolean = false): List<Cue> {
+    fun translateOnline(cues: List<Cue>, code: String, fresh: Boolean = false): List<Cue> =
+        translateCached(cues, code, fresh).cues
+
+    private fun translateCached(cues: List<Cue>, code: String, fresh: Boolean = false,
+                                progress: (Int, Int) -> Unit = { _, _ -> }): Translation {
         val language = AiKinds.languages[code] ?: throw IllegalArgumentException("This subtitle language is unavailable.")
-        val key = OnlinePlayback.sourceKey("$code:\n${SubText.toSrt(cues)}")
+        val transcript = org.json.JSONArray(cues.map { it.text }).toString()
+        val key = OnlinePlayback.sourceKey("dialogue-v1:$code:$transcript")
+        val originalKey = OnlinePlayback.sourceKey("$code:\n${SubText.toSrt(cues)}")
         val file = File(cache, "$key.srt")
         val expiry = System.currentTimeMillis() - 30L * 86_400_000
         var mine = false
-        val task = online.computeIfAbsent(key) {
+        val task = translations.computeIfAbsent(key) {
             mine = true
             FutureTask {
-                file.takeIf { !fresh && it.isFile && it.lastModified() >= expiry }?.let {
-                    runCatching { SubText.parse(it.readText()) }.getOrNull()?.takeIf { it.size == cues.size }
-                } ?: translator.translate(cues, language).let { translated ->
-                    if (translated.failed != 0) throw IllegalArgumentException(incomplete(translated.failed, cues.size))
+                val cached = if (fresh) null else listOf(file, File(cache, "$originalKey.srt")).firstNotNullOfOrNull {
+                    it.takeIf { candidate -> candidate.isFile && candidate.lastModified() >= expiry }
+                        ?.let { candidate -> runCatching { SubText.parse(candidate.readText()) }.getOrNull() }
+                        ?.takeIf { saved -> saved.size == cues.size }
+                }
+                cached?.let { Translation(it, "cached translation") } ?: translator.translate(cues, language, progress = progress).let { translated ->
+                    if (translated.failed != 0) throw IllegalArgumentException(incomplete(translated.failed, cues.size) +
+                        (translated.lastError?.let { " · ${it.take(140)}" } ?: ""))
                     runCatching {
                         cache.mkdirs()
                         cache.listFiles()?.filter { it.extension == "srt" && it.lastModified() < expiry }?.forEach { it.delete() }
                         U.writeAtomic(file, SubText.toSrt(translated.cues))
                     }
-                    translated.cues
+                    Translation(translated.cues, translated.used.entries.sortedByDescending { it.value }.joinToString(", ") { it.key })
                 }
             }
         }
         if (mine) task.run()
         try {
-            return task.get()
+            val result = task.get()
+            return result.copy(cues = cues.zip(result.cues) { original, translated -> original.copy(text = translated.text) })
         } finally {
-            if (mine) online.remove(key, task)
+            if (mine) translations.remove(key, task)
         }
     }
 
@@ -62,7 +74,6 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
         try {
             if (!store.hasAnyProvider()) return Outcome(null, "No AI provider is set up (Settings → AI subtitles)")
             val code = targetLang()
-            val lang = AiKinds.languages[code] ?: "Greek"
             val local = library.find(stremioId)
             val video = local?.video
             val modified = video?.lastModified()
@@ -72,21 +83,25 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
                 val hash = video?.let { v -> runCatching { OsHash.of(v) }.getOrNull() }
                 val matches = runCatching { subs.matches(type, stremioId, filename ?: video?.name, hash, size) }
                     .getOrElse { error -> if (localSource == null) throw error else emptyList() }
-                val downloaded = subs.translationSources(matches, code).take(6).firstNotNullOfOrNull { subs.usableCues(it, 30) }
+                val downloaded = subs.translationSources(matches, code).take(6).firstNotNullOfOrNull { match ->
+                    subs.usableCues(match, 30)?.let { Subtitles.Source(it, Subtitles.translationSourceLabel(match.lang, match.release)) }
+                }
                 downloaded ?: localSource
             }
                 ?: return Outcome(null, "No subtitle to translate was found.")
             var last = -1
-            val r = translator.translate(src, lang) { done, total -> val pct = done * 100 / total; if (pct != last) { last = pct; onProgress(pct) } }
-            if (r.failed != 0) return Outcome(null, incomplete(r.failed, src.size) + (r.lastError?.let { " · ${it.take(140)}" } ?: ""))
+            val r = translateCached(src.cues, code, fresh = preferFresh) { done, total ->
+                val pct = done * 100 / total
+                if (pct != last) { last = pct; onProgress(pct) }
+            }
             if (video != null && (!video.isFile || video.length() != size || video.lastModified() != modified))
                 return Outcome(null, "This download changed during translation. Try again.")
             val variant = if (preferFresh) "ai-${System.nanoTime().toString(36)}" else "ai"
             val name = "$baseName.${U.lang2(code)}.$variant.srt"
             U.writeAtomic(File(dir, name), SubText.toSrt(r.cues))
+            SubMeta.recordTranslation(dir, baseName, name, src.label)
             library.invalidate()
-            val engines = r.used.entries.sortedByDescending { it.value }.joinToString(", ") { it.key }
-            return Outcome(name, "AI subtitles created (${src.size} cues · $engines)")
+            return Outcome(name, "AI subtitles created (${src.cues.size} cues · ${r.provider})")
         } catch (e: Exception) {
             return Outcome(null, "AI subtitles failed: ${e.message}")
         }

@@ -9,13 +9,36 @@ import java.security.MessageDigest
 /** Resolves fresh streams for the built-in players without putting provider URLs in the UI. */
 internal class OnlinePlayback(private val activity: AppCompatActivity, private val mode: String) {
     private var dialog: AlertDialog? = null
+    private var pausedAt: Long? = null
+
+    fun paused() {
+        if (pausedAt == null) pausedAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    fun resume(id: String, key: String?, position: Long) {
+        val since = pausedAt ?: return
+        pausedAt = null
+        if (key == null || android.os.SystemClock.elapsedRealtime() - since < 10 * 60_000L ||
+            dialog?.isShowing == true) return
+        val original = PlaybackLauncher.candidate(id, key) ?: return
+        resolve("Refreshing your stream…", {
+            val matching = sources(original.getString("type"), id, original).map { it.getString("cid") }
+                .filter { sameVideo(original, PlaybackLauncher.candidate(id, it)) }
+            matching.firstOrNull { it != key } ?: matching.firstOrNull()
+        }) { refreshed ->
+            if (refreshed != null) {
+                android.util.Log.i("NemesisPlayback", "Reopening $mode at the saved position after a long pause")
+                switch(id, refreshed, position, true)
+            }
+        }
+    }
 
     fun next(id: String, key: String, ended: Boolean) {
         if (dialog?.isShowing == true) return
         resolve("Looking for the next episode…", {
             val next = Core.browse.nextEpisodeId(id) ?: return@resolve null
             val options = if (Core.library.find(next) != null) emptyList()
-                else sources("series", next, PlaybackLauncher.candidate(id, key))
+                else sources("series", next, PlaybackLauncher.candidate(id, key)).filter { it.optBoolean("autoSafe") }
             next to options
         }) { result ->
             if (result == null) {
@@ -39,7 +62,8 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
         resolve(if (automatic) "Refreshing the stream…" else "Finding streams…", {
             val alternatives = sources(current.getString("type"), id, current).filter { option ->
                 val candidate = Core.cands.get(option.getString("cid"))
-                !wrongAudio || !sameVideo(current, candidate)
+                (!automatic || option.optBoolean("autoSafe") || sameVideo(current, candidate)) &&
+                    (!wrongAudio || !sameVideo(current, candidate))
             }
             val refreshed = alternatives.filter { it.getString("cid") != key }
             if (automatic && refreshed.isEmpty() && !wrongAudio) alternatives else refreshed

@@ -1,4 +1,4 @@
-:root{--bg:#080f1e;--bg2:#101c30;--card:#152540;--line:#2c4161;--text:#f7faff;--muted:#adbed6;--error:#ff8d96;--blue:#1559bc;--accent:#86bdff;--ok:#46d369;--tab:64px}
+:root{--bg:#0e0b19;--bg2:#17122a;--card:#221939;--line:#403353;--text:#faf7ff;--muted:#beb3d1;--error:#ff8d96;--blue:#5237a9;--accent:#c6abff;--ok:#46d369;--tab:64px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 Roboto,"Segoe UI",system-ui,sans-serif;overscroll-behavior-y:none}
 
@@ -410,7 +410,11 @@ body.menu-open { overflow: hidden; }
   font-size: 13px; font-weight: 650;
 }
 #menu-toggle svg { width: 19px; height: 19px; }
+#menu-toggle img { width: 28px; height: 28px; object-fit: contain; }
 .nav-brand, .nav-guide, #tabs { display: none; }
+.nav-brand img { width: 36px; height: 36px; margin-right: 8px; vertical-align: middle; object-fit: contain; }
+.stremio-link { margin: 14px 0; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.stremio-link img { display: block; max-width: 100%; height: auto; background: white; border-radius: 8px; }
 #navigation.expanded {
   width: min(294px, 88vw); height: 100%; display: flex; flex-direction: column; padding: 16px;
   background: linear-gradient(160deg, #312440, #191622 48%, #14121e);
@@ -556,11 +560,12 @@ body.playing #navigation { display: none; }
 .person img{position:absolute;top:0;z-index:1}.person .avatar{display:grid;place-items:center;font-weight:700;font-size:20px;color:#bbb}
 .person b{font-size:12px;line-height:1.25;margin-top:2px}.person span{font-size:11px;color:#aaa;line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
-/* 4.0 — Stremio-style settings */
-.settings-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
-.settings-tab{padding:10px 18px;border-radius:999px;background:var(--bg2);color:var(--muted);font-weight:650;border:1px solid var(--line)}
-.settings-tab.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+.settings-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 24px;padding:8px;border:1px solid var(--line);border-radius:16px;background:var(--bg2)}
+.settings-tab{flex:1 0 auto;min-height:44px;padding:10px 16px;border-radius:10px;color:var(--muted);font-weight:650;border:1px solid transparent;text-align:center}
+.settings-tab.on{background:var(--blue);color:#fff;border-color:#976df2}
 .settings-tab:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.settings-section .section-title{font-size:clamp(16px,1.4vw,22px);font-weight:700;color:var(--text);text-transform:none;letter-spacing:0}
+.settings-grid .settings-section .set{border-color:var(--line);background:var(--card)}
 .sub-preview-row{border-bottom:0!important}
 .sub-preview{margin:0 16px 14px;min-height:110px;border-radius:8px;display:flex;align-items:flex-end;justify-content:center;padding:18px;
   background:linear-gradient(135deg,#3a4a63,#1b2333 55%,#5a4632)}

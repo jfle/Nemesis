@@ -21,7 +21,7 @@ internal class ClaudeSubtitleExchange(
         val local = videoFor(id)
         val video = local.video
         val version = version(video)
-        val source = subs.localTranslationSource(local, "ell") ?: run {
+        val source = subs.localTranslationSource(local, "ell")?.cues ?: run {
             val hash = runCatching { OsHash.of(video) }.getOrNull()
             val type = if (U.parseId(id).isEpisode) "series" else "movie"
             val found = runCatching { subs.matches(type, id, library.sourceFilename(id) ?: video.name, hash, local.size) }

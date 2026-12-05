@@ -115,16 +115,15 @@ internal class StreamSubSync(
         /**
          * VLC and mpv: decode the same file or stream separately (neither hands over its decoded sound; the FFmpeg in
          * libmpv has no audio-analysis filters). A stream is only fetched a second time when its bitrate is
-         * moderate, so playback isn't starved; a 4K remux is left to manual timing. Automatic checks run for downloads
-         * only. Some TV boxes' Dolby decoders give apps no usable sound, so Dolby-only audio may not be heard there.
+         * moderate, so playback isn't starved. Streams with unknown bitrate or non-file manifests need a manual check.
+         * Some TV boxes' Dolby decoders cannot supply decoded audio to the analysis path.
          */
         fun extractorListener(id: String, key: String?, duration: () -> Long) = object : SpeechListener {
             override fun refusal(auto: Boolean): SyncUnavailable? {
                 val online = PlaybackLauncher.candidate(id, key) ?: return null
-                // Streams: only when asked — fetching the audio a second time competes with playback for bandwidth.
-                if (auto) return SyncUnavailable(null)
                 val size = online.optLong("videoSize"); val dur = duration()
                 val mbps = if (size > 0 && dur > 0) size * 8.0 / (dur / 1000.0) / 1e6 else -1.0
+                if (auto && (mbps !in 0.1..8.0 || !U.isDownloadable(online))) return SyncUnavailable(null)
                 return when {
                     mbps > 16 -> SyncUnavailable("This stream is too large (%.0f Mbit/s) to listen to alongside playback. Use Subtitle timing.".format(Locale.ROOT, mbps))
                     else -> null

@@ -18,8 +18,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     fun discover(): JSONArray = client.cached("discover:${client.metadata.cacheKey()}", 3_600_000) {
         val rows = listOf(Triple("series", "top", "Popular series"), Triple("movie", "top", "Popular movies"),
             Triple("series", "imdbRating", "Top rated series"), Triple("movie", "imdbRating", "Top rated movies"))
-        val out = JSONArray()
-        for ((type, id, label) in rows) {
+        val workers = java.util.concurrent.Executors.newFixedThreadPool(5)
+        val tasks = rows.map { (type, id, label) -> java.util.concurrent.Callable {
             val useTmdb = cfg.tmdbKey != null
             val tmdbId = if (id == "top") "tmdb.top" else "tmdb.top_rated"
             val tmdb = if (useTmdb) runCatching {
@@ -28,21 +28,28 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             val metas = tmdb?.takeIf { it.isNotEmpty() } ?: runCatching {
                 client.metadata.page(EmbeddedMetadata.Catalog(type, id, label), "", 0).items
             }.getOrDefault(emptyList())
-            if (metas.isEmpty()) continue
             val items = metas.take(24).mapIndexed { i, meta ->
                 preview(meta, type).apply {
                     if (i == 0) put("background", meta.str("background")).put("description", meta.str("description"))
                 }
             }
-            out.put(JSONObject().put("title", label).put("items", JSONArray(items)))
-            // 4.2: complete mini-series (one season, up to 10 episodes, ended) right after Popular series
-            if (type == "series" && id == "top" && cfg.tmdbKey != null) runCatching {
+            JSONObject().put("title", label).put("items", JSONArray(items)).takeIf { items.isNotEmpty() }
+        } }
+        val minis = java.util.concurrent.Callable {
+            if (cfg.tmdbKey != null) runCatching {
                 val mini = EmbeddedMetadata.MINISERIES
                 client.metadata.page(mini, mini.options.first(), 0).items.take(24).map { preview(it, "series") }
             }.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
-                out.put(JSONObject().put("title", EmbeddedMetadata.MINISERIES.name).put("items", JSONArray(it)))
-            }
+                JSONObject().put("title", EmbeddedMetadata.MINISERIES.name).put("items", JSONArray(it))
+            } else null
         }
+        val loaded = try {
+            workers.invokeAll(listOf(tasks.first(), minis) + tasks.drop(1), 12, java.util.concurrent.TimeUnit.SECONDS)
+                .mapNotNull { runCatching { it.get() }.getOrNull() }
+        } finally {
+            workers.shutdownNow()
+        }
+        val out = JSONArray(loaded)
         if (out.length() == 0) throw ApiError(503, "offline")
         out
     }
@@ -55,9 +62,12 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         if ((filter.isEmpty() && catalog.required) || (filter.isNotEmpty() && filter !in catalog.options)) {
             throw ApiError(400, "Choose an available genre or year.")
         }
-        val page = client.metadata.page(catalog, filter, skip.coerceIn(0, 10_000))
-        val items = page.items.filter { IMDB_TITLE.matches(it.optString("id")) }.map { preview(it, type) }
-        return JSONObject().put("items", JSONArray(items)).put("nextSkip", page.nextSkip ?: JSONObject.NULL)
+        val offset = skip.coerceIn(0, 10_000)
+        return client.cached("discover-page:${client.metadata.cacheKey()}:$type:$id:$filter:$offset", 300_000) {
+            val page = client.metadata.page(catalog, filter, offset)
+            val items = page.items.filter { IMDB_TITLE.matches(it.optString("id")) }.map { preview(it, type) }
+            JSONObject().put("items", JSONArray(items)).put("nextSkip", page.nextSkip ?: JSONObject.NULL)
+        }
     }
 
     // Upcoming episodes from saved series, with metadata fetched in parallel.
@@ -236,24 +246,44 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     }
 
     /** Whole Stremio library with watched/unwatched counts, next episode and download state (Library tab). */
-    fun stremioLibrary(force: Boolean = false): JSONArray = client.cached(if (force) "lib:${System.nanoTime()}" else "stremioLibrary", 120_000) {
+    private fun libraryCard(item: JSONObject, history: History): JSONObject {
+        val id = item.optString("_id")
+        val type = item.optString("type")
+        val state = item.optJSONObject("state")
+        val status = if (type == "movie") history.movieStatus(id, item) else null
+        return JSONObject().put("id", id).put("type", type).put("name", item.optString("name"))
+            .put("poster", item.str("poster") ?: JSONObject.NULL).put("lastWatched", history.lastWatched(item))
+            .put("added", item.str("_ctime") ?: "").put("inLibrary", !item.optBoolean("removed"))
+            .put("dismissed", history.isDismissed(id)).put("timesWatched", state?.optInt("timesWatched") ?: 0)
+            .put("status", status?.optString("status") ?: if (type == "series" && history.lastWatched(item) > 0) "progress" else "new")
+            .put("pct", status?.optInt("pct") ?: 0).put("download", stateFor(id))
+    }
+
+    fun stremioLibraryPreview(): JSONArray {
+        val h = history ?: return JSONArray()
+        if (cfg.stremioAuthKey == null) return JSONArray()
+        val items = h.snapshot().ifEmpty { h.all() }
+        return JSONArray(items.values.asSequence().filter { it.optString("type") in setOf("movie", "series") }
+            .filter { !it.optBoolean("removed") || h.lastWatched(it) > 0 }
+            .map { libraryCard(it, h) }.sortedByDescending { it.optLong("lastWatched") }.toList())
+    }
+
+    fun stremioLibrary(force: Boolean = false): JSONArray {
+        val account = cfg.stremioAuthKey ?: return JSONArray()
+        val key = "stremio-library:${OnlinePlayback.sourceKey(account)}"
+        if (force) client.invalidate(key)
+        return client.cached(key, 120_000) {
         val h = history ?: return@cached JSONArray()
         val items = h.all(force = force).values
-            .filter { !it.optBoolean("removed") || h.lastWatched(it.optString("_id")) > 0 }
+            .filter { !it.optBoolean("removed") || h.lastWatched(it) > 0 }
             .filter { it.optString("type") in setOf("movie", "series") }
         val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
         val futures = items.map { it ->
             pool.submit<JSONObject?> {
                 runCatching {
                     val id = it.optString("_id"); val type = it.optString("type")
-                    val card = JSONObject().put("id", id).put("type", type).put("name", it.optString("name"))
-                        .put("poster", it.str("poster") ?: JSONObject.NULL).put("lastWatched", h.lastWatched(id))
-                        .put("added", it.str("_ctime") ?: "").put("inLibrary", !it.optBoolean("removed")).put("dismissed", h.isDismissed(id))
-                        .put("timesWatched", it.optJSONObject("state")?.optInt("timesWatched") ?: 0)
-                    if (type == "movie") {
-                        val st = h.movieStatus(id)
-                        card.put("status", st?.optString("status") ?: "new").put("pct", st?.optInt("pct") ?: 0).put("download", stateFor(id))
-                    } else {
+                    val card = libraryCard(it, h)
+                    if (type == "series") {
                         val t = title("series", id)
                         val seasons = t.getJSONArray("seasons")
                         val eps = (0 until seasons.length()).map { seasons.getJSONObject(it) }.filter { it.getInt("season") > 0 }
@@ -276,9 +306,15 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 }.getOrNull()
             }
         }
-        val out = futures.mapNotNull { runCatching { it.get(60, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull() }
         pool.shutdown()
+        pool.awaitTermination(15, java.util.concurrent.TimeUnit.SECONDS)
+        val out = futures.mapIndexed { index, future ->
+            if (future.isDone) runCatching { future.get() }.getOrNull() ?: libraryCard(items[index], h)
+            else libraryCard(items[index], h)
+        }
+        pool.shutdownNow()
         JSONArray(out.sortedByDescending { it.optLong("lastWatched") })
+        }
     }
 
     /** Queue the next [limit] unwatched, released episodes starting at "up next". */
@@ -476,6 +512,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 val cid = cands.create(s, type, sid, m, name)
                 val cached = CACHED_STREAM.containsMatchIn(label)
                 out += JSONObject().put("cid", cid).put("source", name).put("name", s.optString("name").replace(Regex("\\s*\\n\\s*"), " "))
+                    .put("autoSafe", !online || !cfg.safeAutoStreams || StreamRank.automaticVideoSafe(label, filename, caps))
                     .put("title", s.optString("title", s.optString("description"))).put("label", label)
                     .put("res", res ?: JSONObject.NULL).put("size", size ?: JSONObject.NULL).put("hevc", hevc)
                     .put("hdr", "hdr" in tok || "dv" in tok).put("dolbyVision", "dv" in tok).put("remux", "remux" in tok)
@@ -498,10 +535,11 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 why?.let { o.getJSONArray("why").put(it) }
             }
         }
-        val ranked = options.sortedWith(compareByDescending<JSONObject> { it.optInt("audioRank") }
+        val ranked = options.sortedWith(compareByDescending<JSONObject> { it.optBoolean("autoSafe") }
+            .thenByDescending { it.optInt("audioRank") }
             .thenByDescending { preferred != null && candidateSource(it) == preferred }
             .thenByDescending { it.getDouble("score") })
-        ranked.firstOrNull { it.optBoolean("audioAllowed") || type !in setOf("movie", "series") }
+        ranked.firstOrNull { it.optBoolean("autoSafe") && (it.optBoolean("audioAllowed") || type !in setOf("movie", "series")) }
             ?.put("recommended", true)
         val kept = ranked.take(STREAMS_KEPT).let { top -> if (top.none { it.optBoolean("recommended") }) top + ranked.filter { it.optBoolean("recommended") } else top }
         return JSONObject().put("streams", JSONArray(kept)).put("errors", errors)

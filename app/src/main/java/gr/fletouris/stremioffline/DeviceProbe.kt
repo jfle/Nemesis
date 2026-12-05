@@ -44,6 +44,11 @@ object DeviceProbe {
             hdrDisplay = realHdr,
             dts = has("audio/vnd.dts", false) || has("audio/vnd.dts.hd", false),
             truehd = has("audio/true-hd", false),
+            hdrFormats = buildSet {
+                if (Display.HdrCapabilities.HDR_TYPE_HDR10 in hdrTypes) add("hdr10")
+                if (Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS in hdrTypes) add("hdr10plus")
+                if (Display.HdrCapabilities.HDR_TYPE_HLG in hdrTypes) add("hlg")
+            },
         )
     }
 

@@ -183,12 +183,25 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        showFullscreen()
         foreground = true
         Core.startServer()
         Core.cfg.refreshDir(); Core.library.invalidate()
         web.evaluateJavascript("window.appResume && window.appResume()", null)
         HomeChannel.refresh(this)
         chatGptHandler.post(chatGptCheck)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) showFullscreen()
+    }
+
+    private fun showFullscreen() {
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     override fun onPause() {
@@ -361,6 +374,12 @@ class MainActivity : AppCompatActivity() {
             android.widget.Toast.makeText(this@MainActivity, "No app on this device can open the trailer.", android.widget.Toast.LENGTH_LONG).show()
         }
         @JavascriptInterface fun isTelevision(): Boolean = packageManager.hasSystemFeature("android.software.leanback")
+        @JavascriptInterface fun setScreenPinned(pin: Boolean) = runOnUiThread {
+            runCatching { if (pin) startLockTask() else stopLockTask() }
+                .onFailure { Toast.makeText(this@MainActivity, "Screen pinning is unavailable on this device.", Toast.LENGTH_SHORT).show() }
+        }
+        @JavascriptInterface fun isScreenPinned(): Boolean =
+            getSystemService(android.app.ActivityManager::class.java).lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE
         @JavascriptInterface fun hasStorage(): Boolean = Core.cfg.hasAllFiles()
         @JavascriptInterface fun requestStorage() = runOnUiThread { openStorageSettings() }
         @JavascriptInterface fun canRequestNotifications(): Boolean =

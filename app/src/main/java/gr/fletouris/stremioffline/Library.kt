@@ -24,13 +24,14 @@ class Library(private val cfg: Config, private val client: AddonClient) {
 
     @Synchronized fun invalidate() { cache = null }
 
-    @Synchronized fun saveSubtitle(video: File, lang: String, text: String, source: String): File {
+    @Synchronized fun saveSubtitle(video: File, lang: String, text: String, source: String, translationSource: String? = null): File {
         val saved = ClaudeSubtitleExchange.writeTranslation(video, text, lang)
         val dir = saved.parentFile!!
         val base = video.nameWithoutExtension
         val meta = SubMeta.read(dir, base)
         meta.put(saved.name, (meta.optJSONObject(saved.name) ?: JSONObject()).put("source", source))
         SubMeta.write(dir, base, meta)
+        if (translationSource != null) SubMeta.recordTranslation(dir, base, saved.name, translationSource)
         invalidate()
         return saved
     }
@@ -41,12 +42,14 @@ class Library(private val cfg: Config, private val client: AddonClient) {
     private fun subsFor(dir: File, files: Array<String>, video: String): List<Sub> {
         val base = video.substringBeforeLast('.')
         val fallback = cfg.subtitleLangs.firstOrNull() ?: "ell"
+        val preferred = (listOfNotNull("ell", cfg.translationLanguage) + cfg.subtitleLangs).distinct()
         return files.filter { U.isSub(it) && it.startsWith("$base.") }.map { f ->
             val middle = f.substring(base.length + 1, f.length - U.ext(f).length - 1)
             val parts = middle.split('.')
             val lang = if (parts[0].isEmpty()) fallback else U.normLang(parts[0]).let { if (it == "und") fallback else it }
             Sub(File(dir, f), lang, parts.getOrNull(1)?.toIntOrNull() ?: 1)
-        }.sortedWith(compareBy({ it.lang }, { it.n }))
+        }.sortedWith(compareBy({ preferred.indexOf(it.lang).takeIf { rank -> rank >= 0 } ?: Int.MAX_VALUE },
+            { it.lang }, { it.n }))
     }
 
     @Synchronized fun index(): Pair<Map<String, Title>, Map<String, Title>> {

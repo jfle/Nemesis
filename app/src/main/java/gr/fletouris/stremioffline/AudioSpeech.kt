@@ -45,14 +45,13 @@ object AudioSpeech {
         cached(video)?.let { return it }
         val ex = MediaExtractor()
         try {
-            ex.setDataSource(video.absolutePath)
+            video.inputStream().use { ex.setDataSource(it.fd, 0, video.length()) }
             val order = AudioLanguages.audioTracks(ex) // the sound that is played, so the timing is checked against what is heard
             for (t in order) {
                 val fmt = ex.getTrackFormat(t)
-                val dec = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(fmt) ?: continue
                 val dur = if (durationMs > 0) durationMs else if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) / 1000 else 0L
                 if (dur <= 0) continue
-                val res = runCatching { decodeTrack(ex, t, fmt, dec, dur) }.getOrNull()
+                val res = decodeTrack(ex, t, fmt, dur)
                 if (res != null && res.sumOf { it.spans.size } > 0) { store(video, res); return res }
             }
             return null
@@ -66,38 +65,55 @@ object AudioSpeech {
     fun listen(source: String, headers: Map<String, String>, fromMs: Long, lengthMs: Long, deadline: Long = Long.MAX_VALUE): Win? {
         val ex = MediaExtractor()
         try {
-            if (source.startsWith("http", ignoreCase = true)) ex.setDataSource(source, headers) else ex.setDataSource(source)
-            for (t in AudioLanguages.audioTracks(ex)) {
+            if (source.startsWith("http", ignoreCase = true)) ex.setDataSource(source, headers)
+            else File(source).let { video -> video.inputStream().use { ex.setDataSource(it.fd, 0, video.length()) } }
+            val tracks = AudioLanguages.audioTracks(ex)
+            if (tracks.isEmpty()) android.util.Log.i("StremiSync", "Android audio extractor returned no audio tracks")
+            for (t in tracks) {
                 val fmt = ex.getTrackFormat(t)
-                val dec = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(fmt) ?: continue
-                ex.selectTrack(t)
-                val codec = MediaCodec.createByCodecName(dec)
-                try {
-                    codec.configure(fmt, null, null, 0); codec.start()
-                    val began = System.currentTimeMillis()
-                    val spans = decodeWindow(ex, codec, fromMs, fromMs + lengthMs, deadline)
-                    android.util.Log.i("StremiSync", "listened track $t ($dec) from ${fromMs / 1000}s for ${lengthMs / 1000}s: ${spans.size} speech spans in ${System.currentTimeMillis() - began} ms")
-                    if (spans.size >= 8) return Win(fromMs, fromMs + lengthMs, spans)
-                } finally { runCatching { codec.stop() }; codec.release(); runCatching { ex.unselectTrack(t) } }
+                val began = System.currentTimeMillis()
+                val spans = withDecoder(ex, t, fmt) { decodeWindow(ex, it, fromMs, fromMs + lengthMs, deadline) }
+                    ?: continue
+                android.util.Log.i("StremiSync", "listened track $t from ${fromMs / 1000}s for ${lengthMs / 1000}s: ${spans.size} speech spans in ${System.currentTimeMillis() - began} ms")
+                if (spans.size >= 8) return Win(fromMs, fromMs + lengthMs, spans)
             }
             return null
         } catch (e: Exception) { android.util.Log.w("StremiSync", "listen failed: $e"); return null } finally { ex.release() }
     }
 
-    private fun decodeTrack(ex: MediaExtractor, track: Int, fmt: MediaFormat, codecName: String, durMs: Long, full: Boolean = true): List<Win> {
-        ex.selectTrack(track)
+    private fun decodeTrack(ex: MediaExtractor, track: Int, fmt: MediaFormat, durMs: Long, full: Boolean = true): List<Win>? {
         // 3.0: the whole track (a downloaded file is local, decoding runs far faster than real time) — every scene
         // becomes evidence, which the split-aware aligner needs to find cuts. Sampled stretches only as a fallback.
         val windows: List<Pair<Long, Long>> =
             if (full || durMs <= 4 * WINDOW_MS) listOf(0L to durMs)
             else SPOTS.map { val s = (durMs * it).toLong(); s to min(durMs, s + WINDOW_MS) }
-        val codec = MediaCodec.createByCodecName(codecName)
-        val out = ArrayList<Win>()
+        return withDecoder(ex, track, fmt) { codec ->
+            windows.map { (start, end) -> Win(start, end, decodeWindow(ex, codec, start, end)) }
+        }
+    }
+
+    private fun <T> withDecoder(ex: MediaExtractor, track: Int, format: MediaFormat, work: (MediaCodec) -> T): T? {
+        val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
+        val codec = runCatching {
+            val compatible = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)
+            if (compatible != null) MediaCodec.createByCodecName(compatible) else MediaCodec.createDecoderByType(mime)
+        }.getOrElse {
+            android.util.Log.w("StremiSync", "No decoder could open the $mime audio track")
+            return null
+        }
         try {
-            codec.configure(fmt, null, null, 0); codec.start()
-            for ((s, e) in windows) out += Win(s, e, decodeWindow(ex, codec, s, e))
-        } finally { runCatching { codec.stop() }; codec.release() }
-        return out
+            ex.selectTrack(track)
+            codec.configure(format, null, null, 0)
+            codec.start()
+            return work(codec)
+        } catch (e: Exception) {
+            android.util.Log.w("StremiSync", "Could not decode the $mime audio track (${e.javaClass.simpleName})")
+            return null
+        } finally {
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            runCatching { ex.unselectTrack(track) }
+        }
     }
 
     private fun decodeWindow(ex: MediaExtractor, codec: MediaCodec, startMs: Long, endMs: Long, deadline: Long = Long.MAX_VALUE): List<Cue> {

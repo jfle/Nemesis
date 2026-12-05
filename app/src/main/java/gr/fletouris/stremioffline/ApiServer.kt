@@ -77,7 +77,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         return JSONObject().put("library", Core.library.summary()).put("jobs", Core.dl.list()).put("progress", Core.progress.all())
             .put("notices", Core.dl.notices()).put("disk", disk ?: JSONObject.NULL).put("downloadDir", dir.absolutePath)
             .put("settings", c.publicJson().put("quality", c.quality).put("smartDownloads", c.smartDownloads).put("deleteWatched", c.deleteWatched)
-                .put("player", c.player).put("autoOnlineSubs", c.autoOnlineSubs).put("seekSeconds", c.seekSeconds).put("progressiveSeek", c.progressiveSeek).put("introSkip", c.introSkip).put("episodeAlerts", c.episodeAlerts).put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
+                .put("player", c.player).put("autoOnlineSubs", c.autoOnlineSubs).put("safeAutoStreams", c.safeAutoStreams).put("seekSeconds", c.seekSeconds).put("progressiveSeek", c.progressiveSeek).put("introSkip", c.introSkip).put("episodeAlerts", c.episodeAlerts).put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
                 .put("preferCompatible", c.preferCompatible).put("deviceCaps", runCatching { DeviceProbe.describe(DeviceProbe.caps(Core.app)) }.getOrNull() ?: JSONObject.NULL).put("localModel", Core.ai.translator.localStatus() ?: JSONObject.NULL).put("hasSources", c.streamProviders.isNotEmpty()).put("signedIn", c.stremioAuthKey != null).put("stremioEmail", c.stremioEmail ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
     }
 
@@ -100,6 +100,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             }
             p == "/api/library" -> return json(libraryState())
                 p == "/api/config" -> return json(Core.cfg.publicJson())
+                p == "/api/config-replication" -> return json(ConfigReplication.status())
                 p == "/api/update" -> return json(Updater.check(s.parameters["force"] != null))
                 p == "/api/ai/config" -> return json(Core.ai.store.publicJson())
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))
@@ -109,7 +110,10 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 }
                 p == "/api/library/watched-downloads" -> return json(JSONObject().put("items", Core.browse.watchedDownloads()))
                 p == "/api/discover" -> return json(JSONObject().put("rows", Core.browse.discover()))
-                p == "/api/stremio-library" -> return json(JSONObject().put("items", Core.browse.stremioLibrary(s.parameters["refresh"] != null)).put("signedIn", Core.cfg.stremioAuthKey != null))
+                p == "/api/stremio-library" -> return json(JSONObject()
+                    .put("items", if (s.parameters["preview"] != null) Core.browse.stremioLibraryPreview()
+                        else Core.browse.stremioLibrary(s.parameters["refresh"] != null))
+                    .put("signedIn", Core.cfg.stremioAuthKey != null))
                 p == "/api/calendar" -> return json(JSONObject().put("items", Core.browse.calendar()))
                 p == "/api/continue" -> return json(JSONObject().put("items", Core.browse.continueWatching()))
                 p == "/api/apps" -> {
@@ -191,7 +195,18 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/get-next" -> return json(Core.browse.downloadNext(b.optString("imdbId"), b.optInt("count", 1)))
             "/api/get-season" -> return json(Core.browse.downloadSeason(b.optString("imdbId"), b.optInt("season"), b.optBoolean("unwatchedOnly", true)))
             "/api/progress" -> return json(Core.progress.set(b.optString("id"), b.optDouble("pos", 0.0), b.optDouble("dur", 0.0)))
-            "/api/config" -> { Core.cfg.update(b); EpisodeAlerts.schedule(ctx, Core.cfg.episodeAlerts); Core.library.invalidate(); return json(Core.cfg.publicJson()) }
+            "/api/config" -> {
+                Core.cfg.update(b)
+                EpisodeAlerts.schedule(ctx, Core.cfg.episodeAlerts)
+                Core.library.invalidate()
+                if (listOf("mqttBroker", "mqttUser", "mqttPassword", "homeAssistantDevice", "homeAssistantUrl", "homeAssistantToken").any(b::has)) {
+                    HomeAssistant.refreshDiscovery()
+                }
+                return json(Core.cfg.publicJson())
+            }
+            "/api/config-replication" -> return json(ConfigReplication.configure(b))
+            "/api/config-replication/status" -> return json(ConfigReplication.status(includeKey = true))
+            "/api/config-replication/pull" -> return json(ConfigReplication.pull())
             "/api/update/install" -> { Updater.install(); return json(Updater.status()) }
             "/api/stremio/login" -> {
                 val old = Core.cfg.stremioEmail
@@ -200,6 +215,13 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 return json(result)
             }
             "/api/stremio/logout" -> { Core.account.logout(); Core.history.clear(); return json(JSONObject().put("ok", true)) }
+            "/api/stremio/link/start" -> return json(Core.account.startLink())
+            "/api/stremio/link/status" -> {
+                val old = Core.cfg.stremioEmail
+                val result = Core.account.finishLink(b.optString("code"))
+                if (old != Core.cfg.stremioEmail) Core.history.clear()
+                return json(result)
+            }
             "/api/plugins/streams/test" -> {
                 val urls = b.optJSONArray("urls") ?: JSONArray()
                 val out = JSONArray()

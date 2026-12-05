@@ -41,6 +41,8 @@ class AddonClient(private val cfg: Config) {
         return v
     }
 
+    fun invalidate(key: String) { cache.remove(key) }
+
     fun base(manifestUrl: String) = manifestUrl.replace(Regex("/manifest\\.json(\\?.*)?$", RegexOption.IGNORE_CASE), "")
     private fun idPart(id: String) = if (Regex("^[\\w:.-]+$").matches(id)) id else URLEncoder.encode(id, "UTF-8")
 

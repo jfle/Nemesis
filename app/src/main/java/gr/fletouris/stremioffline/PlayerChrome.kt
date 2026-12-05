@@ -41,6 +41,32 @@ internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> U
         .setNegativeButton(el("Close"), null).show()
 }
 
+internal fun showSubtitleAppearance(context: Context, changed: () -> Unit) {
+    val cfg = Core.cfg
+    data class Choice(val title: String, val key: String, val labels: Array<String>, val values: List<Any>, val selected: Any)
+    val choices = listOf(
+        Choice("Size", "subSize", arrayOf("Small", "Medium", "Large", "Extra large", "Largest"), (0..4).toList(), cfg.subSize),
+        Choice("Text color", "subColor", arrayOf("White", "Yellow", "Cyan", "Green", "Magenta"),
+            listOf("#FFFFFF", "#FFFF00", "#00FFFF", "#00FF00", "#FF00FF"), cfg.subColor),
+        Choice("Background", "subBackground", arrayOf("None", "Semi-transparent", "Black"), listOf("none", "semi", "solid"), cfg.subBackground),
+        Choice("Outline", "subOutline", arrayOf("None", "Shadow", "Outline"), listOf("none", "shadow", "outline"), cfg.subOutline)
+    )
+    showSubtitleMenu(context, choices.map { choice ->
+        choice.title to {
+            AlertDialog.Builder(context).setTitle(el(choice.title))
+                .setSingleChoiceItems(elAll(choice.labels), choice.values.indexOf(choice.selected)) { dialog, index ->
+                    cfg.update(JSONObject().put(choice.key, choice.values[index]))
+                    changed()
+                    dialog.dismiss()
+                }.setNegativeButton(el("Cancel"), null).show()
+            Unit
+        }
+    } + ("Reset appearance" to {
+        cfg.update(JSONObject().put("subSize", 1).put("subColor", "#FFFFFF").put("subBackground", "semi").put("subOutline", "shadow"))
+        changed()
+    }))
+}
+
 internal const val STREMIO_ACCENT = 0xFF7B5BF5.toInt()
 
 /** Pill-shaped text button, used for floating actions (Skip intro, Next episode, Play on TV). */
