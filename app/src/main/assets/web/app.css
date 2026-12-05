@@ -190,7 +190,7 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .iconbtn{margin-left:auto;background:none;border:0;color:#fff;font-size:22px;padding:6px 10px}
 @media (min-width:700px){.lgrid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 14px}}
 
-/* StremiOffline identity and account setup */
+/* Nemesis Player identity and account setup */
 .wordmark { color:var(--accent); font-size:.76rem; font-weight:700; letter-spacing:.1em; }
 .top h1 { line-height:1.15; }
 .top #librefresh { margin-left:auto; }

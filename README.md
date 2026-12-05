@@ -22,7 +22,7 @@ No Termux and no command line: install the APK and open the app.
 
 ## What's new in 4.1
 
-- **My Apps:** a new menu page with shortcuts to your other Android apps, for example Greek TV Lite. Add, remove and reorder them in **Settings › My Apps**, which lists every app installed on the device and has a search box. Select a tile to open the app (on Google TV boxes the TV version of the app opens). An app that is later uninstalled stays greyed out until you remove it. Home Assistant can open the page with `stremioffline://open/apps`.
+- **My Apps:** a new menu page with shortcuts to your other Android apps, for example Greek TV Lite. Add, remove and reorder them in **Settings › My Apps**, which lists every app installed on the device and has a search box. Select a tile to open the app (on Google TV boxes the TV version of the app opens). An app that is later uninstalled stays greyed out until you remove it. Home Assistant can open the My Apps page.
 - **Hidden apps (4.1.1):** set a 4-digit PIN in **Settings › My Apps › Hidden apps**, then hide any of your apps with the crossed-eye button. Hidden apps disappear everywhere (the My Apps page, the settings lists, even the list of apps on the device) until the PIN is typed. Type it on the PIN pad (lock icon on My Apps), or press the 4 digits on the remote's number keys while on My Apps. They lock again when you press **Lock**, leave My Apps / Settings, open an app, or after 15 minutes. After 5 wrong tries the PIN pad waits 60 seconds. Only a salted hash of the PIN is stored. Removing the PIN makes every hidden app visible again.
 
 ## What's new in 4.0
@@ -50,7 +50,7 @@ No Termux and no command line: install the APK and open the app.
 
 ## Set up the built-in integrations
 
-Install the APK, open Nemesis Player and allow **All files access** to use the existing *Internal storage › StremiOffline* download folder.
+Install the APK, open Nemesis Player and allow **All files access** to use the existing download folder in internal storage.
 
 In **Settings › Account & sources**:
 
@@ -80,7 +80,7 @@ Automatic stream selection allows 4K. With the compatibility setting enabled, it
 
 ## Storage layout (shared with the earlier Termux version)
 ```
-StremiOffline/
+<download folder>/
 ├── Movies/Inception (2010)/Inception (2010).mkv, .el.srt, poster.jpg, background.jpg, info.json
 └── Series/Breaking Bad (2008)/info.json, poster.jpg
     └── Season 01/Breaking Bad - S01E01 - Pilot.mkv, .el.srt, .thumb.jpg
