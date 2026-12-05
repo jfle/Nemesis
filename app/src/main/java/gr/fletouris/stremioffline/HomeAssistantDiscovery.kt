@@ -74,7 +74,7 @@ internal object HomeAssistantDiscovery {
             })
         }
         val device = JSONObject().put("identifiers", JSONArray().put(id))
-            .put("name", cfg.homeAssistantDevice.ifBlank { "StremiOffline · ${android.os.Build.MODEL}" })
+            .put("name", cfg.homeAssistantDevice.ifBlank { "Nemesis Player · ${android.os.Build.MODEL}" })
             .put("manufacturer", android.os.Build.MANUFACTURER).put("model", android.os.Build.MODEL)
             .put("sw_version", BuildConfig.VERSION_NAME)
         val deviceSignature = device.toString()
@@ -115,7 +115,7 @@ internal object HomeAssistantDiscovery {
         val deviceName = Core.cfg.homeAssistantDevice.ifBlank { android.os.Build.MODEL }
         for ((key, name) in sensors) {
             val value = state[key] ?: if (key == "title") "Idle" else "unknown"
-            val attrs = JSONObject().put("friendly_name", "StremiOffline · $deviceName · $name")
+            val attrs = JSONObject().put("friendly_name", "Nemesis Player · $deviceName · $name")
             if (key == "activity") attrs.put("device_class", "timestamp")
             if (key == "title" || key == "playback") {
                 state["poster"]?.takeIf(String::isNotBlank)?.let { attrs.put("entity_picture", it) }
@@ -126,7 +126,7 @@ internal object HomeAssistantDiscovery {
             if (previous?.first == json && now - previous.second < 120_000L) continue
             if (!runCatching { HomeAssistant.setSensor("sensor.${id}_$key", payload) }.getOrDefault(false)) {
                 restRetryAt = now + 60_000L
-                android.util.Log.w("HomeAssistant", "Could not publish StremiOffline sensor state")
+                android.util.Log.w("HomeAssistant", "Could not publish Nemesis sensor state")
                 return
             }
             lastRest[key] = json to now

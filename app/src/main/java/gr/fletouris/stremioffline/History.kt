@@ -9,7 +9,7 @@ import java.util.zip.Inflater
 
 /**
  * Stremio watch history (the account's "library" collection): what's been watched, what's in progress,
- * and per-episode watched flags decoded from Stremio's watched bit-field. Combined with StremiOffline's own
+ * and per-episode watched flags decoded from Stremio's watched bit-field. Combined with Nemesis Player's own
  * playback progress. Cached on disk so it also works offline.
  */
 class History(private val cfg: Config, private val account: StremioAccount, private val client: AddonClient,
@@ -72,7 +72,7 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
         }.sortedWith(compareBy<V>({ it.s }, { it.e }, { it.r })).map { it.id }
     }
 
-    /** Episode ids watched (Stremio bit-field + flagged + StremiOffline finished). */
+    /** Episode ids watched (Stremio bit-field + flagged + Nemesis Player finished). */
     fun watchedEpisodes(imdbId: String, videos: JSONArray, item: JSONObject? = all()[imdbId]): Set<String> {
         val out = HashSet<String>()
         val st = item?.optJSONObject("state")

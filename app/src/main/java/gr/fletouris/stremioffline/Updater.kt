@@ -15,7 +15,7 @@ import java.io.File
  * Android's installer (the user confirms on screen). Works on TV boxes that adb can't reach.
  */
 internal object Updater {
-    private const val LATEST = "https://api.github.com/repos/jfle/StremiOffline/releases/latest"
+    private const val LATEST = "https://api.github.com/repos/jfle/Nemesis/releases/latest"
     @Volatile private var release: JSONObject? = null
     @Volatile private var checkedAt = 0L
     @Volatile private var state = "idle"   // idle | downloading | ready | permission | installing | error
@@ -49,7 +49,7 @@ internal object Updater {
     }
 
     private fun authorized(b: Request.Builder): Request.Builder {
-        b.header("User-Agent", "StremiOffline/${BuildConfig.VERSION_NAME}")
+        b.header("User-Agent", "NemesisPlayer/${BuildConfig.VERSION_NAME}")
         Core.cfg.updateToken?.let { b.header("Authorization", "Bearer $it") }
         return b
     }
@@ -81,7 +81,7 @@ internal object Updater {
         if (!newer(latest, BuildConfig.VERSION_NAME)) throw ApiError(400, "You already have the latest version.")
         val url = apkUrl(r) ?: throw ApiError(404, "This release has no APK.")
         val dir = File(Core.app.cacheDir, "updates").apply { mkdirs() }
-        val apk = File(dir, "StremiOffline-$latest.apk")
+        val apk = File(dir, "NemesisPlayer-$latest.apk")
         dir.listFiles()?.filter { it != apk }?.forEach { it.delete() }
         error = null
         if (apk.isFile && apk.length() > 0) { openInstaller(apk); return }
@@ -122,7 +122,7 @@ internal object Updater {
                     val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { ctx.startActivity(settings) }.onFailure {
-                        error = "Allow StremiOffline to install apps in Android Settings → Apps → Special app access."
+                        error = "Allow Nemesis Player to install apps in Android Settings → Apps → Special app access."
                     }
                     return@post
                 }

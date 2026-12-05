@@ -5,7 +5,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 
 /**
- * Sees every remote key press and which app is on screen, in every app (not only StremiOffline), and passes them to
+ * Sees every remote key press and which app is on screen, in every app (not only Nemesis Player), and passes them to
  * [ActivityReporter]. Keys are never consumed. Needs accessibility access (granted once with ADB or in Settings).
  */
 class RemoteWatcher : AccessibilityService() {

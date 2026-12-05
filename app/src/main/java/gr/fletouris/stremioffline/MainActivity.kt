@@ -123,7 +123,7 @@ class MainActivity : AppCompatActivity() {
             addJavascriptInterface(Bridge(), "Android")
         }
         root.addView(web, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        // the screen never dims or sleeps while StremiOffline is open (downloads and browsing, as well as the player)
+        // the screen never dims or sleeps while Nemesis Player is open (downloads and browsing, as well as the player)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
@@ -155,7 +155,7 @@ class MainActivity : AppCompatActivity() {
 
     /** stremioffline://play/<movie|series>/<id> (Google TV row, Home Assistant, adb): start playback straight away. */
     private fun playLink(intent: Intent): String? {
-        // "Search for … on StremiOffline" from Google Assistant or the system search.
+        // "Search for … on Nemesis Player" from Google Assistant or the system search.
         if (intent.action == Intent.ACTION_SEARCH || intent.action == "com.google.android.gms.actions.SEARCH_ACTION") {
             val q = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty().take(100)
             return if (q.isEmpty()) "search" else "search/${Uri.encode(q)}"
@@ -207,7 +207,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         foreground = false
         chatGptHandler.removeCallbacks(chatGptCheck)
-        // 4.1: hidden apps lock again as soon as StremiOffline leaves the screen (including after opening one of them)
+        // 4.1: hidden apps lock again as soon as Nemesis Player leaves the screen (including after opening one of them)
         MyApps.lockAll()
         web.evaluateJavascript("window.appsRelock && window.appsRelock()", null)
         super.onPause()

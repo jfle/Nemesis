@@ -14,7 +14,7 @@ import android.os.SystemClock
 import java.util.concurrent.Executors
 
 /**
- * "StremiOffline" row on the Google TV home screen, like Stremio's: Continue watching, and choosing a card starts
+ * "Nemesis Player" row on the Google TV home screen, like Stremio's: Continue watching, and choosing a card starts
  * playback straight away (movie where you left off, or the next episode of a series).
  */
 object HomeChannel {
@@ -34,24 +34,34 @@ object HomeChannel {
     private fun update(ctx: Context) {
         val prefs = ctx.getSharedPreferences("home_channel", Context.MODE_PRIVATE)
         val resolver = ctx.contentResolver
+        val name = ctx.applicationInfo.loadLabel(ctx.packageManager).toString()
         var channel = prefs.getLong("channel", -1L)
-        if (channel >= 0) resolver.query(TvContract.buildChannelUri(channel), arrayOf(TvContract.Channels._ID), null, null, null)?.use { if (!it.moveToFirst()) channel = -1L }
+        if (channel >= 0) {
+            val uri = TvContract.buildChannelUri(channel)
+            val columns = arrayOf(TvContract.Channels.COLUMN_DISPLAY_NAME)
+            resolver.query(uri, columns, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    channel = -1L
+                } else if (cursor.getString(0) != name) {
+                    runCatching {
+                        storeChannelLogo(ctx, channel)
+                        val values = ContentValues().apply { put(TvContract.Channels.COLUMN_DISPLAY_NAME, name) }
+                        resolver.update(uri, values, null, null)
+                    }.onFailure { android.util.Log.w("HomeChannel", "channel branding update failed", it) }
+                }
+            }
+        }
         if (channel < 0) {
             val values = ContentValues().apply {
                 put(TvContract.Channels.COLUMN_TYPE, TvContract.Channels.TYPE_PREVIEW)
-                put(TvContract.Channels.COLUMN_DISPLAY_NAME, "StremiOffline")
+                put(TvContract.Channels.COLUMN_DISPLAY_NAME, name)
                 put(TvContract.Channels.COLUMN_APP_LINK_INTENT_URI,
                     Intent(ctx, MainActivity::class.java).toUri(Intent.URI_INTENT_SCHEME))
             }
             val uri = resolver.insert(TvContract.Channels.CONTENT_URI, values) ?: return
             channel = ContentUris.parseId(uri)
             prefs.edit().putLong("channel", channel).putString("programs", "").apply()
-            runCatching {
-                val icon = ctx.packageManager.getApplicationIcon(ctx.packageName)
-                val bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
-                icon.setBounds(0, 0, 256, 256); icon.draw(Canvas(bmp))
-                resolver.openOutputStream(TvContract.buildChannelLogoUri(channel))?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            }
+            runCatching { storeChannelLogo(ctx, channel) }
             // An app's first channel is shown on the home screen without asking.
             runCatching { TvContract.requestChannelBrowsable(ctx, channel) }
         }
@@ -81,5 +91,15 @@ object HomeChannel {
         }
         prefs.edit().putString("programs", ids.joinToString(",")).apply()
         android.util.Log.i("HomeChannel", "row updated with ${ids.size} titles")
+    }
+
+    private fun storeChannelLogo(ctx: Context, channel: Long) {
+        val icon = ctx.packageManager.getApplicationIcon(ctx.packageName)
+        val bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        icon.setBounds(0, 0, 256, 256)
+        icon.draw(Canvas(bitmap))
+        ctx.contentResolver.openOutputStream(TvContract.buildChannelLogoUri(channel))?.use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
     }
 }

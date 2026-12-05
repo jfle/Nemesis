@@ -54,7 +54,7 @@ internal class OnlineSubtitlePicker(
         }
     }
 
-    /** The receiver app may read a shared subtitle after the StremiOffline picker closes. */
+    /** The receiver app may read a shared subtitle after the Nemesis Player picker closes. */
     fun keepForExternalPlayback(file: File) {
         files.entries.removeAll { it.value == file }
     }

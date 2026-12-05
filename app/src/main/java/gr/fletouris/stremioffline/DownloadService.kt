@@ -22,7 +22,7 @@ class DownloadService : Service() {
         Core.init(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH, "Downloads", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
-        wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "StremiOffline:download").apply { setReferenceCounted(false) }
+        wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NemesisPlayer:download").apply { setReferenceCounted(false) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -39,7 +39,7 @@ class DownloadService : Service() {
                 if (running.isEmpty() && queued == 0) {
                     if (System.currentTimeMillis() < Core.signInUntil) {
                         idle = 0
-                        getSystemService(NotificationManager::class.java).notify(ID, build("Waiting for the sign-in to finish…", 0, true, "Approve in the browser, then return to StremiOffline"))
+                        getSystemService(NotificationManager::class.java).notify(ID, build("Waiting for the sign-in to finish…", 0, true, "Approve in the browser, then return to Nemesis Player"))
                         continue
                     }
                     if (++idle >= 3) { finish(); break }

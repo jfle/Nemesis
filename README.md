@@ -1,4 +1,4 @@
-# StremiOffline for Android
+# Nemesis Player for Android
 
 A native Android app that gives your Stremio sources a **Netflix-style offline mode**. You download movies and episodes with Greek subtitles, then watch them anywhere without internet.
 
@@ -13,7 +13,7 @@ No Termux and no command line: install the APK and open the app.
 - **Subtitle sync (2.2):** after each download the app queries OpenSubtitles again with the file's OpenSubtitles hash and size, then checks every Greek subtitle against a timing reference: a text track inside the MKV, or English subtitles matched to the same file (two agreeing when possible). Offsets and frame-rate stretches (25↔23.976/24, 29.97…) are corrected automatically. Without a reference, the subtitle's length is checked against the video. Wrong versions and unfinished AI translations are dropped, and the best subtitle becomes the default. Badges show the result: *Verified in sync*, *Auto-synced −2.5 s*, *Frame rate fixed 25→24 fps*, *Length matches*.
 - **Native ExoPlayer:** plays MKV, MP4 and HEVC/H.264, with Greek subtitles on by default, resume, and a **Next episode** button. The **CC Subtitles** button picks between Greek versions and nudges timing by ±0.5 s. Both are remembered per title.
 - **Library tab (2.4):** your whole Stremio library as a Netflix-style poster grid: watched ticks, progress bars, red counters for unwatched episodes, filters (Unwatched, In progress, Series, Movies, Downloaded) and sorting. Tap a poster to play or download the next episode, the next 5, or every unwatched one.
-- **Watch history (2.3):** your Stremio watch history comes in through your sign-in. The Search tab starts with **Continue watching**: movies you're part-way through, and the next unwatched episode of each series. Title pages mark watched episodes and **Up next**. **Download unwatched** skips episodes you've already seen. Whatever you finish or stop part-way in StremiOffline is written back to your Stremio account, so Stremio on the TV knows too.
+- **Watch history (2.3):** your Stremio watch history comes in through your sign-in. The Search tab starts with **Continue watching**: movies you're part-way through, and the next unwatched episode of each series. Title pages mark watched episodes and **Up next**. **Download unwatched** skips episodes you've already seen. Whatever you finish or stop part-way in Nemesis Player is written back to your Stremio account, so Stremio on the TV knows too.
 - **Smart Downloads:** finish an episode and the next one downloads. Optionally, the watched episode is deleted.
 
 ## What's new in 4.2
@@ -29,7 +29,7 @@ No Termux and no command line: install the APK and open the app.
 
 - Select a title in **Discover** to preview its artwork and summary, open its trailer, save it to your library, or open the full title.
 - Open a downloaded movie or episode's download options and select **Retry subtitle translation** to find the source again, translate it and check the timing against the copy on the device. Existing tracks remain available when a provider fails to finish. See the result in **Download activity**.
-- For **Claude Pro**, select **Translate with Claude Pro** from a download's options. Attach the exported text in Claude, then import or paste the completed Greek SRT. StremiOffline checks that the result matches the exported subtitle's cue timing and adds it as another track.
+- For **Claude Pro**, select **Translate with Claude Pro** from a download's options. Attach the exported text in Claude, then import or paste the completed Greek SRT. Nemesis Player checks that the result matches the exported subtitle's cue timing and adds it as another track.
 
 ## What's new in 3.0 — the perfect-experience release
 - **Best picture for *this* device.** New default quality **Best for this device**: the app reads the screen and the hardware decoders at start. On an 11-inch Galaxy Tab S10 Lite (2112×1320 LCD, no HDR, HEVC/H.264/VP9 in hardware, no AV1, no DTS) it picks **1080p SDR HEVC/H.264**. 4K is wasted storage on that screen, HDR looks washed out, Dolby Vision profile 5 shows green/purple, and AV1 and DTS have no hardware decoder there.
@@ -50,7 +50,7 @@ No Termux and no command line: install the APK and open the app.
 
 ## Set up the built-in integrations
 
-Install the APK, open StremiOffline and allow **All files access** to use the existing *Internal storage › StremiOffline* download folder.
+Install the APK, open Nemesis Player and allow **All files access** to use the existing *Internal storage › StremiOffline* download folder.
 
 In **Settings › Account & sources**:
 
@@ -58,7 +58,7 @@ In **Settings › Account & sources**:
 - **AIOMetadata.** Add your TMDB API key or read access token for TMDB charts, regional streaming-service catalogs and localized title metadata. Set a country code and metadata language. Cinemeta supplies the default catalogs and episode information.
 - **Greek Subtitles.** OpenSubtitles works immediately. Select a provider in **AI subtitles** to enable AI fallback for downloads and online playback. Online Greek tracks can be retimed on the device when a release-matched reference is available. Downloads also check timing against the finished video.
 
-StremiOffline renews a saved ChatGPT session automatically. If OpenAI requires a new sign-in, StremiOffline opens the browser for that account when the app is in the foreground. The renewed account stays in its saved cloud provider slot.
+Nemesis Player renews a saved ChatGPT session automatically. If OpenAI requires a new sign-in, Nemesis Player opens the browser for that account when the app is in the foreground. The renewed account stays in its saved cloud provider slot.
 
 Connect your Stremio account if you want to sync your library and watch history. The app ignores installed Stremio add-ons and old add-on links. Online playback still requires a network connection to your selected providers.
 
@@ -66,13 +66,13 @@ Open **Settings › Account & sources › Sign in with QR code** to link Stremio
 
 Use **Settings › Subtitles** to set subtitle languages, the translation target and appearance. While a title is playing, **Subtitles** contains track selection, source translation, appearance and timing. For VLC, appearance changes apply when you next open playback.
 
-With a Home Assistant server and an administrator access token configured in **Settings › Integrations**, StremiOffline publishes playback, title, foreground app and remote activity sensors. The title and playback sensors include the current poster during playback. These states are republished when the TV reports activity.
+With a Home Assistant server and an administrator access token configured in **Settings › Integrations**, Nemesis Player publishes playback, title, foreground app and remote activity sensors. The title and playback sensors include the current poster during playback. These states are republished when the TV reports activity.
 
 To register an MQTT device and a separate poster image entity, configure the same MQTT broker on Home Assistant and in **Settings › Integrations** and enable discovery in Home Assistant. Existing Home Assistant events work with either setup.
 
-Enable **Open StremiOffline at startup** in **Settings › General** on devices that allow an app to open from the Android boot broadcast.
+Enable **Open Nemesis Player at startup** in **Settings › General** on devices that allow an app to open from the Android boot broadcast.
 
-Use **Pin StremiOffline to the screen** in **Settings › General** for a dedicated TV. Android controls whether screen pinning is available and provides the exit gesture.
+Use **Pin Nemesis Player to the screen** in **Settings › General** for a dedicated TV. Android controls whether screen pinning is available and provides the exit gesture.
 
 To share settings, open **Settings › General › Config Master** on the main device and select **Make this the Config Master**. On a follower, enter the displayed private IP and pairing key. Followers check for changes every five minutes while the app process is running. The network snapshot is encrypted and authenticated. A follower keeps its own device name, download location and device-bound OAuth sign-ins.
 
@@ -107,4 +107,4 @@ JDK 17+ and Android SDK (platform 36). Create `local.properties` with `sdk.dir=/
 The release version and Android build number are defined in `gradle.properties` as
 `stremiVersionName` and `stremiVersionCode`. Increase the build number for an app update
 and keep the signing key consistent across updates to the same package. Settings → About
-StremiOffline reads both values from the running Android build.
+Nemesis Player reads both values from the running Android build.

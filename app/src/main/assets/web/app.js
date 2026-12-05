@@ -1,7 +1,7 @@
 'use strict';
-/* StremiOffline app — Offline media library. */
+/* Nemesis Player app — Offline media library. */
 
-const APP = !!window.Android; // running inside the StremiOffline Android app
+const APP = !!window.Android; // running inside the Nemesis Player Android app
 // ---------------------------------------------------------------- helpers
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -101,7 +101,7 @@ actionSheet.addEventListener('keydown', (event) => {
 function pageHeader(title, { brand = false, back = '', backLabel = 'Back', action = '', detail = '' } = {}) {
   return `<header class="top">
     ${back ? `<a class="back" href="${esc(back)}" aria-label="${esc(backLabel)}">${ICON.back}</a>` : ''}
-    <div class="page-identity">${brand ? '<img class="header-logo" src="/icon-192.png" alt="StremiOffline">' : ''}
+    <div class="page-identity">${brand ? '<img class="header-logo" src="/icon-192.png" alt="Nemesis Player">' : ''}
       <div class="page-heading"><h1>${esc(title)}</h1>${detail ? `<p class="page-detail">${esc(detail)}</p>` : ''}</div>
     </div>${action ? `<div class="page-actions">${action}</div>` : ''}
   </header>`;
@@ -226,7 +226,7 @@ function drawDownloads() {
   if (disk) {
     const used = Math.max(0, disk.total - disk.free - mine);
     html += `<div class="storage"><div class="track"><div class="used" style="width:${(used / disk.total) * 100}%"></div><div class="mine" style="width:${Math.max(0.5, (mine / disk.total) * 100)}%"></div></div>
-      <div class="legend"><span><b style="background:#9a9a9a"></b>Used · ${fmt(used)}</span><span><b style="background:var(--blue)"></b>StremiOffline · ${fmt(mine)}</span><span><b style="background:#444"></b>Free · ${fmt(disk.free)}</span></div></div>`;
+      <div class="legend"><span><b style="background:#9a9a9a"></b>Used · ${fmt(used)}</span><span><b style="background:var(--blue)"></b>Nemesis Player · ${fmt(mine)}</span><span><b style="background:#444"></b>Free · ${fmt(disk.free)}</span></div></div>`;
   }
   if (library.length || active.length) html += `<a class="btn grey" style="margin-top:22px" href="#/search">Find more to download</a>`;
   html += `</div>`;
@@ -795,7 +795,7 @@ function filterSelect(id, label, options, value) {
 
 // ---------------------------------------------------------------- Search tab
 let lastQuery = '';
-// Voice search and "Search for … on StremiOffline" from Google Assistant.
+// Voice search and "Search for … on Nemesis Player" from Google Assistant.
 route(/^\/search\/(.+)$/, async (q) => { lastQuery = q.slice(0, 100); location.replace('#/search'); });
 window.voiceSearchResult = (q) => {
   lastQuery = String(q).slice(0, 100);
@@ -1278,7 +1278,7 @@ route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
 
 // ---------------------------------------------------------------- My Apps (4.1)
 // Other Android apps (e.g. Greek TV Lite) added in Settings › My Apps, opened from here.
-// Hidden apps appear only after the 4-digit PIN; they lock again when you leave these pages or StremiOffline.
+// Hidden apps appear only after the 4-digit PIN; they lock again when you leave these pages or Nemesis Player.
 ICON.apps = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>';
 ICON.up = '<svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
 ICON.downArrow = '<svg viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></svg>';
@@ -1298,7 +1298,7 @@ function lockApps() {
   api('/api/apps/lock', { token: APPS_TOKEN }).catch(() => {});
   APPS_TOKEN = null;
 }
-/** Called by the app when StremiOffline leaves the screen: hide the hidden apps again. */
+/** Called by the app when Nemesis Player leaves the screen: hide the hidden apps again. */
 window.appsRelock = () => {
   if (!APPS_TOKEN) return;
   APPS_TOKEN = null;
@@ -1578,9 +1578,9 @@ function drawSettings() {
       sel('uiZoom', t('SETTINGS_UI_ZOOM'), t('SETTINGS_UI_ZOOM_DESC'), [[90, '90%'], [100, '100%'], [115, '115%'], [130, '130%']], s.uiZoom || 100, true),
       sw('showTitles', t('SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS'), '', false),
       sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
-      sw('launchOnBoot', 'Open StremiOffline at startup', 'Try to open the app after Android finishes starting.', false),
-      ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin StremiOffline' : 'Pin StremiOffline to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
-      link('#/config-master', 'Config Master', 'Share settings with other StremiOfflines on your local network.'),
+      sw('launchOnBoot', 'Open Nemesis Player at startup', 'Try to open the app after Android finishes starting.', false),
+      ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin Nemesis Player' : 'Pin Nemesis Player to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
+      link('#/config-master', 'Config Master', 'Share settings with other Nemesis Players on your local network.'),
     ]),
     group(t('SETTINGS_ACCOUNT'), [link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? `${esc(s.stremioEmail)}` : s.hasSources ? 'AIOStreams configured' : 'Configure AIOStreams')]),
   ].join('');
@@ -1637,7 +1637,7 @@ function drawSettings() {
       sw('nightOnly', 'Download overnight', 'Queued downloads start only during the night hours below.', false),
       sel('nightStart', 'Night starts', '', Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]), s.nightStart ?? 1, true),
       sel('nightEnd', 'Night ends', '', Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]), s.nightEnd ?? 7, true),
-      sel('storageLimitGb', 'Storage limit', 'Downloads wait once StremiOffline uses this much space.', [[0, 'No limit'], [16, '16 GB'], [32, '32 GB'], [64, '64 GB'], [100, '100 GB'], [200, '200 GB'], [500, '500 GB']], s.storageLimitGb ?? 0, true),
+      sel('storageLimitGb', 'Storage limit', 'Downloads wait once Nemesis Player uses this much space.', [[0, 'No limit'], [16, '16 GB'], [32, '32 GB'], [64, '64 GB'], [100, '100 GB'], [200, '200 GB'], [500, '500 GB']], s.storageLimitGb ?? 0, true),
     ]),
     `<section class="settings-section"><h2 class="section-title">${t('SETTINGS_DOWNLOAD_QUALITY')}</h2><div class="set">${q.map(([v, ti, d]) => `<button class="r" data-q="${v}"><span class="grow"><b>${ti}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div></section>`,
   ].join('');
@@ -1651,7 +1651,7 @@ function drawSettings() {
       s.homeAssistantUrl && s.hasHomeAssistantToken ? `<button class="r setting-action" id="ha-test"><span class="grow"><b>Send a test event</b></span>${ICON.chev}</button>` : '',
     ]),
     group('Home Assistant sensor discovery', [
-      `<div class="r"><span class="grow"><b>MQTT broker</b><small>Use the same broker as Home Assistant’s MQTT integration. StremiOffline publishes playback, foreground app and remote activity sensors.</small></span></div>`,
+      `<div class="r"><span class="grow"><b>MQTT broker</b><small>Use the same broker as Home Assistant’s MQTT integration. Nemesis Player publishes playback, foreground app and remote activity sensors.</small></span></div>`,
       `<label class="r setting-select"><span class="grow"><b>Broker address</b><small>For example tcp://homeassistant.local:1883 or ssl://host:8883</small></span><input id="mqtt-url" type="url" autocomplete="off" value="${esc(s.mqttBroker || '')}"></label>`,
       `<label class="r setting-select"><span class="grow"><b>Broker username</b></span><input id="mqtt-user" type="text" autocomplete="off" value="${esc(s.mqttUser || '')}"></label>`,
       `<label class="r setting-select"><span class="grow"><b>Broker password</b></span><input id="mqtt-password" type="password" autocomplete="new-password" placeholder="${s.hasMqttPassword ? 'Saved' : ''}"></label>`,
@@ -1663,7 +1663,7 @@ function drawSettings() {
     group(t('SETTINGS_ABOUT'), [
       link('#/about', t('SETTINGS_ABOUT_APP'), t('SETTINGS_ABOUT_DESC')),
       APP ? `<button class="r setting-action" id="check-update"><span class="grow"><b>${t('SETTINGS_CHECK_UPDATES')}</b><small>${t('SETTINGS_CHECK_UPDATES_DESC')}</small></span>${ICON.chev}</button>` : '',
-      APP ? `<label class="r setting-select"><span class="grow"><b>GitHub token for updates</b><small>Only needed while the StremiOffline repository is private: a fine-grained token with read-only access to its contents. Stored on this device only; leave empty to remove.</small></span>
+      APP ? `<label class="r setting-select"><span class="grow"><b>GitHub token for updates</b><small>Only needed while the Nemesis Player repository is private: a fine-grained token with read-only access to its contents. Stored on this device only; leave empty to remove.</small></span>
         <input id="update-token" type="password" autocomplete="off" aria-label="GitHub token for updates" placeholder="${s.hasUpdateToken ? 'Saved' : 'github_pat_…'}"></label>` : '',
       APP ? sw('autoUpdate', t('SETTINGS_AUTO_UPDATE'), t('SETTINGS_AUTO_UPDATE_DESC'), true) : '',
     ]),
@@ -1834,8 +1834,8 @@ route(/^\/config-master$/, async () => {
 
 // ---------------------------------------------------------------- About
 route(/^\/about$/, async () => {
-  $('#app').innerHTML = `${pageHeader('About StremiOffline', { back: '#/settings' })}<div class="page about-page">
-    <section class="about-card"><img src="/icon-192.png" alt=""><div><h2>StremiOffline</h2><p>Android media library and player</p></div></section>
+  $('#app').innerHTML = `${pageHeader('About Nemesis Player', { back: '#/settings' })}<div class="page about-page">
+    <section class="about-card"><img src="/icon-192.png" alt=""><div><h2>Nemesis Player</h2><p>Android media library and player</p></div></section>
     <section class="settings-section"><h2 class="section-title">Installed build</h2><dl class="set about-build" id="build-fields" aria-live="polite"><div class="r"><dt>Version</dt><dd>${APP ? esc(window.Android.version()) : 'Loading…'}</dd></div></dl></section>
     <section class="settings-section"><h2 class="section-title">Release notes</h2><div class="set">
       <div class="r"><span class="grow"><b>Keyboard navigation</b><small>Use the arrows to move between controls. Press Left at the edge of a row for the main menu, Enter to open, and Escape to close.</small></span></div>
@@ -2200,7 +2200,7 @@ if (APP && window.Android.isTelevision?.()) document.body.classList.add('tv');
 
 // ---------------------------------------------------------------- In-app updates
 function updateSheet(u) {
-  sheet(`<h3>StremiOffline ${esc(u.latest)} is available</h3><p class="sheet-copy muted">You have ${esc(u.current)}.${u.notes ? ` ${esc(u.notes)}` : ''}</p>
+  sheet(`<h3>Nemesis Player ${esc(u.latest)} is available</h3><p class="sheet-copy muted">You have ${esc(u.current)}.${u.notes ? ` ${esc(u.notes)}` : ''}</p>
     <button class="opt" id="update-install">${ICON.down}<span>Download and install</span></button>`);
   $('#update-install').onclick = (event) => installUpdate(event.currentTarget);
 }
@@ -2215,7 +2215,7 @@ async function installUpdate(button) {
     if (u.state === 'downloading') { label.textContent = `Downloading… ${u.progress}%`; return; }
     clearInterval(poll);
     button.disabled = false;
-    if (u.state === 'permission') label.textContent = 'Allow “Install unknown apps” for StremiOffline, come back and press again';
+    if (u.state === 'permission') label.textContent = 'Allow “Install unknown apps” for Nemesis Player, come back and press again';
     else if (u.state === 'installing') label.textContent = 'Confirm the installation on screen';
     else if (u.state === 'error') { label.textContent = 'Try again'; toast(u.error || 'Update failed'); }
     if (u.error && u.state !== 'error') toast(u.error);

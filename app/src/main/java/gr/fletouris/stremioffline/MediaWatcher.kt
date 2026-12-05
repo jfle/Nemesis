@@ -13,7 +13,7 @@ import org.json.JSONObject
 
 /**
  * Watches the media sessions of every other app on the box (YouTube, Stremio, GreekTV, ...) and reports their
- * play / pause / stop and title to Home Assistant as "stremioffline_media" events. StremiOffline's own playback keeps
+ * play / pause / stop and title to Home Assistant as "stremioffline_media" events. Nemesis Player's own playback keeps
  * using "stremioffline_playback". Needs notification-listener access (granted once with ADB or in Settings).
  */
 class MediaWatcher : NotificationListenerService() {

@@ -13,7 +13,7 @@ class HttpException(val status: Int, msg: String) : Exception(msg)
 /** Talks the Stremio addon protocol to your other addons, plus Cinemeta for titles. */
 class AddonClient(private val cfg: Config) {
     val metadata = EmbeddedMetadata(cfg, this)
-    val ua = "StremiOffline/${BuildConfig.VERSION_NAME} (Android)"
+    val ua = "NemesisPlayer/${BuildConfig.VERSION_NAME} (Android)"
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)

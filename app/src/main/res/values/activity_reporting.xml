@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="remote_watcher_label">StremiOffline remote activity</string>
+    <string name="remote_watcher_label">Nemesis Player remote activity</string>
     <string name="remote_watcher_description">Tells Home Assistant when the remote is used and which app is on screen, in every app. Keys are passed through unchanged.</string>
-    <string name="media_watcher_label">StremiOffline media reporting</string>
+    <string name="media_watcher_label">Nemesis Player media reporting</string>
 </resources>

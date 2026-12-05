@@ -181,7 +181,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         if (title.isBlank()) ui.loadOnlineTitles(id)
         val castControls = ui.extras
         val url = online?.str("url")?.takeIf { PlaybackLauncher.headers(online).isEmpty() }
-        casting = CastPlayback(this, url, local?.video, { title.ifBlank { "StremiOffline" } }, { lastPosition }, {
+        casting = CastPlayback(this, url, local?.video, { title.ifBlank { "Nemesis Player" } }, { lastPosition }, {
             selectedAddonSubtitle?.let { CastPlayback.Caption(it, selectedAddonLanguage ?: "und", subDelayMs) }
                 ?: local?.subs?.firstOrNull()?.let { CastPlayback.Caption(it.file, it.lang) }
         }, { setPause(true) }).also { it.attach(castControls, ::button) }

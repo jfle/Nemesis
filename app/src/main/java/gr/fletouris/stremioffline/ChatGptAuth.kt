@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit
  * which on the tablet is this app, so the sign-in finishes by itself. Tokens are stored encrypted on the device.
  */
 class ChatGptAuth(private val dir: File, private val http: OkHttpClient, private val seal: (String) -> String = Vault::seal,
-                  private val unseal: (String) -> String = Vault::open, private val appName: String = "StremiOffline") {
+                  private val unseal: (String) -> String = Vault::open, private val appName: String = "Nemesis Player") {
     companion object {
         const val REDIRECT = "http://127.0.0.1:1455/auth/callback"
         const val AUTH = "https://auth.openai.com"
@@ -165,7 +165,7 @@ class ChatGptAuth(private val dir: File, private val http: OkHttpClient, private
                 }, "chatgpt-callback").apply { isDaemon = true }.start()
             }
             val message = if (params.containsKey("error")) "ChatGPT sign-in was not completed."
-                else "Return to StremiOffline to continue."
+                else "Return to Nemesis Player to continue."
             val html = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><body style='font-family:sans-serif;background:#0a1322;color:#fff;text-align:center;padding:48px 20px'>" +
                 "<h2>$message</h2>"
             return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html).apply { addHeader("Cache-Control", "no-store") }
