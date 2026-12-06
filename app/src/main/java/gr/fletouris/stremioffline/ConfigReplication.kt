@@ -196,7 +196,7 @@ internal object ConfigReplication {
         return seal(key, "$context:response", SettingsBackups.serve(session.uri.removePrefix("/backup/"), body))
     }
 
-    @Synchronized fun pull(restore: Boolean = false): JSONObject {
+    @Synchronized fun pull(restore: Boolean = false, download: Boolean = false): JSONObject {
         require(settings.getString("mode", "") == "follower") { "Choose Follow a Config Master first." }
         val result = runCatching {
             val key = currentKey()
@@ -204,6 +204,13 @@ internal object ConfigReplication {
             val candidates = (listOf(manual, settings.getString("activeServer", "").orEmpty()) + discovery.addresses())
                 .distinct().filter(::privateAddress)
             for (host in candidates) {
+                if (download) {
+                    if (manual.isNotEmpty() && host != manual) continue
+                    val raw = runCatching { request(host, "/config", key, MAX_REPLY) }.getOrNull() ?: continue
+                    applySharedSettings(raw, force = true)
+                    check(settings.edit().putString("activeServer", host).commit())
+                    return@runCatching "Latest settings downloaded from $host"
+                }
                 val server = runCatching {
                     JSONObject(request(host, "/backup", key, 4096).toString(Charsets.UTF_8)).getString("serverId")
                 }.getOrNull()
@@ -216,9 +223,7 @@ internal object ConfigReplication {
                 } else {
                     if (host != manual || restore || settings.getBoolean("deviceBackups", false)) continue
                     val raw = runCatching { request(host, "/config", key, MAX_REPLY) }.getOrNull() ?: continue
-                    val snapshot = runCatching { JSONObject(raw.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
-                    if (snapshot.optInt("schema") != 1) continue
-                    applyLegacy(snapshot, raw)
+                    applySharedSettings(raw)
                     "Settings synchronized"
                 }
                 check(settings.edit().putString("activeServer", host).putBoolean("deviceBackups", v2).commit())
@@ -253,12 +258,16 @@ internal object ConfigReplication {
         return open(key, if (path == "/config") context else "$context:response", body, limit)
     }
 
-    private fun applyLegacy(snapshot: JSONObject, raw: ByteArray) {
+    private fun applySharedSettings(raw: ByteArray, force: Boolean = false) {
+        val snapshot = JSONObject(raw.toString(Charsets.UTF_8))
+        require(snapshot.getInt("schema") == 1)
+        val config = snapshot.getJSONObject("settings")
+        val translation = snapshot.getJSONObject("translation")
         val digest = SettingsBackups.digest(raw)
-        if (digest != lastApplied) {
+        if (force || digest != lastApplied) {
             val oldAccount = Core.cfg.stremioAuthKey
-            Core.cfg.applySharedSnapshot(snapshot.getJSONObject("settings"))
-            Core.ai.store.applySharedSnapshot(snapshot.getJSONObject("translation"))
+            Core.cfg.applySharedSnapshot(config)
+            Core.ai.store.applySharedSnapshot(translation)
             if (Core.cfg.stremioAuthKey != oldAccount) Core.history.clear()
             Core.library.invalidate()
             EpisodeAlerts.schedule(Core.app, Core.cfg.episodeAlerts)

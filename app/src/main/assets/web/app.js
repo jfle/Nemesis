@@ -1814,7 +1814,7 @@ function drawSettings() {
 }
 
 route(/^\/config-master$/, async () => {
-  $('#app').innerHTML = `${pageHeader('Config Master', { back: '#/settings' })}<div class="page" id="config-master-content"></div>`;
+  $('#app').innerHTML = `${pageHeader('Config Master', { back: '#/settings' })}<div class="page config-master" id="config-master-content"></div>`;
   const box = $('#config-master-content');
   const endpoint = '/api/config-replication';
   const showDiscovered = (s) => {
@@ -1832,28 +1832,45 @@ route(/^\/config-master$/, async () => {
   };
   const show = (s) => {
     if (!box.isConnected) return;
-    box.innerHTML = `<div class="set">
-      <div class="r"><span class="grow"><b>${s.mode === 'master' ? 'Settings server' : s.mode === 'follower' ? (s.server ? 'Following ' + esc(s.server) : 'Looking for a settings server') : 'Settings sharing is off'}</b><small id="config-sync-result" role="status">${esc(s.status)}</small></span></div>
+    const paired = s.mode === 'follower';
+    const server = s.mode === 'master';
+    box.innerHTML = `<section class="set config-section">
+      <div class="r"><span class="grow"><b>${server ? 'This device is the settings server' : paired ? (s.server ? 'Settings server · ' + esc(s.server) : 'Looking for a settings server') : 'Connect to a settings server'}</b><small id="config-sync-result" role="status">${esc(s.status || (s.ok === false ? 'Sync failed' : ''))}</small></span></div>
+      ${paired ? `<div class="config-actions">
+        <button class="btn primary" id="download-master-settings">Download latest server settings</button>
+        <p class="muted small">Apply the server’s shared settings to this device.</p>
+        <div class="row-actions">
+          <button class="btn grey" id="sync-master-now">Sync this device’s backup</button>
+          ${s.deviceBackups ? '<button class="btn grey" id="restore-device-settings">Restore this device’s backup</button>' : ''}
+        </div>
+      </div>` : ''}
       ${s.mode === 'master' ? `<div class="r"><span class="grow"><b>Current IP</b><small>${esc(s.addresses.join(' · ') || 'Connect to your local network')}</small></span></div>
         <div class="r"><span class="grow"><b>Backup folder</b><small>${esc(s.backupFolder || '')}</small><small>${s.serverBackup ? 'Server backup saved · ' : ''}${Number(s.clientBackups || 0)} client backups</small></span></div>
-        <div class="r"><span class="grow"><b>Pairing key</b><small>Enter this once on each other TV. Share it only with people allowed to copy your settings.</small></span><input id="master-key" type="password" class="ta" readonly value="${esc(s.pairingKey)}"><button class="btn grey" id="reveal-key">Show</button></div>` : ''}
-      </div>
-      ${s.mode === 'master' ? '' : `<form class="set" id="follow-master">
-        <div class="r"><label for="master-ip" class="grow">Config Master IP <small>Leave blank to find the server on this network.</small></label><input id="master-ip" class="ta" type="text" inputmode="decimal" value="${esc(s.preferredServer ?? s.server)}" placeholder="Automatic"></div>
+        <div class="r config-field"><label for="master-key" class="grow"><b>Pairing key</b><small>Enter this once on each client.</small></label><input id="master-key" type="password" class="ta" readonly value="${esc(s.pairingKey)}"><button class="btn grey" id="reveal-key">Show</button></div>` : ''}
+      </section>
+      ${server ? '' : `<details class="set config-section" ${paired ? '' : 'open'}>
+        <summary>${paired ? 'Connection settings' : 'Pair this device'}</summary>
+        <form id="follow-master">
+        <div class="r config-field"><label for="master-ip" class="grow">Server IP address <small>Choose a discovered server or leave this blank to find one automatically.</small></label><input id="master-ip" class="ta" type="text" inputmode="decimal" value="${esc(s.preferredServer ?? s.server)}" placeholder="Automatic"></div>
         <div class="row-actions" id="discovered-masters" aria-label="Discovered servers" hidden></div>
-        <div class="r"><label for="follower-key" class="grow">Pairing key</label><input id="follower-key" class="ta" type="password" autocomplete="off" ${s.mode === 'follower' ? 'placeholder="Stored on this TV"' : 'required'}></div>
-        <div class="row-actions"><button class="btn primary" type="submit">${s.mode === 'follower' ? 'Save and sync' : 'Enroll this device'}</button></div>
-      </form>`}
+        <div class="r config-field"><label for="follower-key" class="grow">Pairing key</label><input id="follower-key" class="ta" type="password" autocomplete="off" ${paired ? 'placeholder="Stored on this device"' : 'required'}></div>
+        <div class="config-actions"><button class="btn primary" type="submit">${paired ? 'Save connection' : 'Pair and enroll'}</button></div>
+      </form></details>`}
       <div class="row-actions">
         ${s.mode === 'off' ? '<button class="btn grey" id="enable-master">Make this the Config Master</button>' : '<button class="btn grey" id="stop-config-sync">Turn off sharing</button>'}
         ${s.mode === 'master' ? '<button class="btn grey" id="rotate-master-key">Replace pairing key</button>' : ''}
-        ${s.mode === 'follower' ? '<button class="btn grey" id="sync-master-now">Sync now</button>' : ''}
-        ${s.mode === 'follower' && s.deviceBackups ? '<button class="btn grey" id="restore-device-settings">Restore this device’s backup</button>' : ''}
-      </div>
-      <p class="muted small">A paired server saves an encrypted backup for each enrolled device. Restore replaces this device’s settings with its saved copy.</p>`;
+      </div>`;
     showDiscovered(s);
     const send = async (path, body) => {
-      try { show(await api(path, body)); } catch (e) { $('#config-sync-result', box).textContent = e.message; }
+      const result = $('#config-sync-result', box);
+      const buttons = [...box.querySelectorAll('button')];
+      buttons.forEach(button => { button.disabled = true; });
+      result.textContent = 'Working…';
+      try { show(await api(path, body)); } catch (e) {
+        result.textContent = e.message;
+      } finally {
+        buttons.forEach(button => { button.disabled = false; });
+      }
     };
     $('#follow-master', box)?.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1863,6 +1880,7 @@ route(/^\/config-master$/, async () => {
     $('#stop-config-sync', box)?.addEventListener('click', () => send(endpoint, { mode: 'off' }));
     $('#rotate-master-key', box)?.addEventListener('click', () => send(endpoint, { mode: 'master', rotate: true }));
     $('#sync-master-now', box)?.addEventListener('click', () => send(endpoint + '/pull', {}));
+    $('#download-master-settings', box)?.addEventListener('click', () => send(endpoint + '/pull', { download: true }));
     $('#restore-device-settings', box)?.addEventListener('click', () => send(endpoint + '/pull', { restore: true }));
     $('#reveal-key', box)?.addEventListener('click', (e) => {
       const field = $('#master-key', box);

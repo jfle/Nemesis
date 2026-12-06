@@ -375,6 +375,17 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .set .r.slot .grow{flex:1 1 100%}
 .set .r.slot .btn{width:auto;flex:1 1 0;min-width:56px;min-height:40px;padding:6px 10px}
 .set .r.slot.empty{min-height:40px;padding:8px 16px}
+.config-master { max-width: 760px; margin-inline: auto; }
+.config-master .config-section { margin-bottom: 14px; }
+.config-master summary, .config-master .config-actions { padding: 14px 16px; }
+.config-master summary { cursor: pointer; font-weight: 600; }
+.config-master .config-actions p { margin: 8px 0 0; }
+.config-master .row-actions { flex-wrap: wrap; }
+.config-master .config-field { flex-wrap: wrap; }
+.config-master .config-field label { flex-basis: 100%; }
+.config-master .config-field .ta { flex: 1 1 200px; min-width: 0; }
+.config-master #discovered-masters { padding-inline: 16px; }
+.config-master #discovered-masters[hidden] { display: none; }
 .set .r.slot .grow{text-align:left}
 
 .subfit { color: #46d369; }

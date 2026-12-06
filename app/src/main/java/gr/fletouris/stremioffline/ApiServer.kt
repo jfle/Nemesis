@@ -222,7 +222,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             }
             "/api/config-replication" -> return json(ConfigReplication.configure(b))
             "/api/config-replication/status" -> return json(ConfigReplication.status(includeKey = true))
-            "/api/config-replication/pull" -> return json(ConfigReplication.pull(b.optBoolean("restore")))
+            "/api/config-replication/pull" -> return json(ConfigReplication.pull(
+                restore = b.optBoolean("restore"), download = b.optBoolean("download")))
             "/api/update/install" -> { Updater.install(); return json(Updater.status()) }
             "/api/stremio/login" -> {
                 val old = Core.cfg.stremioEmail
