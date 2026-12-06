@@ -45,17 +45,22 @@ internal class OnlineSubtitlePicker(
     /** Find a playable match in the user's language order. Manual choices always take precedence. */
     fun selectPreferred(duration: () -> Long, embeddedLanguage: String? = null, select: (File, Subtitles.OnlineTrack) -> Unit) {
         cancelAutomatic()
-        val languages = Core.cfg.subtitleLangs.takeWhile { it != embeddedLanguage }
+        val translate = Core.ai.autoFallback()
+        val target = Core.ai.targetLang()
+        val preferred = Core.cfg.subtitleLangs.let { if (translate && target !in it) listOf(target) + it else it }
+        val languages = preferred.takeWhile { it != embeddedLanguage }
         android.util.Log.i("NemesisSubtitles", "Automatic subtitle preferences: ${languages.joinToString()}, embedded=${embeddedLanguage ?: "none"}")
         if (languages.isEmpty()) return
         automatic = scope.launch {
-            val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream) } }.getOrNull()
+            val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream, downloaded) } }.getOrNull()
                 ?: return@launch
             if (!isActive) return@launch
             result = found
-            val attempts = Subtitles.automaticAttempts(found, languages, Core.ai.autoFallback())
-            android.util.Log.i("NemesisSubtitles", "Automatic subtitle search returned ${attempts.size} attempts, lookupFailed=${found.failed}")
+            val attempts = Subtitles.automaticAttempts(found, languages, translate)
+            val titleId = U.parseId(stream.optString("stremioId")).clean
+            android.util.Log.i("NemesisSubtitles", "Automatic subtitle search for $titleId: ${found.tracks.size} tracks, ${attempts.size} attempts, lookupFailed=${found.failed}")
             var waitedForDuration = false
+            var announcedTranslation = false
             for ((track, verifiedOnly) in attempts) {
                 if (!isActive) return@launch
                 var durationMs = duration()
@@ -67,6 +72,11 @@ internal class OnlineSubtitlePicker(
                     if (durationMs <= 0) continue
                 }
                 android.util.Log.i("NemesisSubtitles", "Automatic subtitle attempt (language=${track.lang}, rank=${track.rank}, durationMs=$durationMs)")
+                if (track.ai && !announcedTranslation) {
+                    announcedTranslation = true
+                    android.widget.Toast.makeText(activity,
+                        tr("Translating subtitles…", "Μετάφραση υποτίτλων…"), android.widget.Toast.LENGTH_SHORT).show()
+                }
                 val file = runCatching { downloadTrack(track, verifiedOnly = verifiedOnly, durationMs = durationMs) }
                     .onFailure { error ->
                         if (error is CancellationException) throw error
@@ -88,16 +98,17 @@ internal class OnlineSubtitlePicker(
     }
 
     fun show(refresh: Boolean = false, select: (File, Subtitles.OnlineTrack) -> Unit) {
-        cancelAutomatic()
         if (!refresh) result?.takeIf { it.tracks.isNotEmpty() || it.translations.isNotEmpty() }?.let { showChoices(it, select); return }
         val loading = busy("Looking for subtitles…")
         val job = scope.launch {
-            val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream, downloaded) } }.getOrNull()
+            val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream, downloaded, refresh) } }.getOrNull()
             if (!isActive || dialog !== loading) return@launch
             loading.dismiss()
             if (found == null || (found.tracks.isEmpty() && found.translations.isEmpty())) {
-                val body = if (found == null || found.failed) "OpenSubtitles couldn’t be reached. You can try again."
-                    else "No subtitles were found for this video."
+                val body = if (found == null || found.failed)
+                    tr("The subtitle search failed. Try again.", "Η αναζήτηση υποτίτλων απέτυχε. Δοκιμάστε ξανά.")
+                else tr("The subtitle sources returned no tracks for this video. Check the tracks inside the video in the Subtitles menu.",
+                    "Οι πηγές υποτίτλων δεν επέστρεψαν υπότιτλους. Ελέγξτε τους ενσωματωμένους υπότιτλους στο μενού.")
                 dialog = AlertDialog.Builder(activity).setTitle(el("No subtitles found")).setMessage(body)
                     .setPositiveButton(el("Try again")) { _, _ -> show(refresh = true, select = select) }
                     .setNegativeButton(el("Close"), null).show()
@@ -157,6 +168,7 @@ internal class OnlineSubtitlePicker(
     }
 
     private fun load(track: Subtitles.OnlineTrack, select: (File, Subtitles.OnlineTrack) -> Unit, fresh: Boolean = false) {
+        cancelAutomatic()
         if (!fresh) files[track]?.takeIf { it.exists() }?.let {
             if (track.ai) lastTranslation = track
             select(it, track)

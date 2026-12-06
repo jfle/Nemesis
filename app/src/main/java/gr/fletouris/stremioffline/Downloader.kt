@@ -31,6 +31,7 @@ class Candidates(dir: File) {
             .put("filename", hints.str("filename") ?: JSONObject.NULL)
             .put("videoHash", hints.str("videoHash") ?: JSONObject.NULL)
             .put("videoSize", hints.optLong("videoSize", 0))
+            .put("subtitles", s.optJSONArray("subtitles"))
             .put("embeddedSource", true).put("sourceManifest", sourceManifest).put("sourceName", sourceName)
             .put("label", U.labelOf(s)).put("createdAt", System.currentTimeMillis())
         scheduleSave()
@@ -150,7 +151,16 @@ class Downloader(
                 } else pump()
             }
         }
-        scope.launch { delay(500); pump(); synchronized(lock) { jobs.filter { it.status == "done" && it.j.optJSONObject("subs")?.optString("status") == "pending" } }.forEach { runSubs(it) } }
+        scope.launch {
+            delay(500)
+            pump()
+            val pending = synchronized(lock) {
+                jobs.filter { it.status == "done" && it.j.optJSONObject("subs")?.optString("status") == "pending" }
+            }
+            pending.forEach { job ->
+                library.find(job.stremioId)?.video?.let { syncJob(job, it) }
+            }
+        }
     }
 
     fun save() = synchronized(lock) { U.writeAtomic(file, JSONArray(jobs.map { it.j }).toString()) }
@@ -191,6 +201,7 @@ class Downloader(
             .put("name", t.displayName).put("titleDir", t.titleDir.absolutePath).put("dir", t.dir.absolutePath).put("baseName", t.baseName)
             .put("embeddedSource", true).put("url", c.getString("url")).put("headers", c.optJSONObject("headers") ?: JSONObject())
             .put("filename", c.opt("filename") ?: JSONObject.NULL).put("sourceName", c.optString("sourceName")).put("label", c.optString("label"))
+            .put("streamSubtitles", c.optJSONArray("subtitles"))
             .put("status", "queued").put("bytes", 0).put("total", 0).put("attempts", 0).put("replace", replace)
             .put("alts", c.optJSONArray("alts") ?: JSONArray()).put("tried", JSONArray().put(c.optString("id"))).put("expected", c.optLong("videoSize", 0).takeIf { it > 0 } ?: U.parseSize(c.optString("label")) ?: 0L)
             .put("createdAt", System.currentTimeMillis()).put("subs", JSONObject().put("status", "pending").put("files", JSONArray()).put("message", "")))
@@ -247,7 +258,6 @@ class Downloader(
     private suspend fun run(job: Job) {
         job.j.put("error", JSONObject.NULL); job.lastBytes = -1
         save()
-        if (job.j.optJSONObject("subs")?.optString("status") == "pending") runSubs(job)
         val dir = File(job.j.getString("dir")); dir.mkdirs()
         val base = job.j.getString("baseName")
         val part = File(dir, "$base.part")
@@ -409,6 +419,7 @@ class Downloader(
         if (best == 0 || speeds[best] < speeds[0] * 1.3) return // keep the planned (best-ranked) stream unless clearly slower
         val c = contenders[best]
         job.j.put("url", c.getString("url")).put("headers", c.optJSONObject("headers") ?: JSONObject()).put("filename", c.opt("filename") ?: JSONObject.NULL)
+            .put("streamSubtitles", c.optJSONArray("subtitles"))
             .put("sourceName", c.optString("sourceName")).put("label", c.optString("label")).put("ext", "")
             .put("expected", c.optLong("videoSize", 0).takeIf { it > 0 } ?: U.parseSize(c.optString("label")) ?: 0L)
         job.j.optJSONArray("tried")?.put(c.optString("id"))
@@ -452,6 +463,7 @@ class Downloader(
         val c = nextAlt(job) ?: return false
         runCatching { part.delete() }
         job.j.put("url", c.getString("url")).put("headers", c.optJSONObject("headers") ?: JSONObject()).put("filename", c.opt("filename") ?: JSONObject.NULL)
+            .put("streamSubtitles", c.optJSONArray("subtitles"))
             .put("sourceName", c.optString("sourceName")).put("label", c.optString("label")).put("ext", "").put("attempts", 0)
             .put("expected", c.optLong("videoSize", 0).takeIf { it > 0 } ?: U.parseSize(c.optString("label")) ?: 0L)
         job.j.optJSONArray("tried")?.put(c.optString("id"))
@@ -463,48 +475,51 @@ class Downloader(
     }
     class RetrySoon(msg: String) : Exception(msg)
 
-    private fun runSubs(job: Job) {
-        scope.launch {
-            val s = job.j.optJSONObject("subs") ?: JSONObject().also { job.j.put("subs", it) }
-            if (job.status == "canceled") return@launch
-            s.put("status", "fetching")
-            try {
-                val r = subs.fetchFor(job.j.getString("type"), job.stremioId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename"))
-                val files = (s.optJSONArray("files") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) } }.toMutableSet()
-                files += r.saved; files += r.existing
-                s.put("files", JSONArray(files.toList()))
-                library.invalidate()
-                val langs = cfg.subtitleLangs.joinToString("/") { U.LANG_NAMES[it] ?: it }
-                val translator = ai?.takeIf { fallback ->
-                    val target = fallback.targetLang()
-                    val base = job.j.getString("baseName")
-                    fallback.autoFallback() && target in cfg.subtitleLangs &&
-                        files.none { U.normLang(it.removePrefix("$base.").substringBefore('.')) == target }
-                }
-                when {
-                    translator != null -> {
-                        s.put("status", "waiting").put("message", "Translating subtitles…"); save()
-                        val o = translator.generate(job.j.getString("type"), job.stremioId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename")) { pct ->
-                            s.put("message", "Translating subtitles… $pct%")
-                        }
-                        if (o.file != null) {
-                            files += o.file; s.put("files", JSONArray(files.toList())).put("status", "done").put("message", o.message)
-                            library.invalidate()
-                        } else s.put("status", if (files.isEmpty()) "none" else "done").put("message", o.message)
+    private fun runSubs(job: Job, video: File) {
+        val s = job.j.optJSONObject("subs") ?: JSONObject().also { job.j.put("subs", it) }
+        if (job.status != "done" || s.optString("status") != "pending") return
+        s.put("status", "fetching")
+        save()
+        try {
+            val hash = runCatching { OsHash.of(video) }.getOrNull()
+            val r = subs.fetchFor(job.j.getString("type"), job.stremioId, video.parentFile!!, video.nameWithoutExtension,
+                job.j.str("filename") ?: video.name, hash, video.length(),
+                attached = job.j.optJSONArray("streamSubtitles"))
+            val files = (s.optJSONArray("files") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) } }.toMutableSet()
+            files += r.saved; files += r.existing
+            s.put("files", JSONArray(files.toList()))
+            library.invalidate()
+            val langs = cfg.subtitleLangs.joinToString("/") { U.LANG_NAMES[it] ?: it }
+            val translator = ai?.takeIf { fallback ->
+                val target = fallback.targetLang()
+                val base = job.j.getString("baseName")
+                fallback.autoFallback() &&
+                    files.none { U.normLang(it.removePrefix("$base.").substringBefore('.')) == target }
+            }
+            when {
+                translator != null -> {
+                    s.put("status", "waiting").put("message", "Translating subtitles…"); save()
+                    val o = translator.generate(job.j.getString("type"), job.stremioId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename")) { pct ->
+                        s.put("message", "Translating subtitles… $pct%")
                     }
-                    files.isNotEmpty() -> s.put("status", "done").put("message", "${files.size} subtitle file(s)")
-                    else -> s.put("status", "none").put("message", if (r.errors.isNotEmpty()) "No $langs subtitles (${r.errors[0]})" else "No $langs subtitles found")
+                    if (o.file != null) {
+                        files += o.file; s.put("files", JSONArray(files.toList())).put("status", "done").put("message", o.message)
+                        library.invalidate()
+                    } else s.put("status", if (files.isEmpty()) "none" else "done").put("message", o.message)
                 }
-            } catch (e: Exception) { s.put("status", "none").put("message", e.message ?: "error") }
-            save()
-        }
+                files.isNotEmpty() -> s.put("status", "done").put("message", "${files.size} subtitle file(s)")
+                else -> s.put("status", "none").put("message", if (r.errors.isNotEmpty()) "No $langs subtitles (${r.errors[0]})" else "No $langs subtitles found")
+            }
+        } catch (e: Exception) { s.put("status", "none").put("message", e.message ?: "error") }
+        save()
     }
 
     /** Hash-matched fetch + timing check for a finished download (runs in the background). */
     private fun syncJob(job: Job, video: File) {
-        val sy = syncer ?: return
         scope.launch {
             if (job.status != "done") return@launch
+            runSubs(job, video)
+            val sy = syncer ?: return@launch
             val s = job.j.optJSONObject("subs") ?: JSONObject().also { job.j.put("subs", it) }
             s.put("sync", "checking"); save()
             val rec = runCatching { sy.process(job.j.getString("type"), job.stremioId, video, job.j.str("filename")) }.getOrNull()

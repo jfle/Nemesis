@@ -36,7 +36,7 @@ internal fun subtitleLanguage(lang: String?): String = when (AudioLanguages.code
     else -> AudioLanguages.display(lang)
 }
 
-internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> Unit>>) {
+internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> Unit>>, title: String = "Subtitles") {
     val accent = STREMIO_ACCENT
     val rows = ListView(context).apply {
         divider = GradientDrawable().apply { setColor(0x207B5BF5); setSize(1, dp(context, 1)) }
@@ -61,7 +61,7 @@ internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> U
             private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
         }
     }
-    val dialog = AlertDialog.Builder(context).setTitle(el("Subtitles"))
+    val dialog = AlertDialog.Builder(context).setTitle(el(title))
         .setView(rows).setNegativeButton(el("Close"), null).create()
     rows.setOnItemClickListener { _, _, position, _ -> dialog.dismiss(); items[position].second() }
     dialog.show()
@@ -69,6 +69,11 @@ internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> U
         setColor(0xFF171821.toInt()); cornerRadius = 20 * context.resources.displayMetrics.density
         setStroke(dp(context, 1), 0x337B5BF5)
     })
+}
+
+internal fun showSubtitleSyncOptions(context: Context, automatic: () -> Unit, manual: () -> Unit) {
+    showSubtitleMenu(context, listOf("Sync automatically" to automatic, "Adjust delay manually" to manual),
+        StreamSubSync.MENU_LABEL)
 }
 
 private fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density).toInt()
@@ -418,6 +423,7 @@ private val EL_PLAYER = mapOf(
     "File match" to "Αντιστοιχεί στο αρχείο", "Refresh" to "Ανανέωση", "Subtitle unavailable" to "Ο υπότιτλος δεν είναι διαθέσιμος",
     "Choose another" to "Επιλογή άλλου", "Back" to "Πίσω", "Subtitles inside the video" to "Ενσωματωμένοι υπότιτλοι",
     "Sync subtitles with video" to "Συγχρονισμός υποτίτλων με το βίντεο",
+    "Sync automatically" to "Αυτόματος συγχρονισμός", "Adjust delay manually" to "Χειροκίνητη ρύθμιση καθυστέρησης",
     "Opening titles" to "Τίτλοι αρχής", "Opening titles detected" to "Εντοπίστηκαν τίτλοι αρχής",
     "Skip automatically" to "Αυτόματη παράλειψη", "Show Skip intro button" to "Εμφάνιση παράλειψης εισαγωγής",
     "No subtitles found" to "Δεν βρέθηκαν υπότιτλοι", "Subtitle selected" to "Επιλέχθηκε υπότιτλος", "Open with" to "Άνοιγμα με",

@@ -247,7 +247,8 @@ class VlcPlayerActivity : AppCompatActivity() {
                         ui.setPlaying(play, true)
                         val firstStart = !playbackReady
                         playbackReady = true
-                        if (firstStart && online != null && Core.cfg.autoOnlineSubs) {
+                        val saved = local?.subs?.firstOrNull()
+                        if (firstStart && Core.cfg.autoOnlineSubs && pendingSubtitle == null) {
                             val media = controller.media
                             val embeddedTracks = try {
                                 (0 until (media?.trackCount ?: 0)).mapNotNull { media?.getTrack(it) as? IMedia.SubtitleTrack }
@@ -255,13 +256,13 @@ class VlcPlayerActivity : AppCompatActivity() {
                             val embedded = Core.cfg.subtitleLangs.firstNotNullOfOrNull { language ->
                                 embeddedTracks.firstOrNull { AudioLanguages.code(it.language) == language }
                             }
-                            controller.setSpuTrack(embedded?.id ?: -1)
+                            if (saved == null && (embedded != null || online != null)) controller.setSpuTrack(embedded?.id ?: -1)
                             onlineSubtitles?.selectPreferred({ duration.takeIf { it > 0 } ?: controller.length },
-                                embedded?.let { AudioLanguages.code(it.language) }) { file, track ->
+                                saved?.lang ?: embedded?.let { AudioLanguages.code(it.language) }) { file, track ->
                                 attachSubtitle(controller, file, track, false)
                             }
                         }
-                        if (firstStart) local?.subs?.firstOrNull()?.let { attachSubtitleFile(controller, it.file, it.lang, false) }
+                        if (firstStart) saved?.let { attachSubtitleFile(controller, it.file, it.lang, false) }
                         pendingSubtitle?.let { (file, track) -> attachSubtitle(controller, file, track, false) }
                         pendingSubtitle = null
                         if (resume > 0 && controller.isSeekable) {
@@ -374,8 +375,9 @@ class VlcPlayerActivity : AppCompatActivity() {
                     pendingSubtitle = null
                     picker.show { file, track -> attachSubtitle(current, file, track, true) }
                 }) }
-                add(StreamSubSync.MENU_LABEL to { subSync.now() })
-                add("Subtitle timing" to ::subtitleTiming)
+                add(StreamSubSync.MENU_LABEL to {
+                    showSubtitleSyncOptions(this@VlcPlayerActivity, { subSync.now() }, ::subtitleTiming)
+                })
                 add("Appearance" to {
                     showSubtitleAppearance(this@VlcPlayerActivity) {
                         android.widget.Toast.makeText(this@VlcPlayerActivity,

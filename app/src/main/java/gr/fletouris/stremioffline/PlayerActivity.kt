@@ -383,7 +383,7 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 override fun onTracksChanged(tracks: Tracks) {
-                    if (!checkedSubtitles && online != null && Core.cfg.autoOnlineSubs &&
+                    if (!checkedSubtitles && Core.cfg.autoOnlineSubs &&
                         tracks.containsType(C.TRACK_TYPE_VIDEO)) {
                         checkedSubtitles = true
                         if (subChoice == "builtin") {
@@ -399,7 +399,7 @@ class PlayerActivity : AppCompatActivity() {
                             }
                             val selection = pl.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, embedded == null)
                             embedded?.let { selection.setOverrideForType(it.second) }
-                            pl.trackSelectionParameters = selection.build()
+                            if (online != null || embedded != null) pl.trackSelectionParameters = selection.build()
                             onlineSubtitles?.selectPreferred({ pl.duration }, embedded?.first, ::selectAddonSubtitle)
                         }
                     }

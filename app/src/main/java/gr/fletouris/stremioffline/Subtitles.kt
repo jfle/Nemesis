@@ -21,7 +21,8 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         var found: Int = 0, val errors: MutableList<String> = mutableListOf(), val refs: MutableList<String> = mutableListOf(),
     )
 
-    data class Match(val url: String, val lang: String, val release: String, val fps: Double?, val hash: Boolean, val score: Int) {
+    data class Match(val url: String, val lang: String, val release: String, val fps: Double?, val hash: Boolean, val score: Int,
+                     val source: String = "OpenSubtitles") {
         val verified get() = hash || score >= 40
     }
 
@@ -37,13 +38,17 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     data class OnlineResult(val tracks: List<OnlineTrack>, val translations: List<OnlineTrack>, val failed: Boolean)
     data class Source(val cues: List<Cue>, val label: String)
 
-    fun matches(type: String, id: String, filename: String?, hash: String?, size: Long, includeCatalog: Boolean = false): List<Match> {
+    fun matches(type: String, id: String, filename: String?, hash: String?, size: Long, includeCatalog: Boolean = true,
+                attached: org.json.JSONArray? = null, refresh: Boolean = false): List<Match> {
+        val titleId = U.parseId(id).clean
         val release = Release.parse(filename)
         val validHash = hash?.takeIf(OS_HASH::matches)
-        val matched = runCatching { client.subtitles(OPENSUBTITLES, type, id, filename, validHash, size, timeoutMs = 7_000) }
-        val extras = if (includeCatalog && (filename != null || validHash != null)) runCatching { catalog(type, id) } else null
-        if (matched.isFailure && extras?.isSuccess != true) throw matched.exceptionOrNull()!!
-        fun parse(item: JSONObject, hashQuery: Boolean): Match? {
+        val matched = runCatching { client.subtitles(OPENSUBTITLES, type, titleId, filename, validHash, size, timeoutMs = 7_000) }
+        val extras = if (includeCatalog && (filename != null || validHash != null)) runCatching {
+            if (refresh) client.invalidate("os-catalog:$type:$titleId")
+            catalog(type, titleId)
+        } else null
+        fun parse(item: JSONObject, hashQuery: Boolean, source: String, streamMatch: Boolean = false): Match? {
             val url = item.str("url") ?: return null
             if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return null
             val subName = item.optString("subtitleFileName")
@@ -53,20 +58,45 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
             if (lang == "und") return null
             val fps = item.optInt("fpsMilli").takeIf { it > 0 }?.let { it / 1000.0 }
             val hashMatch = hashQuery && validHash != null && size > 0 && item.optString("m") == "h"
-            return Match(url, lang, name, fps, hashMatch, ReleaseMatch.score(release, Release.parse(name), fps, hashMatch))
+            val score = if (streamMatch) 40 else ReleaseMatch.score(release, Release.parse(name), fps, hashMatch)
+            return Match(url, lang, name, fps, hashMatch, score, source)
         }
-        return (matched.getOrDefault(emptyList()).mapNotNull { parse(it, true) } +
-            extras?.getOrDefault(emptyList()).orEmpty().mapNotNull { parse(it, false) })
+        val bundled = (0 until (attached?.length() ?: 0)).mapNotNull { attached?.optJSONObject(it) }
+            .mapNotNull { parse(it, false, "Stream subtitles", streamMatch = true) }
+        val native = matched.getOrDefault(emptyList()).mapNotNull { parse(it, true, "OpenSubtitles") } +
+            extras?.getOrDefault(emptyList()).orEmpty().mapNotNull { parse(it, false, "OpenSubtitles") }
+        val preferred = cfg.subtitleLangs + listOfNotNull(cfg.translationLanguage)
+        val needFallback = preferred.any { lang -> (bundled + native).none { it.lang == lang } }
+        val extra = if (needFallback) runCatching {
+            // This catalog only needs the movie or episode ID.
+            client.subtitles(SUBTITLE_DB, type, titleId, null, null, 0, timeoutMs = 5_000)
+                .mapNotNull { parse(it, false, "The Subtitle DB") }
+        } else null
+        val other = if (needFallback) {
+            cfg.streamProviders.filter { it != OPENSUBTITLES && it != SUBTITLE_DB }.take(4).flatMap { manifest ->
+                val info = client.manifest(manifest)
+                val resources = info.optJSONArray("resources")
+                if ((0 until (resources?.length() ?: 0)).none {
+                    resources?.optString(it) == "subtitles" || resources?.optJSONObject(it)?.optString("name") == "subtitles"
+                }) return@flatMap emptyList()
+                runCatching { client.subtitles(manifest, type, titleId, filename, validHash, size, timeoutMs = 5_000) }
+                    .getOrDefault(emptyList()).mapNotNull { parse(it, true, info.optString("name", "Subtitle addon")) }
+            }
+        } else emptyList()
+        if (bundled.isEmpty() && other.isEmpty() && matched.isFailure && extras?.isSuccess != true && extra?.isSuccess != true)
+            throw matched.exceptionOrNull()!!
+        return (bundled + native + extra?.getOrDefault(emptyList()).orEmpty() + other)
             .distinctBy { it.url to it.lang }.sortedWith(compareByDescending<Match> { it.hash }.thenByDescending { it.score })
     }
 
-    fun onlineTracks(stream: JSONObject, downloaded: File? = null): OnlineResult {
+    fun onlineTracks(stream: JSONObject, downloaded: File? = null, refresh: Boolean = false): OnlineResult {
         val type = stream.getString("type")
         val id = stream.getString("stremioId")
         if (type !in setOf("movie", "series")) return OnlineResult(emptyList(), emptyList(), false)
         val filename = stream.str("filename") ?: stream.str("label")?.lineSequence()?.firstOrNull()
         val hash = downloaded?.let { runCatching { OsHash.of(it) }.getOrNull() } ?: stream.str("videoHash")
-        val matches = runCatching { matches(type, id, filename, hash, downloaded?.length() ?: stream.optLong("videoSize"), includeCatalog = true) }
+        val matches = runCatching { matches(type, id, filename, hash, downloaded?.length() ?: stream.optLong("videoSize"),
+            attached = stream.optJSONArray("subtitles"), refresh = refresh) }
         val candidates = matches.getOrDefault(emptyList())
         val ai = Core.ai
         val target = ai.targetLang()
@@ -77,9 +107,9 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         val native = candidates.groupBy { it.lang }.values.flatMap { entries ->
             entries.take(if (entries.first().lang in preferred) 5 else 2).map {
                 when {
-                    it.verified -> OnlineTrack(it, "OpenSubtitles", 0)
-                    reference != null && it.lang != reference.lang -> OnlineTrack(it, "OpenSubtitles", 1, reference)
-                    else -> OnlineTrack(it, "OpenSubtitles", 3)
+                    it.verified -> OnlineTrack(it, it.source, 0)
+                    reference != null && it.lang != reference.lang -> OnlineTrack(it, it.source, 1, reference)
+                    else -> OnlineTrack(it, it.source, 3)
                 }
             }
         }
@@ -97,7 +127,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     fun saveTrackForDownload(video: File, track: OnlineTrack, cached: File): File {
         require(video.isFile && U.isInside(Core.library.root, video)) { "This download is no longer available." }
         val text = cached.readText()
-        val saved = Core.library.saveSubtitle(video, track.lang, text, if (track.ai) "ai" else "OpenSubtitles", track.sourceLabel())
+        val saved = Core.library.saveSubtitle(video, track.lang, text, if (track.ai) "ai" else track.source, track.sourceLabel())
         cached.delete()
         return saved
     }
@@ -264,15 +294,16 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
      * The OpenSubtitles v3 list for a title (release names, fps, hash flags), cached for 30 minutes — used to rank
      * streams by whether a subtitle fits them *before* downloading.
      */
-    fun catalog(type: String, stremioId: String): List<JSONObject> = client.cached("os-catalog:$type:$stremioId", 1_800_000) {
+    fun catalog(type: String, stremioId: String): List<JSONObject> = client.cached("os-catalog:$type:$stremioId", 300_000) {
         org.json.JSONArray(client.subtitles(OPENSUBTITLES, type, stremioId, null, null, 0, timeoutMs = 8_000))
     }.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
 
     fun fetchFor(type: String, stremioId: String, dir: File, baseName: String, filename: String?,
-                 videoHash: String? = null, videoSize: Long = 0, extraSlots: Int = 0): Result {
+                 videoHash: String? = null, videoSize: Long = 0, extraSlots: Int = 0,
+                 attached: org.json.JSONArray? = null): Result {
         val res = Result()
         val wanted = cfg.subtitleLangs.toList()
-        val matches = runCatching { matches(type, stremioId, filename, videoHash, videoSize) }
+        val matches = runCatching { matches(type, stremioId, filename, videoHash, videoSize, attached = attached) }
             .onFailure { res.errors += "OpenSubtitles could not be reached." }.getOrDefault(emptyList())
         res.refs += matches.filter { it.lang == "eng" }.map { it.url }.distinct()
         val candidates = matches.filter { it.lang in wanted }
@@ -302,7 +333,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                     while (File(dir, name).exists()) name = "$baseName.$code.${i++}.$fmt"
                     File(dir, name).writeText(text, Charsets.UTF_8)
                     metaOut.put(name, JSONObject().put("release", c.release).put("fps", c.fps ?: JSONObject.NULL)
-                        .put("hash", c.hash).put("score", c.score).put("addon", "OpenSubtitles"))
+                        .put("hash", c.hash).put("score", c.score).put("addon", c.source))
                     have++
                     res.saved += name
                 } catch (e: Exception) { res.errors += "${U.redact(c.url)}: ${e.message}" }
@@ -333,6 +364,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
             }
 
         const val OPENSUBTITLES = "https://opensubtitles-v3.strem.io/manifest.json"
+        private const val SUBTITLE_DB = "https://api.thesubtitledb.org/integrations/stremio/manifest.json"
         private val OS_HASH = Regex("[0-9a-f]{16}", RegexOption.IGNORE_CASE)
         private val INCOMPLETE = Regex("""(?:^|[. _-])(?:forced|(?:cd|disc)[ ._-]*[12])(?:$|[. _-])""", RegexOption.IGNORE_CASE)
     }

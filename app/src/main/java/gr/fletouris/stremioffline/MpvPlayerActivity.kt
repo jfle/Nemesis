@@ -410,15 +410,18 @@ class MpvPlayerActivity : AppCompatActivity() {
                 return
             }
             OnlinePlayback.remember(onl)
-            if (Core.cfg.autoOnlineSubs) {
-                val embeddedTracks = trackList().filter { it.type == "sub" && it.file == null && !it.forced }
-                val embedded = Core.cfg.subtitleLangs.firstNotNullOfOrNull { language ->
-                    embeddedTracks.firstOrNull { AudioLanguages.code(it.lang) == language }
-                }
-                if (embedded != null) m.setPropertyInt("sid", embedded.id) else m.setPropertyString("sid", "no")
-                onlineSubtitles?.selectPreferred({ duration }, embedded?.let { AudioLanguages.code(it.lang) }) { file, track ->
-                    attachSubtitle(file, track, false)
-                }
+        }
+        if (Core.cfg.autoOnlineSubs && pendingSubtitle == null) {
+            val embeddedTracks = trackList().filter { it.type == "sub" && it.file == null && !it.forced }
+            val saved = local?.subs?.firstOrNull()
+            val embedded = Core.cfg.subtitleLangs.firstNotNullOfOrNull { language ->
+                embeddedTracks.firstOrNull { AudioLanguages.code(it.lang) == language }
+            }
+            if (saved == null) {
+                if (embedded != null) m.setPropertyInt("sid", embedded.id) else if (onl != null) m.setPropertyString("sid", "no")
+            }
+            onlineSubtitles?.selectPreferred({ duration }, saved?.lang ?: embedded?.let { AudioLanguages.code(it.lang) }) { file, track ->
+                attachSubtitle(file, track, false)
             }
         }
         pendingSubtitle?.let { (file, track) -> attachSubtitle(file, track, false) }
@@ -513,8 +516,9 @@ class MpvPlayerActivity : AppCompatActivity() {
                     pendingSubtitle = null
                     picker.show { file, track -> attachSubtitle(file, track, true) }
                 }) }
-                add(StreamSubSync.MENU_LABEL to ::syncSelectedSubtitle)
-                add("Subtitle timing" to ::subtitleTiming)
+                add(StreamSubSync.MENU_LABEL to {
+                    showSubtitleSyncOptions(this@MpvPlayerActivity, ::syncSelectedSubtitle, ::subtitleTiming)
+                })
                 add("Appearance" to { showSubtitleAppearance(this@MpvPlayerActivity, ::applySubtitleStyle) })
                 for (track in choices) add((if (track.selected) "✓ " else "") + track.label to { selectSubtitleTrack(track) })
                 add("Off" to { selectSubtitleTrack(null) })
