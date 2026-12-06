@@ -7,8 +7,8 @@ import java.util.Locale
 
 internal object AudioLanguages {
     val options = linkedMapOf(
-        "eng" to "English", "ell" to "Greek", "fra" to "French", "deu" to "German",
-        "spa" to "Spanish", "ita" to "Italian", "por" to "Portuguese", "nld" to "Dutch",
+        "eng" to "English", "ell" to "Greek", "deu" to "German", "spa" to "Spanish",
+        "fra" to "French", "ita" to "Italian", "por" to "Portuguese", "nld" to "Dutch",
         "pol" to "Polish", "ron" to "Romanian", "tur" to "Turkish", "ara" to "Arabic",
         "bul" to "Bulgarian", "srp" to "Serbian", "hrv" to "Croatian", "sqi" to "Albanian",
         "rus" to "Russian", "ukr" to "Ukrainian", "jpn" to "Japanese", "kor" to "Korean",
@@ -25,12 +25,38 @@ internal object AudioLanguages {
 
     fun preference(value: String?): String = code(value).takeIf(options::containsKey) ?: "eng"
 
-    fun allowed(preference: String): List<String> = listOf(preference, "eng").distinct()
+    private val defaultOrder = listOf("eng", "ell", "deu", "spa", "fra")
+
+    fun allowed(preference: String): List<String> = (listOf(preference) + defaultOrder).distinct()
+
+    private val languageFlags = mapOf(
+        "🇬🇧" to "eng", "🇺🇸" to "eng", "🇬🇷" to "ell", "🇩🇪" to "deu",
+        "🇪🇸" to "spa", "🇲🇽" to "spa", "🇫🇷" to "fra", "🇮🇹" to "ita",
+        "🇵🇹" to "por", "🇧🇷" to "por", "🇳🇱" to "nld", "🇵🇱" to "pol",
+        "🇷🇴" to "ron", "🇹🇷" to "tur", "🇸🇦" to "ara", "🇧🇬" to "bul",
+        "🇷🇸" to "srp", "🇭🇷" to "hrv", "🇦🇱" to "sqi", "🇷🇺" to "rus",
+        "🇺🇦" to "ukr", "🇯🇵" to "jpn", "🇰🇷" to "kor", "🇮🇳" to "hin", "🇨🇳" to "zho",
+    )
+
+    // AIOStreams' language line can come from filenames and can include subtitle languages.
+    fun streamHints(label: String): List<String> = label.lineSequence()
+        .map(String::trimStart)
+        .filter { it.startsWith("🌎") }
+        .flatMap { line -> languageFlags.asSequence().filter { (flag, _) -> flag in line }.map { it.value } }
+        .distinct().toList()
+
+    fun rank(audio: Collection<String>, allowed: List<String>): Int {
+        val best = allowed.indexOfFirst { it in audio }
+        return when {
+            best >= 0 -> allowed.size - best
+            audio.isEmpty() -> 0
+            else -> -1
+        }
+    }
 
     /**
-     * The audio tracks of a file in the order the player would pick them: the audio language the user chose, then English,
-     * then whatever is left. Everything that listens to a file (opening detection, subtitle timing) uses this, so it
-     * analyses the same sound that is played.
+     * Opening detection and subtitle timing use player audio order so they analyse the same
+     * track that is played. Tracks outside the preference list come last.
      */
     fun audioTracks(extractor: MediaExtractor): List<Int> {
         val audio = (0 until extractor.trackCount).filter { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }

@@ -54,7 +54,8 @@ class ChatGptAuth(private val dir: File, private val http: OkHttpClient, private
     private val results = ConcurrentHashMap<String, Pair<Long, JSONObject>>()
     private val codes = ConcurrentHashMap<String, Map<String, String>>() // state -> redirect parameters waiting to be exchanged
     private val automaticallyOffered = HashSet<String>()
-    private val authHttp = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
+    private val authHttp = http.newBuilder().callTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(false).retryOnConnectionFailure(false).build()
     private var signingKeys: Pair<Long, org.json.JSONArray>? = null
     internal var onReauthorized: (String) -> Unit = {}
     private val rnd = SecureRandom()
@@ -97,6 +98,17 @@ class ChatGptAuth(private val dir: File, private val http: OkHttpClient, private
         val c = load(id)?.takeIf { it.optString("client_id").isNotBlank() } ?: return null
         return JSONObject().put("email", c.optString("email")).put("needsReauth", c.optBoolean("needsReauth"))
     }
+
+    internal fun singleSavedRegistration(): String? = dir.listFiles().orEmpty().filter {
+        it.isFile && it.extension == "json"
+    }.mapNotNull { candidate ->
+        candidate.nameWithoutExtension.takeIf { id ->
+            val saved = load(id)
+            saved != null && saved.optString("subject").isNotBlank() &&
+                saved.optString("client_id").isNotBlank() &&
+                PLAN_SCOPE in saved.optString("scope").split(Regex("\\s+"))
+        }
+    }.singleOrNull()
 
     private fun hostId(): String {
         val f = File(dir, "host-id"); dir.mkdirs()
@@ -323,7 +335,7 @@ class ChatGptAuth(private val dir: File, private val http: OkHttpClient, private
             val j = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
             if (!r.isSuccessful) {
                 val detail = j.optJSONObject("error")
-                val code = detail?.str("code") ?: (j.opt("error") as? String)
+                val code = detail?.str("code") ?: detail?.str("type") ?: (j.opt("error") as? String)
                 val message = j.str("error_description") ?: detail?.str("message") ?: code ?: "HTTP ${r.code}"
                 throw AuthError("OpenAI sign-in error: $message", code, status = r.code)
             }

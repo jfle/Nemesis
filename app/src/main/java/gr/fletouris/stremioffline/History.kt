@@ -46,6 +46,62 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
 
     @Synchronized fun clear() { items = emptyMap(); fetchedAt = 0; attemptedAt = 0; file.delete() }
 
+    @Synchronized fun cleanAdultHistory(): JSONObject {
+        val authKey = cfg.stremioAuthKey
+        fun cloudItems(): List<JSONObject> {
+            if (authKey == null) return emptyList()
+            if (cfg.stremioAuthKey != authKey) throw ApiError(409, "The Stremio account changed.")
+            val history = account.libraryItems()
+            if (cfg.stremioAuthKey != authKey) throw ApiError(409, "The Stremio account changed.")
+            return (0 until history.length()).mapNotNull(history::optJSONObject)
+        }
+        val playbackCounters = listOf("timeWatched", "timeOffset", "overallTimeWatched", "timesWatched", "flaggedWatched")
+        fun hasPlayback(item: JSONObject): Boolean {
+            val state = item.optJSONObject("state") ?: return false
+            return lastWatched(item) > 0L || state.str("watched") != null ||
+                playbackCounters.any { state.optLong(it) > 0L }
+        }
+        fun titleId(id: String) = when {
+            id.startsWith("tt") -> id.substringBefore(':')
+            id.startsWith("tmdb:") -> id.split(':', limit = 3).take(2).joinToString(":")
+            else -> id
+        }
+        val titles = mutableMapOf<String, String>()
+        WatchNext.historyIds().forEach { titles[it] = "" }
+        val local = progress().all()
+        local.keys().forEach { id ->
+            if (local.optJSONObject(id)?.has("updatedAt") == true) {
+                val title = titleId(id)
+                titles[title] = if (id.startsWith("$title:")) "series" else "movie"
+            }
+        }
+        cloudItems().filter(::hasPlayback).forEach { item ->
+            titles[item.getString("_id")] = item.optString("type")
+        }
+        val supported = titles.filterKeys(client.metadata::supportsHistoryId)
+        val classification = client.metadata.classifyAdultHistory(supported)
+        val matched = classification.filterValues { it == true }.keys
+        val changes = if (matched.isEmpty()) emptyList() else cloudItems().filter {
+            it.optString("_id") in matched && hasPlayback(it)
+        }.onEach { item ->
+            val state = item.getJSONObject("state")
+            (playbackCounters + "duration").forEach { state.put(it, 0) }
+            listOf("lastWatched", "video_id", "watched").forEach { state.put(it, JSONObject.NULL) }
+            item.put("_mtime", iso(System.currentTimeMillis()))
+        }
+        if (changes.isNotEmpty()) {
+            account.putLibraryItems(changes, authKey)
+            items = items + changes.filter { it.optString("_id").startsWith("tt") }.associateBy { it.getString("_id") }
+            U.writeAtomic(file, JSONArray(items.values).toString())
+        }
+        val cleared = progress().clearPlayback { titleId(it) in matched }
+        val launcherCleared = WatchNext.clearHistory(matched)
+        return JSONObject().put("checked", titles.size).put("unclassified", classification.count { it.value == null })
+            .put("otherSources", titles.size - supported.size)
+            .put("cloudSignedIn", authKey != null).put("cloudCleared", changes.size).put("localCleared", cleared)
+            .put("launcherCleared", launcherCleared)
+    }
+
     private fun state(id: String) = all()[id]?.optJSONObject("state")
 
     /** Movie: "watched" | "progress" (with pct) | null */

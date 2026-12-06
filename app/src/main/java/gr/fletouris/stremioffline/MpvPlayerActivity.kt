@@ -28,7 +28,7 @@ import java.util.Locale
 
 /** mpv engine (libmpv). Shares the resume store, intro/recap skip, online recovery and subtitle add-ons with the other players. */
 class MpvPlayerActivity : AppCompatActivity() {
-    private class Track(val id: Int, val type: String, val lang: String, val title: String, val selected: Boolean, val file: File?) {
+    private class Track(val id: Int, val type: String, val lang: String, val title: String, val selected: Boolean, val file: File?, val forced: Boolean) {
         val label: String get() {
             val language = lang.takeIf(String::isNotBlank)?.let(::subtitleLanguage)
             if (title.isBlank()) return language ?: "Track $id"
@@ -411,11 +411,13 @@ class MpvPlayerActivity : AppCompatActivity() {
             }
             OnlinePlayback.remember(onl)
             if (Core.cfg.autoOnlineSubs) {
-                val greek = trackList().firstOrNull { it.type == "sub" && it.file == null && AudioLanguages.code(it.lang) == "ell" }
-                if (greek != null) m.setPropertyInt("sid", greek.id)
-                else {
-                    m.setPropertyString("sid", "no")
-                    onlineSubtitles?.selectPreferred({ duration }) { file, track -> attachSubtitle(file, track, false) }
+                val embeddedTracks = trackList().filter { it.type == "sub" && it.file == null && !it.forced }
+                val embedded = Core.cfg.subtitleLangs.firstNotNullOfOrNull { language ->
+                    embeddedTracks.firstOrNull { AudioLanguages.code(it.lang) == language }
+                }
+                if (embedded != null) m.setPropertyInt("sid", embedded.id) else m.setPropertyString("sid", "no")
+                onlineSubtitles?.selectPreferred({ duration }, embedded?.let { AudioLanguages.code(it.lang) }) { file, track ->
+                    attachSubtitle(file, track, false)
                 }
             }
         }
@@ -457,6 +459,7 @@ class MpvPlayerActivity : AppCompatActivity() {
                     m.getPropertyString("track-list/$i/title").orEmpty(),
                     m.getPropertyBoolean("track-list/$i/selected") == true,
                     runCatching { m.getPropertyString("track-list/$i/external-filename") }.getOrNull()?.let(::File),
+                    m.getPropertyBoolean("track-list/$i/forced") == true,
                 )
             } catch (_: Throwable) { null }
         }

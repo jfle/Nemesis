@@ -21,6 +21,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -36,10 +37,41 @@ internal fun subtitleLanguage(lang: String?): String = when (AudioLanguages.code
 }
 
 internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> Unit>>) {
-    AlertDialog.Builder(context).setTitle(el("Subtitles"))
-        .setItems(items.map { el(it.first) }.toTypedArray()) { _, index -> items[index].second() }
-        .setNegativeButton(el("Close"), null).show()
+    val accent = STREMIO_ACCENT
+    val rows = ListView(context).apply {
+        divider = GradientDrawable().apply { setColor(0x207B5BF5); setSize(1, dp(context, 1)) }
+        dividerHeight = dp(context, 1)
+        isVerticalScrollBarEnabled = false
+        adapter = object : android.widget.BaseAdapter() {
+            override fun getCount() = items.size
+            override fun getItem(position: Int) = items[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val label = el(items[position].first)
+                val text = (convertView as? TextView) ?: TextView(context).apply {
+                    textSize = 16f
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(20), dp(15), dp(20), dp(15))
+                    minHeight = dp(54)
+                }
+                text.text = label
+                text.setTextColor(if (label.equals(el("Off"), true)) accent else Color.WHITE)
+                return text
+            }
+            private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
+        }
+    }
+    val dialog = AlertDialog.Builder(context).setTitle(el("Subtitles"))
+        .setView(rows).setNegativeButton(el("Close"), null).create()
+    rows.setOnItemClickListener { _, _, position, _ -> dialog.dismiss(); items[position].second() }
+    dialog.show()
+    dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
+        setColor(0xFF171821.toInt()); cornerRadius = 20 * context.resources.displayMetrics.density
+        setStroke(dp(context, 1), 0x337B5BF5)
+    })
 }
+
+private fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density).toInt()
 
 internal fun showSubtitleAppearance(context: Context, changed: () -> Unit) {
     val cfg = Core.cfg

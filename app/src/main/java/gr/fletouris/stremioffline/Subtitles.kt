@@ -88,8 +88,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
             val saved = local?.let { savedTranslationOptions(it, target) }.orEmpty()
             saved + translationOptions(sources, target)
         } else emptyList()
-        val automatic = if (downloaded == null && ai.autoFallback()) translations.take(3) else emptyList()
-        val tracks = (native + automatic).sortedWith(compareBy(
+        val tracks = native.sortedWith(compareBy(
             { preferred.indexOf(it.lang).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }, { it.rank }, { -it.match.score }
         )).take(100)
         return OnlineResult(tracks, translations, matches.isFailure)
@@ -314,6 +313,17 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     }
 
     companion object {
+        internal fun automaticAttempts(result: OnlineResult, languages: List<String>, translate: Boolean): List<Pair<OnlineTrack, Boolean>> =
+            languages.flatMap { language ->
+                val originals = result.tracks.filter { !it.ai && it.lang == language }
+                val translations = if (translate) result.translations.filter { it.lang == language } else emptyList()
+                val verified = originals.filter { it.rank < 2 }
+                verified.map { it to true } +
+                    translations.filter { it.rank == 2 }.take(3).map { it to false } +
+                    originals.filter { it.rank > 0 }.take(3).map { it to false } +
+                    translations.filter { it.rank > 2 }.take(3).map { it to false }
+            }
+
         fun translationSourceLabel(language: String, release: String, embedded: Int? = null): String =
             listOfNotNull(language, embedded?.let { "embedded $it" }, release.trim().takeIf(String::isNotBlank)).joinToString(" · ")
 

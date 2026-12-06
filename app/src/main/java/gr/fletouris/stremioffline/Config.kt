@@ -213,6 +213,7 @@ class Config(private val ctx: Context) {
         put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null)
         put("hasTmdbKey", tmdbKey != null); put("signedIn", stremioAuthKey != null)
         put("audioOptions", JSONObject(AudioLanguages.options))
+        put("audioOrder", JSONArray(AudioLanguages.allowed(audioLanguage)))
     }
 
     @Synchronized fun save() = U.writeAtomic(file, toJson().toString(2))
@@ -333,7 +334,7 @@ class Config(private val ctx: Context) {
         private val REGION = Regex("[A-Z]{2}")
         private val LANGUAGE = Regex("[a-z]{2}-[A-Z]{2}")
         val UI_LANGUAGES = setOf("en", "el")
-        val UI_ZOOMS = setOf(90, 100, 115, 130)
+        val UI_ZOOMS = setOf(60, 70, 80, 90, 100, 115, 130)
         val NEXT_POPUPS = setOf(0, 10, 15, 20, 30)
         val SUB_COLORS = setOf("#FFFFFF", "#FFFF00", "#00FFFF", "#00FF00", "#FF00FF", "#FF0000", "#0000FF", "#000000")
         val SUB_BACKGROUNDS = setOf("none", "semi", "solid")

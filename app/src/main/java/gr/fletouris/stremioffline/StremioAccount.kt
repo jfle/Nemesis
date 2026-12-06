@@ -105,8 +105,9 @@ class StremioAccount(private val cfg: Config, private val client: AddonClient) {
     }
 
     /** Writes changed library items back to the account (same call Stremio itself uses). */
-    fun putLibraryItems(items: List<JSONObject>) {
-        val key = cfg.stremioAuthKey ?: return
+    fun putLibraryItems(items: List<JSONObject>, key: String? = cfg.stremioAuthKey) {
+        if (key == null) return
+        if (cfg.stremioAuthKey != key) throw ApiError(409, "The Stremio account changed.")
         call("datastorePut", JSONObject().put("authKey", key).put("collection", "libraryItem").put("changes", JSONArray(items)))
     }
 

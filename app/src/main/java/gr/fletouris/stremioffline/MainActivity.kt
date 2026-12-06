@@ -225,7 +225,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun renewChatGpt() {
         val store = Core.ai.store
-        if (store.mode == "off") return
         val accounts = store.entries.filter { it.enabled && it.kind == "chatgpt" && it.credId.isNotBlank() }
             .map { it.credId }.distinct()
         if (accounts.isEmpty() || !checkingChatGpt.compareAndSet(false, true)) return
@@ -234,7 +233,8 @@ class MainActivity : AppCompatActivity() {
                 for (id in accounts) {
                     if (!foreground) break
                     runCatching { Core.gpt.accessToken(id) }
-                    if (!foreground || store.entries.none { it.enabled && it.kind == "chatgpt" && it.credId == id }) continue
+                    if (!foreground || store.mode == "off" ||
+                        store.entries.none { it.enabled && it.kind == "chatgpt" && it.credId == id }) continue
                     val reconnect = runCatching { Core.gpt.startAutomatic(id) }.getOrNull() ?: continue
                     if (reconnect.optBoolean("listening")) runOnUiThread {
                         if (!foreground || isFinishing || isDestroyed) return@runOnUiThread

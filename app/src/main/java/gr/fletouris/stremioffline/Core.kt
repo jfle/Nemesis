@@ -48,6 +48,7 @@ object Core {
         gpt = ChatGptAuth(File(app.filesDir, "ai-creds"), client.http)
         xai = XaiAuth(File(app.filesDir, "ai-creds"), client.http)
         aiStore.describe = { entry -> if (entry.kind == "chatgpt") gpt.summary(entry.credId) else xai.summary(entry.credId) }
+        aiStore.restoreChatGptSlot(gpt.singleSavedRegistration())
         ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai).also { it.diagnostics = diagnostics }, library, syncer,
             File(app.cacheDir, "ai-subtitles")) { dl.notice(it) }.also { dl.ai = it }
         gpt.onReauthorized = ai.translator::chatGptReconnected

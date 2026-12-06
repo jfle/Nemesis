@@ -38,7 +38,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val minis = java.util.concurrent.Callable {
             if (cfg.tmdbKey != null) runCatching {
                 val mini = EmbeddedMetadata.MINISERIES
-                client.metadata.page(mini, mini.options.first(), 0).items.take(24).map { preview(it, "series") }
+                client.metadata.page(mini, mini.options.first(), 0).items
+                    .take(EmbeddedMetadata.DISCOVER_PAGE_TARGET).map { preview(it, "series") }
             }.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
                 JSONObject().put("title", EmbeddedMetadata.MINISERIES.name).put("items", JSONArray(it))
             } else null
@@ -56,15 +57,19 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
 
     fun discoverFilters(): JSONArray = JSONArray(client.metadata.catalogs().map { it.json() })
 
-    fun discoverPage(type: String, id: String, filter: String, skip: Int): JSONObject {
+    fun discoverPage(
+        type: String, id: String, filter: String, skip: Int,
+        discoverFilters: EmbeddedMetadata.DiscoverFilters = EmbeddedMetadata.DiscoverFilters(),
+    ): JSONObject {
         val catalog = client.metadata.catalogs().firstOrNull { it.type == type && it.id == id }
             ?: throw ApiError(400, "Choose an available catalog.")
         if ((filter.isEmpty() && catalog.required) || (filter.isNotEmpty() && filter !in catalog.options)) {
             throw ApiError(400, "Choose an available genre or year.")
         }
         val offset = skip.coerceIn(0, 10_000)
-        return client.cached("discover-page:${client.metadata.cacheKey()}:$type:$id:$filter:$offset", 300_000) {
-            val page = client.metadata.page(catalog, filter, offset)
+        val filters = if (catalog.usesProviderFilters) discoverFilters else EmbeddedMetadata.DiscoverFilters()
+        return client.cached("discover-page:${client.metadata.cacheKey()}:$type:$id:$filter:$offset:$filters", 300_000) {
+            val page = client.metadata.page(catalog, filter, offset, filters)
             val items = page.items.filter { IMDB_TITLE.matches(it.optString("id")) }.map { preview(it, type) }
             JSONObject().put("items", JSONArray(items)).put("nextSkip", page.nextSkip ?: JSONObject.NULL)
         }
@@ -393,7 +398,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     /** Online stream lists are kept for 3 minutes and shared between simultaneous callers, so a prefetch makes Play now instant. */
     fun streamsCached(type: String, sid: String, online: Boolean, fast: Boolean): JSONObject {
         if (!online) return streams(type, sid, false)
-        val key = "$type|$sid|$fast|${cfg.streamProviders.map(OnlinePlayback::sourceKey)}"
+        val key = "$type|$sid|$fast|${cfg.audioLanguage}|${cfg.streamProviders.map(OnlinePlayback::sourceKey)}"
         streamCache[key]?.let { if (System.currentTimeMillis() - it.first < 180_000) return it.second }
         var mine = false
         val task = streamFlight.computeIfAbsent(key) { mine = true; java.util.concurrent.FutureTask { streams(type, sid, true, fast = fast) } }
@@ -429,6 +434,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     }
 
     fun streams(type: String, sid: String, online: Boolean = false, fast: Boolean = false): JSONObject {
+        val allowed = AudioLanguages.allowed(cfg.audioLanguage)
         val manifests = cfg.streamProviders
         if (manifests.isEmpty()) throw ApiError(400, "Set up a stream provider in Settings › Account & sources › AIOStreams.")
         val out = mutableListOf<JSONObject>(); val errors = JSONArray()
@@ -492,15 +498,13 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 val hevc = "hevc" in tok || "av1" in tok
                 val size = hints?.optLong("videoSize")?.takeIf { it > 0 } ?: U.parseSize(label)
                 val hinted = s.optJSONArray("audioLanguages") ?: hints?.optJSONArray("audioLanguages")
-                val audio = if (hinted != null) (0 until hinted.length()).map { AudioLanguages.code(hinted.optString(it)) }
+                val reportedAudio = if (hinted != null) (0 until hinted.length()).map { AudioLanguages.code(hinted.optString(it)) }
                     .filter { it != "und" }.distinct() else emptyList()
-                val allowed = AudioLanguages.allowed(cfg.audioLanguage)
-                val audioRank = when {
-                    cfg.audioLanguage in audio -> 2
-                    "eng" in audio -> 1
-                    audio.isEmpty() -> 0
-                    else -> -1
+                val audio = reportedAudio.ifEmpty {
+                    val description = listOf("name", "title", "description").joinToString("\n") { s.optString(it) }
+                    AudioLanguages.streamHints(description)
                 }
+                val audioRank = AudioLanguages.rank(audio, allowed)
                 val filename = hints?.str("filename")
                 val stremRel = Release.parse(listOfNotNull(filename, label).joinToString(" "))
                 val ranked = StreamRank.score(StreamRank.Input(label, filename, tok, res, size, i,
@@ -518,7 +522,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     .put("hdr", "hdr" in tok || "dv" in tok).put("dolbyVision", "dv" in tok).put("remux", "remux" in tok)
                     .put("audio", JSONArray(audio.map { AudioLanguages.display(it) }))
                     .put("audioRank", audioRank)
-                    .put("audioAllowed", audio.isEmpty() || audio.any { it in allowed })
+                    .put("audioConfirmed", reportedAudio.isNotEmpty())
+                    .put("audioAllowed", reportedAudio.isEmpty() || audioRank > 0)
                     .put("sourceType", StreamRank.sourceScore(ranked.release).second ?: JSONObject.NULL)
                     .put("why", JSONArray(ranked.why))
                     .put("subFit", ranked.why.firstOrNull { it.contains("subtitle") } ?: JSONObject.NULL)
@@ -537,13 +542,14 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         }
         val ranked = options.sortedWith(compareByDescending<JSONObject> { it.optBoolean("autoSafe") }
             .thenByDescending { it.optInt("audioRank") }
+            .thenByDescending { it.optBoolean("audioConfirmed") }
             .thenByDescending { preferred != null && candidateSource(it) == preferred }
             .thenByDescending { it.getDouble("score") })
         ranked.firstOrNull { it.optBoolean("autoSafe") && (it.optBoolean("audioAllowed") || type !in setOf("movie", "series")) }
             ?.put("recommended", true)
         val kept = ranked.take(STREAMS_KEPT).let { top -> if (top.none { it.optBoolean("recommended") }) top + ranked.filter { it.optBoolean("recommended") } else top }
         return JSONObject().put("streams", JSONArray(kept)).put("errors", errors)
-            .put("audioPolicy", AudioLanguages.allowed(cfg.audioLanguage).joinToString(" or ") { AudioLanguages.display(it) })
+            .put("audioPolicy", allowed.joinToString(" or ") { AudioLanguages.display(it) })
     }
 
     private fun candidateSource(option: JSONObject) =

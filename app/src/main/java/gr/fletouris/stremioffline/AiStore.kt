@@ -140,22 +140,46 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
     @Synchronized fun applySharedSnapshot(shared: JSONObject) {
         val providers = shared.optJSONArray("providers") ?: return
         val unmatched = entries.toMutableList()
-        for (i in 0 until providers.length()) {
-            val provider = providers.optJSONObject(i) ?: continue
+        val merged = mutableListOf<JSONObject>()
+        val sharedSlots = (0 until providers.length()).mapNotNull { providers.optJSONObject(it) }
+        val kindCounts = sharedSlots.groupingBy { it.optString("kind") }.eachCount()
+        for (slot in sharedSlots) {
+            val provider = JSONObject(slot.toString())
             val kind = provider.optString("kind")
+            if (kind !in AiKinds.all) continue
+            provider.remove("id")
+            provider.remove("credId")
+            val wanted = provider.str("account")
             val existing = unmatched.firstOrNull {
                 it.kind == kind && if (kind in AiKinds.SIGNIN) {
-                    val wanted = provider.str("account")
                     wanted != null && wanted.equals(describe(it)?.str("email"), ignoreCase = true)
                 } else it.baseUrl == provider.optString("baseUrl") && it.model == provider.optString("model")
-            }
+            } ?: if (kind in AiKinds.SIGNIN && kindCounts[kind] == 1)
+                entries.filter { it.kind == kind }.singleOrNull() else null
             if (existing != null) {
                 unmatched.remove(existing)
                 provider.put("id", existing.id)
                 if (kind in AiKinds.SIGNIN) provider.put("credId", existing.credId)
             }
+            merged += provider
         }
-        update(shared)
+        // A shared configuration cannot sign out an account on this device.
+        val local = unmatched.filter { it.kind in AiKinds.SIGNIN && it.credId.isNotBlank() }.map {
+            JSONObject().put("id", it.id).put("kind", it.kind).put("model", it.model)
+                .put("baseUrl", it.baseUrl).put("enabled", it.enabled).put("credId", it.credId)
+        }
+        val slots = (merged + local).toMutableList()
+        while (slots.size > AiKinds.MAX_PROVIDERS) {
+            slots.removeAt(slots.indexOfLast { it.optString("credId").isBlank() })
+        }
+        update(JSONObject(shared.toString()).put("providers", JSONArray(slots)))
+    }
+
+    @Synchronized fun restoreChatGptSlot(savedId: String?) {
+        val slot = entries.filter { it.kind == "chatgpt" }.singleOrNull() ?: return
+        if (savedId == null || slot.credId.isNotBlank()) return
+        entries = entries.map { if (it.id == slot.id) it.copy(credId = savedId) else it }
+        save()
     }
 
     /**
@@ -173,7 +197,9 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
                 val kind = o.optString("kind"); if (kind !in AiKinds.all) return@mapNotNull null
                 val id = o.optString("id").takeIf { old.containsKey(it) } ?: UUID.randomUUID().toString()
                 val sealedKey = if (o.has("key")) seal(o.optString("key").trim()) else old[id]?.sealedKey ?: ""
-                val cred = o.optString("credId").takeIf { kind in AiKinds.SIGNIN && Regex("^[\\w-]{16,64}$").matches(it) } ?: ""
+                val cred = if (kind !in AiKinds.SIGNIN) "" else if (o.has("credId")) {
+                    o.optString("credId").takeIf { Regex("^[\\w-]{16,64}$").matches(it) }.orEmpty()
+                } else old[id]?.takeIf { it.kind == kind }?.credId.orEmpty()
                 Entry(id, kind, o.optString("model").trim(), o.optString("baseUrl").trim().trimEnd('/'), sealedKey, o.optBoolean("enabled", true), cred)
             }
         }
