@@ -536,7 +536,7 @@ function showStreamPicker({ heading, streams, audioPolicy, disk, choose }) {
       ${stream.sourceType ? ` · ${esc(stream.sourceType)}` : ''}${stream.dolbyVision ? ' · Dolby Vision' : stream.hdr ? ' · HDR' : ''}${stream.hevc ? ' · HEVC' : ''}
       ${stream.recommended ? '<span class="rec">RECOMMENDED</span>' : ''}
       ${stream.subFit ? `<span class="sub subfit">✓ ${esc(stream.subFit)}</span>` : ''}
-      <span class="sub">${esc(stream.source)} · ${stream.audio?.length ? `Audio: ${esc(stream.audio.join(', '))}` : 'Audio unlabeled'}</span>
+      <span class="sub">${esc(stream.source)} · ${stream.audio?.length ? `${stream.audioConfirmed ? 'Audio' : 'Language hints'}: ${esc(stream.audio.join(', '))}` : 'Audio unlabeled'}</span>
       <span class="sub">${esc((stream.title || stream.name || '').split('\n')[0])}</span></span></button>`).join('')
       : '<p class="sheet-copy">No streams match these filters.</p><button class="opt" id="reset-stream-filters">Clear filters</button>';
   }
@@ -1531,17 +1531,18 @@ route(/^\/settings$/, async () => {
 });
 
 function audioLanguageField(settings, inSettings = false) {
-  const options = Object.entries(settings.audioOptions || { eng: 'English', ell: 'Greek' });
+  const options = Object.entries(settings.audioOptions);
+  const primary = settings.audioLanguage || 'eng';
+  const order = settings.audioOrder.map(code => settings.audioOptions[code] || code).join(' → ');
+  const hint = esc(t('AUDIO_ORDER', { order }));
   if (inSettings) return `<label class="r audio-setting setting-select">
-    <span class="grow"><b>${t('AUDIO_LANGUAGE')}</b><small>${settings.audioLanguage && settings.audioLanguage !== 'eng'
-      ? esc(t('AUDIO_REQUIRE_OR', { lang: settings.audioOptions?.[settings.audioLanguage] || settings.audioLanguage }))
-      : esc(t('AUDIO_REQUIRE', { lang: t('LANG_eng') }))}</small></span>
-    <select id="audio-language" aria-label="Audio language">${options.map(([key, label]) =>
-      `<option value="${esc(key)}"${key === (settings.audioLanguage || 'eng') ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>
+    <span class="grow"><b>${t('AUDIO_LANGUAGE')}</b><small>${hint}</small></span>
+    <select id="audio-language" aria-label="${esc(t('AUDIO_LANGUAGE'))}">${options.map(([key, label]) =>
+      `<option value="${esc(key)}"${key === primary ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>
     </label>`;
   return `<div class="audio-setting filter-bar">
-    ${filterSelect('audio-language', 'Audio language', options, settings.audioLanguage || 'eng')}
-    <p class="muted small">Downloads require a labeled ${settings.audioLanguage && settings.audioLanguage !== 'eng' ? `${esc(settings.audioOptions?.[settings.audioLanguage] || settings.audioLanguage)} or English` : 'English'} audio track.</p>
+    ${filterSelect('audio-language', t('AUDIO_LANGUAGE'), options, primary)}
+    <p class="muted small">${hint}</p>
   </div>`;
 }
 

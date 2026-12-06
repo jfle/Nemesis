@@ -78,6 +78,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             .put("notices", Core.dl.notices()).put("disk", disk ?: JSONObject.NULL).put("downloadDir", dir.absolutePath)
             .put("settings", c.publicJson().put("quality", c.quality).put("smartDownloads", c.smartDownloads).put("deleteWatched", c.deleteWatched)
                 .put("player", c.player).put("autoOnlineSubs", c.autoOnlineSubs).put("safeAutoStreams", c.safeAutoStreams).put("seekSeconds", c.seekSeconds).put("progressiveSeek", c.progressiveSeek).put("introSkip", c.introSkip).put("episodeAlerts", c.episodeAlerts).put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
+                .put("audioOrder", JSONArray(AudioLanguages.allowed(c.audioLanguage)))
                 .put("preferCompatible", c.preferCompatible).put("deviceCaps", runCatching { DeviceProbe.describe(DeviceProbe.caps(Core.app)) }.getOrNull() ?: JSONObject.NULL).put("localModel", Core.ai.translator.localStatus() ?: JSONObject.NULL).put("hasSources", c.streamProviders.isNotEmpty()).put("signedIn", c.stremioAuthKey != null).put("stremioEmail", c.stremioEmail ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
     }
 

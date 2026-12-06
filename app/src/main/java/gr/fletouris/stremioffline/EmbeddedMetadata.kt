@@ -95,7 +95,8 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             listOf("top" to "Popular", "imdbRating" to "Top rated", "year" to "By year").map { (id, name) ->
                 val genre = objects(genres[type to id]?.optJSONArray("extra")).firstOrNull { it.optString("name") == "genre" }
                 val values = genre?.optJSONArray("options") ?: genres[type to id]?.optJSONArray("genres")
-                val options = (0 until (values?.length() ?: 0)).mapNotNull { values?.optString(it) }.filter(String::isNotBlank)
+                val options = (0 until (values?.length() ?: 0)).mapNotNull { values?.optString(it) }
+                    .filter { it.isNotBlank() && !it.equals("Anime", true) && !it.equals("Hentai", true) }
                 val required = id == "year" || genre?.optBoolean("isRequired") == true
                 Catalog(type, id, name, if (options.isEmpty() && id == "year") {
                     (java.time.Year.now().value downTo 1900).map(Int::toString)
@@ -139,7 +140,8 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             else if (catalog.id.startsWith("tmdb.") || catalog.service != null) tmdbPage(catalog, skip)
             else {
                 val items = cinemeta(catalog.type, catalog.id, filter, skip)
-                Page(items, if (items.isEmpty() || skip + items.size > 10_000) null else skip + items.size)
+                Page(cinemetaResults(catalog.type, items),
+                    if (items.isEmpty() || skip + items.size > 10_000) null else skip + items.size)
             }
         }
 
@@ -190,6 +192,25 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         return objects(client.getJson("$CINEMETA/catalog/$type/$id$suffix.json").optJSONArray("metas"))
     }
 
+    private fun cinemetaMeta(type: String, id: String): JSONObject? =
+        client.cached("cinemeta-meta:$type:$id", 3_600_000) {
+            client.getJson("$CINEMETA/meta/$type/$id.json", 10_000).optJSONObject("meta")
+        }
+
+    private fun cinemetaResults(type: String, items: List<JSONObject>): List<JSONObject> {
+        val tasks = items.map { item ->
+            Callable {
+                if (ContentFilter.excluded(item)) return@Callable null
+                if (ContentFilter.hasCountry(item)) return@Callable item
+                val id = item.optString("id")
+                if (!imdbPattern.matches(id)) return@Callable null
+                val details = cinemetaMeta(type, id) ?: return@Callable null
+                item.takeIf { ContentFilter.hasCountry(details) && !ContentFilter.excluded(details) }
+            }
+        }
+        return workers.invokeAll(tasks, 10, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+    }
+
     private fun tmdbPage(catalog: Catalog, skip: Int, filters: DiscoverFilters = DiscoverFilters()): Page {
         val type = tmdbType(catalog.type)
         val path = when (catalog.id) {
@@ -232,15 +253,17 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
 
     private fun withImdbIds(type: String, rows: JSONArray?, originalLanguage: String? = null): List<JSONObject> {
         val tasks = objects(rows).filter { row ->
-            !row.optBoolean("adult") &&
+            !ContentFilter.excluded(row) &&
                 (originalLanguage == null || row.optString("original_language") == originalLanguage)
         }.take(20).map { row ->
             Callable {
                 val id = row.optInt("id")
                 if (id <= 0) return@Callable null
-                val imdb = client.cached("tmdb-imdb:$type:$id", 86_400_000) {
-                    tmdb("${tmdbType(type)}/$id/external_ids").optString("imdb_id").takeIf(imdbPattern::matches)
-                } ?: return@Callable null
+                val imdb = client.cached("tmdb-result-imdb:$type:$id", 86_400_000) {
+                    val details = tmdb("${tmdbType(type)}/$id", "append_to_response" to "external_ids")
+                    if (ContentFilter.excluded(details)) "" else details.optJSONObject("external_ids")?.optString("imdb_id").orEmpty()
+                }
+                if (!imdbPattern.matches(imdb)) return@Callable null
                 val name = if (type == "series") "name" else "title"
                 val date = if (type == "series") "first_air_date" else "release_date"
                 val title = if (originalLanguage == null) row.optString(name)
@@ -270,19 +293,21 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     }
 
     private fun miniseriesRows(rows: JSONArray?, cap: Int): List<JSONObject> {
-        val tasks = objects(rows).filterNot { it.optBoolean("adult") }.map { row ->
+        val tasks = objects(rows).filterNot(ContentFilter::excluded).map { row ->
             Callable {
                 val id = row.optInt("id")
                 if (id <= 0) return@Callable null
                 val size = client.cached("tmdb-tvsize:$id", 86_400_000) {
                     val d = tmdb("tv/$id", "append_to_response" to "external_ids")
                     JSONObject().put("seasons", d.optInt("number_of_seasons"))
+                        .put("excluded", ContentFilter.excluded(d))
                         .put("episodes", d.optInt("number_of_episodes"))
                         .put("imdb", d.optJSONObject("external_ids")?.optString("imdb_id") ?: "")
                 }
                 val episodes = size.optInt("episodes")
                 val imdb = size.optString("imdb")
-                if (size.optInt("seasons") != 1 || episodes < 2 || episodes > cap || !imdbPattern.matches(imdb)) return@Callable null
+                if (size.optBoolean("excluded") || size.optInt("seasons") != 1 ||
+                    episodes !in 2..cap || !imdbPattern.matches(imdb)) return@Callable null
                 JSONObject().put("type", "series").put("id", imdb).put("name", row.optString("name"))
                     .put("releaseInfo", row.optString("first_air_date").take(4)).put("description", row.str("overview"))
                     .put("poster", image(row.str("poster_path"), "w500")).put("background", image(row.str("backdrop_path"), "w1280"))
@@ -302,16 +327,12 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             }.getOrNull()
             if (!results.isNullOrEmpty()) return results
         }
-        return cinemeta(type, "top", search = query)
+        return cinemetaResults(type, cinemeta(type, "top", search = query))
     }
 
     fun meta(type: String, imdbId: String): JSONObject? {
         if (!imdbPattern.matches(imdbId) || type !in setOf("movie", "series")) return null
-        val baseResult = runCatching {
-            client.cached("cinemeta-meta:$type:$imdbId", 3_600_000) {
-                client.getJson("$CINEMETA/meta/$type/$imdbId.json", 10_000).optJSONObject("meta")
-            }
-        }
+        val baseResult = runCatching { cinemetaMeta(type, imdbId) }
         if (cfg.tmdbKey == null) return baseResult.getOrThrow()
         val base = baseResult.getOrNull()
         return runCatching {

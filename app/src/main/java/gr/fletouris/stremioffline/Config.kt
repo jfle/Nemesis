@@ -208,6 +208,7 @@ class Config(private val ctx: Context) {
         put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null)
         put("hasTmdbKey", tmdbKey != null); put("signedIn", stremioAuthKey != null)
         put("audioOptions", JSONObject(AudioLanguages.options))
+        put("audioOrder", JSONArray(AudioLanguages.allowed(audioLanguage)))
     }
 
     @Synchronized fun save() = U.writeAtomic(file, toJson().toString(2))

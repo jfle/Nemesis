@@ -72,7 +72,7 @@ const I18N = {
     SETTINGS_AUTO_UPDATE: 'Tell me about new versions', SETTINGS_AUTO_UPDATE_DESC: 'Checks for a new version when the app opens.',
     SETTINGS_VERSION: 'Version', SETTINGS_ABOUT_APP: 'About Nemesis Player', SETTINGS_ABOUT_DESC: 'Version, build and release notes',
     TOAST_SAVED: 'Saved',
-    AUDIO_LANGUAGE: 'Audio language', AUDIO_REQUIRE: 'Downloads require a labeled {{lang}} audio track.', AUDIO_REQUIRE_OR: 'Downloads require {{lang}} or English audio.',
+    AUDIO_LANGUAGE: 'Audio language', AUDIO_ORDER: 'Audio priority: {{order}}',
     LANG_ell: 'Greek', LANG_eng: 'English', LANG_spa: 'Spanish', LANG_fre: 'French', LANG_ger: 'German', LANG_ita: 'Italian', LANG_por: 'Portuguese', LANG_tur: 'Turkish',
   },
   el: {
@@ -145,7 +145,7 @@ const I18N = {
     SETTINGS_AUTO_UPDATE: 'Ειδοποίηση για νέες εκδόσεις', SETTINGS_AUTO_UPDATE_DESC: 'Ελέγχει για νέα έκδοση όταν ανοίγει η εφαρμογή.',
     SETTINGS_VERSION: 'Έκδοση', SETTINGS_ABOUT_APP: 'Σχετικά με το Nemesis Player', SETTINGS_ABOUT_DESC: 'Έκδοση, build και σημειώσεις έκδοσης',
     TOAST_SAVED: 'Αποθηκεύτηκε',
-    AUDIO_LANGUAGE: 'Γλώσσα ήχου', AUDIO_REQUIRE: 'Οι λήψεις απαιτούν κομμάτι ήχου με ετικέτα {{lang}}.', AUDIO_REQUIRE_OR: 'Οι λήψεις απαιτούν ήχο {{lang}} ή αγγλικά.',
+    AUDIO_LANGUAGE: 'Γλώσσα ήχου', AUDIO_ORDER: 'Σειρά προτίμησης ήχου: {{order}}',
     LANG_ell: 'Ελληνικά', LANG_eng: 'Αγγλικά', LANG_spa: 'Ισπανικά', LANG_fre: 'Γαλλικά', LANG_ger: 'Γερμανικά', LANG_ita: 'Ιταλικά', LANG_por: 'Πορτογαλικά', LANG_tur: 'Τουρκικά',
   },
 };
