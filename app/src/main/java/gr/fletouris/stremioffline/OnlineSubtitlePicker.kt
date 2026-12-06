@@ -218,6 +218,22 @@ internal class OnlineSubtitlePicker(
 
     private val retiredFiles = mutableListOf<File>()
 
+    private fun translationWindows(source: List<Cue>, position: Long): Sequence<IntRange> = sequence {
+        val first = source.indexOfFirst { it.end > position - 8_000 }.coerceAtLeast(0)
+        // Cover the viewer's position and subsequent scenes first, then fill earlier scenes.
+        for ((start, limit) in listOf(first to source.size, 0 to first)) {
+            var from = start
+            while (from < limit) {
+                val anchor = if (from == first) maxOf(position, source[from].start) else source[from].start
+                val cutoff = anchor + 180_000
+                var until = from + 1
+                while (until < limit && source[until].start < cutoff) until++
+                yield(from until until)
+                from = until
+            }
+        }
+    }
+
     private fun remember(track: Subtitles.OnlineTrack, file: File) {
         files.put(track, file)?.takeIf { it != file && it.parentFile == cache }?.let(retiredFiles::add)
         if (track.ai) lastTranslation = track
@@ -236,14 +252,9 @@ internal class OnlineSubtitlePicker(
             return
         }
         val position = playbackPosition?.invoke()?.coerceIn(0L, source.maxOf { it.end }) ?: 0L
-        val first = source.indexOfFirst { it.end > position - 8_000 }.coerceAtLeast(0)
-        val start = maxOf(position, source[first].start)
-        val end = source.indexOfFirst { it.start >= start + 180_000 }.takeIf { it > first } ?: source.size
-        val nextEnd = source.indexOfFirst { it.start >= start + 720_000 }.takeIf { it >= end } ?: source.size
-        // Extend the playable window first, then fill the end and any scenes before the resume position.
-        val passes = listOf((first until end).toList(), (end until nextEnd).toList(),
-            (nextEnd until source.size).toList() + (0 until first)).filter { it.isNotEmpty() }
+        val passes = translationWindows(source, position).toList()
         val translated = arrayOfNulls<Cue>(source.size)
+        val previews = ArrayDeque<File>()
         for ((pass, indices) in passes.withIndex()) {
             try {
                 val cues = runInterruptible(Dispatchers.IO) {
@@ -256,11 +267,14 @@ internal class OnlineSubtitlePicker(
                 if (finished) {
                     remember(track, file)
                     withContext(Dispatchers.IO) { Core.ai.cacheOnline(source, track.lang, visible) }
-                } else retiredFiles.add(file)
+                } else previews.addLast(file)
                 lastTranslation = track
                 select(file, track.copy(translationUpdate = pass > 0))
+                // Keep the previous preview available while each player opens the new version.
+                while (previews.size > 2) previews.removeFirst().delete()
                 android.util.Log.i("NemesisSubtitles", "Attached translated subtitles: ${visible.size}/${source.size} cues")
             } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
                 if (error is CancellationException || pass == 0) throw error
                 android.util.Log.w("NemesisSubtitles", "Background subtitle translation stopped (${error.javaClass.simpleName})")
                 android.widget.Toast.makeText(activity,
