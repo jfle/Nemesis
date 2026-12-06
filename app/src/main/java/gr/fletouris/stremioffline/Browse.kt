@@ -38,7 +38,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val minis = java.util.concurrent.Callable {
             if (cfg.tmdbKey != null) runCatching {
                 val mini = EmbeddedMetadata.MINISERIES
-                client.metadata.page(mini, mini.options.first(), 0).items.take(24).map { preview(it, "series") }
+                client.metadata.page(mini, mini.options.first(), 0).items
+                    .take(EmbeddedMetadata.DISCOVER_PAGE_TARGET).map { preview(it, "series") }
             }.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
                 JSONObject().put("title", EmbeddedMetadata.MINISERIES.name).put("items", JSONArray(it))
             } else null
@@ -56,15 +57,19 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
 
     fun discoverFilters(): JSONArray = JSONArray(client.metadata.catalogs().map { it.json() })
 
-    fun discoverPage(type: String, id: String, filter: String, skip: Int): JSONObject {
+    fun discoverPage(
+        type: String, id: String, filter: String, skip: Int,
+        discoverFilters: EmbeddedMetadata.DiscoverFilters = EmbeddedMetadata.DiscoverFilters(),
+    ): JSONObject {
         val catalog = client.metadata.catalogs().firstOrNull { it.type == type && it.id == id }
             ?: throw ApiError(400, "Choose an available catalog.")
         if ((filter.isEmpty() && catalog.required) || (filter.isNotEmpty() && filter !in catalog.options)) {
             throw ApiError(400, "Choose an available genre or year.")
         }
         val offset = skip.coerceIn(0, 10_000)
-        return client.cached("discover-page:${client.metadata.cacheKey()}:$type:$id:$filter:$offset", 300_000) {
-            val page = client.metadata.page(catalog, filter, offset)
+        val filters = if (catalog.usesProviderFilters) discoverFilters else EmbeddedMetadata.DiscoverFilters()
+        return client.cached("discover-page:${client.metadata.cacheKey()}:$type:$id:$filter:$offset:$filters", 300_000) {
+            val page = client.metadata.page(catalog, filter, offset, filters)
             val items = page.items.filter { IMDB_TITLE.matches(it.optString("id")) }.map { preview(it, type) }
             JSONObject().put("items", JSONArray(items)).put("nextSkip", page.nextSkip ?: JSONObject.NULL)
         }

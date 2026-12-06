@@ -261,13 +261,19 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
     }
 
     private fun chatChatgpt(p: Prov, system: String, user: String, keys: List<String>): String {
-        val model = p.model.ifBlank { gptModel.getOrPut(p.cred) { chatgptModels(p).let { l -> l.firstOrNull { Regex("mini|luna|flash", RegexOption.IGNORE_CASE).containsMatchIn(it) } ?: l.firstOrNull() } ?: throw AiError("No model available on this ChatGPT plan") } }
+        fun automaticModel(exclude: String? = null): String = gptModel.computeIfAbsent(p.cred) {
+            val models = chatgptModels(p).filter { it != exclude }
+            models.firstOrNull { Regex("mini|luna|flash", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+                ?: models.firstOrNull() ?: throw AiError("No model available on this ChatGPT plan")
+        }
+        val model = p.model.ifBlank { automaticModel() }
         val body = JSONObject().put("model", model).put("instructions", system).put("store", false).put("stream", true)
             .put("input", JSONArray().put(JSONObject().put("type", "message").put("role", "user").put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", user)))))
             .put("reasoning", JSONObject().put("effort", "low"))
         if (keys.isNotEmpty()) body.put("text", JSONObject().put("format", JSONObject().put("type", "json_schema").put("name", "subtitle_translations").put("strict", true).put("schema", schema(keys))))
-        val client = http.newBuilder().callTimeout(300, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS).followRedirects(false).build()
+        val client = http.newBuilder().callTimeout(90, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).followRedirects(false).build()
         var attempt = 0
+        var rediscoveredModel = false
         while (attempt < 6) {
             val req = Request.Builder().url("${ChatGptAuth.RESOURCE}/responses").header("Accept", "text/event-stream")
                 .post(body.toString().toRequestBody(JSON)).build()
@@ -277,14 +283,21 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
                     val text = r.body?.string().orEmpty()
                     when {
                         r.code == 429 && text.contains("usage_limit") -> throw AiError("Your ChatGPT plan usage limit for this app is reached. Check ChatGPT settings or try later.", 429, text)
+                        p.model.isBlank() && !rediscoveredModel &&
+                            (r.code == 404 || (r.code == 400 && text.contains("model_not_found"))) -> {
+                            val rejected = body.getString("model")
+                            gptModel.remove(p.cred, rejected)
+                            body.put("model", automaticModel(rejected))
+                            rediscoveredModel = true
+                        }
                         r.code == 400 && Regex("reasoning", RegexOption.IGNORE_CASE).containsMatchIn(text) && body.has("reasoning") -> body.remove("reasoning")
                         r.code == 400 && Regex("text\\.format|json_schema|response_format", RegexOption.IGNORE_CASE).containsMatchIn(text) && body.has("text") -> body.remove("text")
-                        (r.code == 429 || r.code >= 500) && attempt < 5 -> Thread.sleep(minOf(30_000L, 2000L shl attempt))
+                        (r.code == 429 || r.code >= 500) && attempt < 2 -> Thread.sleep(2000L shl attempt)
                         else -> throw AiError("HTTP ${r.code}: ${text.take(300)}", r.code, text)
                     }
                 }
             } catch (e: java.io.IOException) {
-                if (attempt >= 3) throw AiError("Network error contacting OpenAI: ${e.message}")
+                if (attempt >= 2) throw AiError("Network error contacting OpenAI: ${e.message}", 503)
                 Thread.sleep(1500L shl attempt)
             }
             attempt++
@@ -362,7 +375,7 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
                     ?: j.optJSONObject("response")?.optJSONObject("incomplete_details")?.optString("reason") ?: j.optJSONObject("error")?.optString("message") ?: j.optString("message").ifBlank { j.optString("type") }
             }
         }
-        while (true) {
+        while (completed == null && failed == null) {
             val line = src.readUtf8Line() ?: break
             if (line.isEmpty()) handle() else block.append(line).append('\n')
         }
@@ -452,7 +465,8 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
         val first = idxs.first()
         val context = cues.subList(maxOf(0, first - 3), first).map { it.text }
         val result = try { translateLines(lines, context, chain, lang, extra, used, errors) } catch (e: Exception) {
-            if (depth < 2 && idxs.size > 4) {
+            val unavailable = e is ChatGptAuth.AuthError || e is AiError && e.status in setOf(401, 403, 404, 429, 503)
+            if (!unavailable && depth < 2 && idxs.size > 4) {
                 val mid = (idxs.size + 1) / 2
                 translateBatch(cues, out, idxs.subList(0, mid), chain, lang, extra, used, errors, failed, depth + 1)
                 translateBatch(cues, out, idxs.subList(mid, idxs.size), chain, lang, extra, used, errors, failed, depth + 1)

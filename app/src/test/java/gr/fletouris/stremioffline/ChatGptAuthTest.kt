@@ -120,6 +120,81 @@ class ChatGptAuthTest {
         assertEquals(listOf("Bearer old-access", "Bearer fresh-access"), attempted)
     }
 
+    @Test fun translationRefreshesAnUnauthorizedSessionAndStreamsFromAReplacementModel() {
+        val dir = folder.newFolder()
+        val saved = credentials(dir, expiresInMs = 3_600_000)
+        val models = AtomicInteger()
+        val attempted = mutableListOf<Pair<String, String>>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val token = request.header("Authorization").orEmpty()
+            val (code, response) = when (request.url.encodedPath) {
+                "/api/accounts/oauth/token" -> 200 to """{"access_token":"fresh-access","refresh_token":"fresh-refresh"}"""
+                "/v1/models" -> if (models.incrementAndGet() == 1) 200 to """{"models":[{"slug":"old-mini"}]}"""
+                    else 200 to """{"models":[{"slug":"new-mini"}]}"""
+                "/v1/responses" -> {
+                    val buffer = okio.Buffer()
+                    request.body!!.writeTo(buffer)
+                    val payload = JSONObject(buffer.readUtf8())
+                    val model = payload.getString("model")
+                    assertTrue(payload.getBoolean("stream"))
+                    assertFalse(payload.getBoolean("store"))
+                    attempted += model to token
+                    when {
+                        token == "Bearer old-access" -> 401 to "{}"
+                        model == "old-mini" -> 404 to """{"error":{"code":"model_not_found"}}"""
+                        else -> {
+                            val text = JSONObject().put("1", "Καλησπέρα").toString()
+                            val delta = JSONObject().put("type", "response.output_text.delta").put("delta", text)
+                            200 to "data: $delta\n\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"
+                        }
+                    }
+                }
+                else -> error("Unexpected request")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("Fixture")
+                .body(response.toResponseBody()).build()
+        }.build()
+        val auth = ChatGptAuth(dir, http, { it }, { it })
+        val translator = AiTranslator(AiStore(File(dir, "providers.json"), { it }, { it }), http, auth)
+        val provider = AiTranslator.Prov("slot", "chatgpt", "chatgpt", "", ChatGptAuth.RESOURCE, "", false, id)
+        assertEquals("Καλησπέρα", translator.test(provider).first)
+        assertEquals(listOf("old-mini" to "Bearer old-access", "old-mini" to "Bearer fresh-access",
+            "new-mini" to "Bearer fresh-access"), attempted)
+        assertEquals("fresh-refresh", JSONObject(saved.readText()).getString("refresh_token"))
+        assertEquals("fresh-access", ChatGptAuth(dir, http, { it }, { it }).accessToken(id))
+    }
+
+    @Test fun sharedProviderSettingsPreserveAndRecoverDeviceLocalChatGpt() {
+        val dir = folder.newFolder()
+        credentials(dir, expiresInMs = 3_600_000)
+        val auth = ChatGptAuth(dir, client { error("Unexpected request") }, { it }, { it })
+        val settings = File(dir, "providers.json")
+        val store = AiStore(settings, { it }, { it })
+        store.describe = { auth.summary(it.credId) }
+        fun update(vararg entries: JSONObject) = JSONObject().put("providers", JSONArray(entries.toList()))
+        fun chatgpt() = JSONObject().put("kind", "chatgpt")
+        store.update(update(chatgpt()))
+        store.restoreChatGptSlot(auth.singleSavedRegistration())
+        val slot = store.entries.single()
+        assertEquals(id, slot.credId)
+
+        val offline = chatgpt().put("model", "updated-model").put("credId", "remote-credential")
+        store.applySharedSnapshot(update(offline))
+        assertEquals(slot.id, store.entries.single().id)
+        assertEquals(id, store.entries.single().credId)
+        assertEquals("updated-model", store.entries.single().model)
+        val differentAccount = chatgpt().put("account", "another@example.test").put("credId", "remote-credential")
+        store.applySharedSnapshot(update(differentAccount))
+        assertEquals(id, store.entries.single().credId)
+        store.applySharedSnapshot(update(differentAccount, chatgpt().put("account", "fixture@example.test")))
+        assertEquals(listOf("", id), store.entries.map { it.credId })
+        val reloaded = AiStore(settings, { it }, { it })
+        assertEquals(id, reloaded.entries.last().credId)
+        store.applySharedSnapshot(update())
+        assertEquals(id, store.entries.single().credId)
+    }
+
     @Test fun aTemporaryNetworkFailurePreservesTheExistingSession() {
         val dir = folder.newFolder()
         val file = credentials(dir, expiresInMs = 60_000)

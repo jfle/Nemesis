@@ -12,13 +12,35 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     data class Catalog(
         val type: String, val id: String, val name: String, val options: List<String> = emptyList(),
         val required: Boolean = false, val service: String? = null, val filterLabel: String? = null,
+        val originalLanguage: String? = null,
     ) {
+        val usesProviderFilters: Boolean
+            get() = id == MINISERIES.id || originalLanguage != null
+
         fun json() = JSONObject().put("type", type).put("id", id).put("name", name)
             .put("options", JSONArray(options)).put("required", required)
             .put("service", service ?: JSONObject.NULL).put("filterLabel", filterLabel ?: JSONObject.NULL)
     }
 
     data class Page(val items: List<JSONObject>, val nextSkip: Int?)
+
+    data class DiscoverFilters(val years: String = "", val minRating: Int? = null) {
+        fun tmdbParams(dateField: String = "first_air_date"): List<Pair<String, String>> = buildList {
+            when {
+                years == "old" -> add("$dateField.lte" to "1979-12-31")
+                years.matches(Regex("y[0-9]{4}")) -> {
+                    val year = years.drop(1)
+                    add("$dateField.gte" to "$year-01-01")
+                    add("$dateField.lte" to "$year-12-31")
+                }
+                years in listOf("1980", "1990", "2000", "2010", "2020") -> {
+                    add("$dateField.gte" to "$years-01-01")
+                    add("$dateField.lte" to "${years.toInt() + 9}-12-31")
+                }
+            }
+            minRating?.takeIf { it in 6..8 }?.let { add("vote_average.gte" to it.toString()) }
+        }
+    }
 
     private data class Service(val id: String, val names: List<String>)
 
@@ -34,6 +56,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         Service("pcp", listOf("Peacock Premium", "Peacock")),
     )
     private val imdbPattern = Regex("tt\\d+")
+    private val directTmdbPattern = Regex("tmdb:(\\d+)")
     private val workers = Executors.newFixedThreadPool(6)
     private val miniseriesWorkers = Executors.newFixedThreadPool(8)
 
@@ -89,7 +112,10 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             platformRows + charts + listOfNotNull(Catalog(type, "tmdb.airing_today", "TMDB Airing Today").takeIf { type == "series" },
                 MINISERIES.takeIf { type == "series" })
         }
-        return fallback + native
+        return fallback + listOf(
+            Catalog("movie", "tmdb.greek", "Greek Movies", originalLanguage = "el"),
+            Catalog("series", "tmdb.greek", "Greek Series", originalLanguage = "el"),
+        ) + native
     }
 
     private fun availableServices(type: String): List<Pair<Service, String>> {
@@ -106,15 +132,52 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         }
     }
 
-    fun page(catalog: Catalog, filter: String, skip: Int): Page =
-        client.cached("embedded-catalog:${cacheKey()}:${catalog.type}:${catalog.id}:$filter:$skip", 600_000) {
-            if (catalog.id == MINISERIES.id) miniseriesPage(filter, skip)
+    fun page(catalog: Catalog, filter: String, skip: Int, filters: DiscoverFilters = DiscoverFilters()): Page =
+        client.cached("embedded-catalog:${cacheKey()}:${catalog.type}:${catalog.id}:$filter:$skip:$filters", 600_000) {
+            if (catalog.id == MINISERIES.id) miniseriesPage(filter, skip, filters)
+            else if (catalog.usesProviderFilters) fillCatalogPage(skip) { tmdbPage(catalog, it, filters) }
             else if (catalog.id.startsWith("tmdb.") || catalog.service != null) tmdbPage(catalog, skip)
             else {
                 val items = cinemeta(catalog.type, catalog.id, filter, skip)
                 Page(items, if (items.isEmpty() || skip + items.size > 10_000) null else skip + items.size)
             }
         }
+
+    internal fun supportsHistoryId(id: String): Boolean =
+        id.startsWith("hubtraffic:") || imdbPattern.matches(id) || directTmdbPattern.matches(id)
+
+    internal fun classifyAdultHistory(titles: Map<String, String>): Map<String, Boolean?> {
+        val candidates = titles.entries.toList()
+        val tasks = candidates.map { (id, type) ->
+            Callable {
+                if (id.startsWith("hubtraffic:")) return@Callable true
+                if (cfg.tmdbKey == null) return@Callable null
+                client.cached("tmdb-adult-history:${cacheKey()}:$id:$type", 600_000) {
+                    val directId = directTmdbPattern.matchEntire(id)?.groupValues?.get(1)
+                    val (kind, row) = if (directId != null) {
+                        if (type !in setOf("movie", "series")) return@cached null
+                        val kind = tmdbType(type)
+                        kind to tmdb("$kind/$directId")
+                    } else {
+                        val match = tmdb("find/$id", "external_source" to "imdb_id")
+                        val order = if (type == "series") listOf("tv", "movie") else listOf("movie", "tv")
+                        order.firstNotNullOfOrNull { kind ->
+                            objects(match.optJSONArray("${kind}_results")).firstOrNull()?.let { kind to it }
+                        } ?: return@cached null
+                    }
+                    if (row.optBoolean("adult")) return@cached true
+                    val tags = tmdb("$kind/${row.getInt("id")}/keywords").getJSONArray(
+                        if (kind == "tv") "results" else "keywords",
+                    )
+                    objects(tags).any { it.optString("name").lowercase(java.util.Locale.ROOT) in ADULT_HISTORY_KEYWORDS }
+                }
+            }
+        }
+        val results = workers.invokeAll(tasks, 90, TimeUnit.SECONDS)
+        return candidates.mapIndexed { index, entry ->
+            entry.key to runCatching { results[index].get() }.getOrNull()
+        }.toMap()
+    }
 
     private fun cinemeta(type: String, id: String, genre: String = "", skip: Int = 0, search: String = ""): List<JSONObject> {
         fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
@@ -127,7 +190,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         return objects(client.getJson("$CINEMETA/catalog/$type/$id$suffix.json").optJSONArray("metas"))
     }
 
-    private fun tmdbPage(catalog: Catalog, skip: Int): Page {
+    private fun tmdbPage(catalog: Catalog, skip: Int, filters: DiscoverFilters = DiscoverFilters()): Page {
         val type = tmdbType(catalog.type)
         val path = when (catalog.id) {
             "tmdb.trending" -> "trending/$type/week"
@@ -150,6 +213,11 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         val params = buildList {
             add("language" to cfg.catalogLanguage)
             add("page" to page.toString())
+            catalog.originalLanguage?.let { add("with_original_language" to it) }
+            if (catalog.usesProviderFilters) {
+                add("include_adult" to "false")
+                addAll(filters.tmdbParams(if (type == "tv") "first_air_date" else "primary_release_date"))
+            }
             if (serviceId != null) {
                 add("watch_region" to cfg.catalogRegion)
                 add("with_watch_providers" to serviceId.toString())
@@ -158,12 +226,15 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             }
         }
         val response = tmdb(path, *params.toTypedArray())
-        val items = withImdbIds(catalog.type, response.optJSONArray("results"))
+        val items = withImdbIds(catalog.type, response.optJSONArray("results"), catalog.originalLanguage)
         return Page(items, if (page < minOf(500, response.optInt("total_pages"))) page * 20 else null)
     }
 
-    private fun withImdbIds(type: String, rows: JSONArray?): List<JSONObject> {
-        val tasks = objects(rows).filterNot { it.optBoolean("adult") }.take(20).map { row ->
+    private fun withImdbIds(type: String, rows: JSONArray?, originalLanguage: String? = null): List<JSONObject> {
+        val tasks = objects(rows).filter { row ->
+            !row.optBoolean("adult") &&
+                (originalLanguage == null || row.optString("original_language") == originalLanguage)
+        }.take(20).map { row ->
             Callable {
                 val id = row.optInt("id")
                 if (id <= 0) return@Callable null
@@ -172,7 +243,9 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                 } ?: return@Callable null
                 val name = if (type == "series") "name" else "title"
                 val date = if (type == "series") "first_air_date" else "release_date"
-                JSONObject().put("type", type).put("id", imdb).put("name", row.optString(name))
+                val title = if (originalLanguage == null) row.optString(name)
+                    else row.str("original_$name") ?: row.optString(name)
+                JSONObject().put("type", type).put("id", imdb).put("name", title)
                     .put("releaseInfo", row.optString(date).take(4)).put("description", row.str("overview"))
                     .put("poster", image(row.str("poster_path"), "w500")).put("background", image(row.str("backdrop_path"), "w1280"))
                     .put("imdbRating", row.optDouble("vote_average").takeIf { it.isFinite() && it > 0 }
@@ -182,13 +255,14 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         return workers.invokeAll(tasks, 10, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
     }
 
-    private fun miniseriesPage(filter: String, skip: Int): Page {
+    private fun miniseriesPage(filter: String, skip: Int, filters: DiscoverFilters): Page {
         val cap = Regex("\\d+").find(filter)?.value?.toIntOrNull()?.coerceIn(3, 30) ?: 10
-        return fillMiniseriesPage(skip) { offset ->
+        val filtersForTmdb = filters.tmdbParams().toTypedArray()
+        return fillCatalogPage(skip) { offset ->
             val page = offset / 20 + 1
             val response = tmdb("discover/tv", "language" to cfg.catalogLanguage, "page" to page.toString(),
                 "with_type" to "2", "with_status" to "3", "sort_by" to "popularity.desc",
-                "include_adult" to "false")
+                "include_adult" to "false", *filtersForTmdb)
             val items = miniseriesRows(response.optJSONArray("results"), cap)
             val nextSkip = if (page < minOf(500, response.optInt("total_pages"))) page * 20 else null
             Page(items, nextSkip)
@@ -261,22 +335,27 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     companion object {
         private const val CINEMETA = "https://v3-cinemeta.strem.io"
         private const val TMDB = "https://api.themoviedb.org/3"
-        private const val MINISERIES_PAGE_TARGET = 24
-        private const val MINISERIES_SCAN_LIMIT = 6
+        const val DISCOVER_PAGE_TARGET = 50
+        private const val CATALOG_SCAN_LIMIT = 12
 
         // Keep TMDB's unfiltered offset. Include all matches from the last page so the next request cannot skip any.
-        internal fun fillMiniseriesPage(skip: Int, fetch: (Int) -> Page): Page {
+        internal fun fillCatalogPage(skip: Int, fetch: (Int) -> Page): Page {
             val items = linkedMapOf<String, JSONObject>()
             var nextSkip: Int? = skip
-            repeat(MINISERIES_SCAN_LIMIT) {
+            repeat(CATALOG_SCAN_LIMIT) {
                 val offset = nextSkip ?: return Page(items.values.toList(), null)
                 val page = fetch(offset)
                 for (item in page.items) items.putIfAbsent(item.getString("id"), item)
                 nextSkip = page.nextSkip
-                if (items.size >= MINISERIES_PAGE_TARGET) return Page(items.values.toList(), nextSkip)
+                if (items.size >= DISCOVER_PAGE_TARGET) return Page(items.values.toList(), nextSkip)
             }
             return Page(items.values.toList(), nextSkip)
         }
+
+        private val ADULT_HISTORY_KEYWORDS = setOf(
+            "erotica", "erotic", "erotic thriller", "eroticism", "softcore", "sexploitation",
+            "hardcore pornography", "pornographic film", "softcore pornography", "hardcore sex", "explicit sex",
+        )
 
         /** Discover catalog and Home row for complete mini-series; the option is the maximum number of episodes. */
         val MINISERIES = Catalog("series", "tmdb.miniseries", "Mini-series (complete)",

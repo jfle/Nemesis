@@ -587,6 +587,7 @@ async function playOnline(type, id, pick = false) {
 
 // ---------------------------------------------------------------- Discover
 const DISCOVER = { type: 'movie', catalog: 'top', filter: '', sort: '', decade: '', minRating: '' };
+const usesProviderFilters = catalog => ['tmdb.miniseries', 'tmdb.greek'].includes(catalog);
 route(/^\/discover$/, async () => {
   window.titleSource = 'discover';
   $('#app').innerHTML = `${pageHeader('Discover', { brand: true })}<div class="page"><div id="discover-filters"></div><div id="discover-results" aria-live="polite"><p class="muted">Loading catalogs…</p></div></div>`;
@@ -635,7 +636,8 @@ route(/^\/discover$/, async () => {
       ${filterSelect('discover-type', 'Type', [['movie', 'Movies'], ['series', 'Series']].filter(([type]) => catalogs.some((item) => item.type === type)), DISCOVER.type)}
       ${filterSelect('discover-catalog', 'Catalog', available.map((item) => [item.id, item.name]), catalog.id)}
       ${catalog.options.length ? filterSelect('discover-filter', catalog.filterLabel || (catalog.id === 'year' ? 'Year' : 'Genre'),
-        [...(catalog.required ? [] : [['', 'All genres']]), ...catalog.options.map((option) => [option, option])], DISCOVER.filter) : ''}
+        [...(catalog.required ? [] : [['', 'All genres']]),
+          ...catalog.options.map((option) => [option, option])], DISCOVER.filter) : ''}
       ${filterSelect('discover-decade', 'Years', [['', 'Any year'], ...Array.from({ length: 5 }, (_, i) => { const y = new Date().getFullYear() - i; return ['y' + y, String(y)]; }), ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '1990s'], ['1980', '1980s'], ['old', 'Before 1980']], DISCOVER.decade)}
       ${filterSelect('discover-rating', 'Rating', [['', 'Any rating'], ['6', '6+'], ['7', '7+'], ['8', '8+']], DISCOVER.minRating)}
       ${filterSelect('discover-sort', 'Sort', [['', 'Catalog order'], ['new', 'Newest first'], ['old', 'Oldest first'], ['rating', 'Top rated']], DISCOVER.sort)}
@@ -651,9 +653,13 @@ route(/^\/discover$/, async () => {
     };
     controls.onchange = (event) => {
       const id = event.target.id;
-      // decade / rating / sort only re-arrange what is already loaded
       const local = { 'discover-decade': 'decade', 'discover-rating': 'minRating', 'discover-sort': 'sort' }[id];
-      if (local) { DISCOVER[local] = event.target.value; drawResults(); return; }
+      if (local) {
+        DISCOVER[local] = event.target.value;
+        if (usesProviderFilters(DISCOVER.catalog) && local !== 'sort') loadPage(true);
+        else drawResults();
+        return;
+      }
       const key = { 'discover-type': 'type', 'discover-catalog': 'catalog', 'discover-filter': 'filter' }[id];
       if (!key) return;
       DISCOVER[key] = event.target.value;
@@ -687,7 +693,7 @@ route(/^\/discover$/, async () => {
       }
       if (focusFrom !== null && document.activeElement === document.body) box.querySelectorAll('.poster')[focusFrom]?.focus();
       // a local filter can hide a whole page: keep fetching while the provider has more
-      if (!shown.length && offset !== null && autoPages++ < 5) loadPage(false);
+      if (!usesProviderFilters(DISCOVER.catalog) && !shown.length && offset !== null && autoPages++ < 5) loadPage(false);
   }
   async function loadPage(reset) {
     const current = ++request;
@@ -695,19 +701,34 @@ route(/^\/discover$/, async () => {
     const button = $('#more-discover', box);
     if (button) button.disabled = true;
     if (reset) box.innerHTML = '<p class="muted">Loading titles…</p>';
+    const before = results.length;
+    const providerFilters = usesProviderFilters(DISCOVER.catalog);
+    const params = new URLSearchParams({ type: DISCOVER.type, catalog: DISCOVER.catalog, filter: DISCOVER.filter });
+    if (providerFilters) {
+      params.set('years', DISCOVER.decade);
+      params.set('minRating', DISCOVER.minRating);
+    }
+    const ids = new Set(results.map((item) => item.id));
     try {
-      const params = new URLSearchParams({ type: DISCOVER.type, catalog: DISCOVER.catalog, filter: DISCOVER.filter, skip: String(offset) });
-      const data = await api(`/api/discover/page?${params}`);
-      if (current !== request || !box.isConnected) return;
-      const ids = new Set(results.map((item) => item.id));
-      const added = data.items.filter((item) => !ids.has(item.id));
-      const before = results.length;
-      results = results.concat(added);
-      offset = data.nextSkip;
-      drawResults(!reset && added.length && !DISCOVER.sort ? before : null);
+      const pageLimit = providerFilters ? 4 : 1;
+      for (let loaded = 0; loaded < pageLimit && offset !== null; loaded++) {
+        const previous = offset;
+        params.set('skip', String(previous));
+        const data = await api(`/api/discover/page?${params}`);
+        if (current !== request || !box.isConnected) return;
+        for (const item of data.items) {
+          if (ids.has(item.id)) continue;
+          ids.add(item.id);
+          results.push(item);
+        }
+        offset = data.nextSkip > previous ? data.nextSkip : null;
+        if (results.length - before >= 50) break;
+      }
+      drawResults(!reset && results.length > before && !DISCOVER.sort ? before : null);
     } catch (error) {
       if (current !== request || !box.isConnected) return;
-      if (button) { button.disabled = false; toast(error.message); }
+      if (results.length > before) { drawResults(); toast(error.message); }
+      else if (button) { button.disabled = false; toast(error.message); }
       else {
         box.innerHTML = `<p class="form-error">${esc(error.message)}</p><button class="btn grey" id="retry-discover">Try again</button>`;
         $('#retry-discover', box).onclick = () => loadPage(true);

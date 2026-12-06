@@ -33,22 +33,29 @@ internal class OnlineSubtitlePicker(
     fun cancelAutomatic() { automatic?.cancel(); automatic = null }
 
     /** Find a playable match in the user's language order. Manual choices always take precedence. */
-    fun selectPreferred(duration: () -> Long, select: (File, Subtitles.OnlineTrack) -> Unit) {
+    fun selectPreferred(duration: () -> Long, embeddedLanguage: String? = null, select: (File, Subtitles.OnlineTrack) -> Unit) {
         cancelAutomatic()
+        val languages = Core.cfg.subtitleLangs.takeWhile { it != embeddedLanguage }
+        if (languages.isEmpty()) return
         automatic = scope.launch {
             val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream) } }.getOrNull()
                 ?: return@launch
             if (!isActive) return@launch
             result = found
-            val originals = found.tracks.filter { !it.ai && it.lang == "ell" && it.rank < 2 }.take(5)
-            val translations = if (Core.ai.autoFallback()) found.translations.filter { it.rank == 2 }.take(3) else emptyList()
-            for (track in originals + translations) {
+            for ((track, verifiedOnly) in Subtitles.automaticAttempts(found, languages, Core.ai.autoFallback())) {
                 if (!isActive) return@launch
-                val file = runCatching { downloadTrack(track, verifiedOnly = !track.ai, durationMs = duration()) }.getOrNull() ?: continue
+                val durationMs = duration()
+                if (!verifiedOnly && track.rank > 2 && durationMs <= 0) continue
+                val file = runCatching { downloadTrack(track, verifiedOnly = verifiedOnly, durationMs = durationMs) }
+                    .onFailure { error ->
+                        if (error is CancellationException) throw error
+                        android.util.Log.i("NemesisSubtitles", "Automatic subtitle attempt failed (language=${track.lang}, rank=${track.rank}, error=${error.javaClass.simpleName})")
+                    }.getOrNull() ?: continue
                 if (!isActive) return@launch
                 files[track] = file
                 if (track.ai) lastTranslation = track
                 select(file, track)
+                android.util.Log.i("NemesisSubtitles", "Automatic subtitle selected (language=${track.lang}, translated=${track.ai})")
                 return@launch
             }
         }

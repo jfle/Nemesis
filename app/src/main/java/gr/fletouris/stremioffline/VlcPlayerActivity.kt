@@ -249,16 +249,16 @@ class VlcPlayerActivity : AppCompatActivity() {
                         playbackReady = true
                         if (firstStart && online != null && Core.cfg.autoOnlineSubs) {
                             val media = controller.media
-                            val greek = try {
+                            val embeddedTracks = try {
                                 (0 until (media?.trackCount ?: 0)).mapNotNull { media?.getTrack(it) as? IMedia.SubtitleTrack }
-                                    .firstOrNull { AudioLanguages.code(it.language) == "ell" }
                             } finally { media?.release() }
-                            if (greek != null) controller.setSpuTrack(greek.id)
-                            else {
-                                controller.setSpuTrack(-1)
-                                onlineSubtitles?.selectPreferred({ duration.takeIf { it > 0 } ?: controller.length }) { file, track ->
-                                    attachSubtitle(controller, file, track, false)
-                                }
+                            val embedded = Core.cfg.subtitleLangs.firstNotNullOfOrNull { language ->
+                                embeddedTracks.firstOrNull { AudioLanguages.code(it.language) == language }
+                            }
+                            controller.setSpuTrack(embedded?.id ?: -1)
+                            onlineSubtitles?.selectPreferred({ duration.takeIf { it > 0 } ?: controller.length },
+                                embedded?.let { AudioLanguages.code(it.language) }) { file, track ->
+                                attachSubtitle(controller, file, track, false)
                             }
                         }
                         if (firstStart) local?.subs?.firstOrNull()?.let { attachSubtitleFile(controller, it.file, it.lang, false) }

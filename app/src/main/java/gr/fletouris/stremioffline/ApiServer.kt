@@ -106,7 +106,10 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))
                 p == "/api/discover/page" -> {
                     fun param(key: String) = s.parameters[key]?.firstOrNull().orEmpty()
-                    return json(Core.browse.discoverPage(param("type"), param("catalog"), param("filter"), param("skip").toIntOrNull() ?: 0))
+                    val filters = EmbeddedMetadata.DiscoverFilters(param("years"), param("minRating").toIntOrNull())
+                    return json(Core.browse.discoverPage(
+                        param("type"), param("catalog"), param("filter"), param("skip").toIntOrNull() ?: 0, filters,
+                    ))
                 }
                 p == "/api/library/watched-downloads" -> return json(JSONObject().put("items", Core.browse.watchedDownloads()))
                 p == "/api/discover" -> return json(JSONObject().put("rows", Core.browse.discover()))
@@ -149,6 +152,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         checkPost(s)
         val b = body(s)
         when (p) {
+            "/api/library/clean-adult-history" -> return json(Core.history.cleanAdultHistory())
             "/api/library/item" -> {
                 val id = b.optString("id")
                 if (!Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) throw ApiError(400, "Invalid title.")

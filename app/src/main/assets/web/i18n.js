@@ -201,6 +201,7 @@ Object.assign(I18N.el, {
 const EL_TEXT = new Map(Object.entries({
   // Home, Discover, Search, Calendar
   'Calendar': 'Ημερολόγιο', 'Release calendar': 'Ημερολόγιο κυκλοφοριών', 'Discover': 'Ανακάλυψη', 'Explore catalogs': 'Εξερεύνηση καταλόγων',
+  'Greek Movies': 'Ελληνικές ταινίες', 'Greek Series': 'Ελληνικές σειρές',
   'Mini-series (complete)': 'Μίνι σειρές (ολοκληρωμένες)', 'Episodes': 'Επεισόδια', 'Up to 6 episodes': 'Έως 6 επεισόδια',
   'Up to 8 episodes': 'Έως 8 επεισόδια', 'Up to 10 episodes': 'Έως 10 επεισόδια', 'Up to 12 episodes': 'Έως 12 επεισόδια', 'Up to 15 episodes': 'Έως 15 επεισόδια',
   'Popular series': 'Δημοφιλείς σειρές', 'Popular movies': 'Δημοφιλείς ταινίες', 'Top rated series': 'Κορυφαίες σειρές', 'Top rated movies': 'Κορυφαίες ταινίες',

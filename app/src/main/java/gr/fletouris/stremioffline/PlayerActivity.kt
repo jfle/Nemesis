@@ -387,18 +387,20 @@ class PlayerActivity : AppCompatActivity() {
                         tracks.containsType(C.TRACK_TYPE_VIDEO)) {
                         checkedSubtitles = true
                         if (subChoice == "builtin") {
-                            val greek = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-                                .firstNotNullOfOrNull { group ->
+                            val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                            val embedded = Core.cfg.subtitleLangs.firstNotNullOfOrNull { language ->
+                                textGroups.firstNotNullOfOrNull { group ->
                                     (0 until group.length).firstOrNull { index ->
                                         val format = group.getTrackFormat(index)
-                                        group.isTrackSupported(index) && AudioLanguages.code(format.language) == "ell" &&
+                                        group.isTrackSupported(index) && AudioLanguages.code(format.language) == language &&
                                             format.selectionFlags and C.SELECTION_FLAG_FORCED == 0
-                                    }?.let { TrackSelectionOverride(group.mediaTrackGroup, it) }
+                                    }?.let { language to TrackSelectionOverride(group.mediaTrackGroup, it) }
                                 }
-                            if (greek == null) {
-                                pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                                onlineSubtitles?.selectPreferred({ pl.duration }, ::selectAddonSubtitle)
-                            } else pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon().setOverrideForType(greek).build()
+                            }
+                            val selection = pl.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, embedded == null)
+                            embedded?.let { selection.setOverrideForType(it.second) }
+                            pl.trackSelectionParameters = selection.build()
+                            onlineSubtitles?.selectPreferred({ pl.duration }, embedded?.first, ::selectAddonSubtitle)
                         }
                     }
                     tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->

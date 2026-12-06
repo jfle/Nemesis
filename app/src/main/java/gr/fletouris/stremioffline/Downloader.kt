@@ -63,6 +63,16 @@ class Progress(dir: File, private val onFinished: (String) -> Unit) {
         return r
     }
     @Synchronized fun clear(id: String) { data.remove(id); U.writeAtomic(file, data.toString()) }
+    @Synchronized fun clearPlayback(matches: (String) -> Boolean): Int {
+        val ids = data.keys().asSequence().filter { data.optJSONObject(it)?.has("updatedAt") == true && matches(it) }.toList()
+        for (id in ids) {
+            val entry = data.getJSONObject(id)
+            listOf("pos", "dur", "updatedAt", "finished").forEach { entry.remove(it) }
+            if (entry.length() == 0) data.remove(id)
+        }
+        if (ids.isNotEmpty()) U.writeAtomic(file, data.toString())
+        return ids.size
+    }
     /** Player subtitle choice (file name / "off" / "builtin") and timing offset in ms, remembered per title. */
     @Synchronized fun setSubPref(id: String, sub: String?, offsetMs: Long) {
         val r = data.optJSONObject(id) ?: JSONObject()

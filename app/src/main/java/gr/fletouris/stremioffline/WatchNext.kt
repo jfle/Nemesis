@@ -37,6 +37,24 @@ object WatchNext {
         }
     }
 
+    internal fun historyIds(): Set<String> = Core.app.getSharedPreferences("watch_next", Context.MODE_PRIVATE).all.keys
+
+    internal fun clearHistory(ids: Set<String>): Int {
+        if (ids.isEmpty()) return 0
+        return exec.submit<Int> {
+            val ctx = Core.app
+            if (!isTv(ctx)) return@submit 0
+            val prefs = ctx.getSharedPreferences("watch_next", Context.MODE_PRIVATE)
+            ids.count { id ->
+                val row = prefs.getLong(id, -1L)
+                if (row < 0) return@count false
+                ctx.contentResolver.delete(TvContract.buildWatchNextProgramUri(row), null, null)
+                prefs.edit().remove(id).apply()
+                true
+            }
+        }.get()
+    }
+
     private fun isTv(ctx: Context) =
         (ctx.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
 
