@@ -89,6 +89,11 @@ class Config(private val ctx: Context) {
         read(j)
     }
 
+    @Synchronized internal fun restoreBackup(snapshot: JSONObject) {
+        read(snapshot)
+        save()
+    }
+
     private fun read(j: JSONObject) {
         j.str("downloadDir")?.let { downloadDir = File(it) }
         streamProviders = list(j.optJSONArray("streamProviders")).mapNotNull(EmbeddedStreams::manifestUrl).distinct().take(EmbeddedStreams.MAX_PROVIDERS)

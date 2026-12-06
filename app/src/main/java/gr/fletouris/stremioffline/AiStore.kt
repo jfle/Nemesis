@@ -101,9 +101,16 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         }
     }
 
-    @Synchronized fun save() = U.writeAtomic(file, JSONObject().put("mode", mode).put("localUrl", localUrl).put("localModel", localModel)
+    @Synchronized internal fun backup() = JSONObject().put("mode", mode).put("localUrl", localUrl).put("localModel", localModel)
         .put("localModelFirst", localModelFirst)
-        .put("providers", JSONArray(entries.map { JSONObject().put("id", it.id).put("kind", it.kind).put("model", it.model).put("baseUrl", it.baseUrl).put("key", it.sealedKey).put("enabled", it.enabled).put("credId", it.credId) })).toString(2))
+        .put("providers", JSONArray(entries.map { JSONObject().put("id", it.id).put("kind", it.kind).put("model", it.model).put("baseUrl", it.baseUrl).put("key", it.sealedKey).put("enabled", it.enabled).put("credId", it.credId) }))
+
+    @Synchronized fun save() = U.writeAtomic(file, backup().toString(2))
+
+    @Synchronized internal fun restoreBackup(snapshot: JSONObject) {
+        U.writeAtomic(file, snapshot.toString(2))
+        load()
+    }
 
     /** What the UI may see: never a key, only its last four characters. */
     fun publicJson(): JSONObject = JSONObject().put("mode", mode).put("localUrl", localUrl).put("localModel", localModel)

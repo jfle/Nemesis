@@ -76,7 +76,9 @@ Enable **Open Nemesis Player at startup** in **Settings › General** on devices
 
 Use **Pin Nemesis Player to the screen** in **Settings › General** for a dedicated TV. Android controls whether screen pinning is available and provides the exit gesture.
 
-To share settings, open **Settings › General › Config Master** on the main device and select **Make this the Config Master**. On a follower, enter the displayed private IP and pairing key. Followers check for changes every five minutes while the app process is running. The network snapshot is encrypted and authenticated. A follower keeps its own device name, download location and device-bound OAuth sign-ins.
+To back up settings, open **Settings › General › Config Master** on the server and select **Make this the Config Master**. On a client, select a discovered server or leave the IP field empty for automatic discovery. Enter the server’s pairing key and select **Enroll this device**. A new client uploads its current settings and creates its own backup. Returning clients use their own saved copy, which they can also restore from the Config Master screen.
+
+Nemesis saves the server's own settings and one encrypted backup per enrolled client in the server’s app-private `nemesis-settings-backups` folder. Each backup includes app settings, Home Assistant and MQTT credentials, update tokens, translation providers, and app-managed sign-ins. Each backup belongs to its original installation, which holds the key needed to restore it. Clients check for changes every five minutes while the app process is running. Older clients can continue using their existing manual pairing.
 
 Automatic stream selection allows 4K. With the compatibility setting enabled, it skips labeled Dolby Vision and HDR formats the display does not advertise. Open the stream picker to make a manual choice.
 
