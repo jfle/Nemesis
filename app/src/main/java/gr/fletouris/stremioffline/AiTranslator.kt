@@ -24,6 +24,7 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
     }
     class AiError(msg: String, val status: Int = 0, val body: String = "") : Exception(msg)
     class Result(val cues: List<Cue>, val failed: Int, val used: Map<String, Int>, val lastError: String?)
+    internal var diagnostics: Diagnostics? = null
 
     private val cool = ConcurrentHashMap<String, Long>()
     private val coolMs = 5 * 60_000L
@@ -51,6 +52,7 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
         val s = session
         if (!force && s != null && s.url == url && (s.up || System.currentTimeMillis() - s.at < 3 * 60_000)) return s.up
         val up = portOpen(url)
+        if (!up) diagnostics?.error("Translation: local server unreachable")
         session = Session(url, up, if (up) null else "port closed — PC off, asleep or LM Studio's server not started", System.currentTimeMillis())
         return up
     }
@@ -412,7 +414,7 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
 
     // ------------------------------------------------------------------ translation
     private fun translateLines(lines: Map<String, String>, context: List<String>, chain: List<Prov>, lang: String, extra: String,
-                               used: MutableMap<String, Int>, errors: MutableList<String>): Map<String, String> {
+                               used: MutableMap<String, Int>, errors: MutableList<String>, run: Diagnostics.TranslationRun): Map<String, String> {
         val system = systemPrompt(lang, extra)
         val translated = linkedMapOf<String, String>()
         var last: Exception? = null
@@ -422,17 +424,21 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
             val pending = lines.filterKeys { it !in translated }
             val keys = pending.keys.toList()
             val user = JSONObject().put("context", JSONArray(context)).put("lines", JSONObject(pending)).toString()
+            val start = System.nanoTime()
+            var got = 0
             try {
                 if (p.local) localReady(p)?.let { why -> cool[p.id] = now + 60_000; throw AiError("Local model: $why") }
                 val res = parseModelJson(chat(p, system, user, keys, quick = p.local))
                 val completed = res.filter { (key, text) -> key in pending && text.isNotBlank() }
-                val got = completed.size
+                got = completed.size
                 translated.putAll(completed)
                 if (got > 0) synchronized(used) { used.merge(p.label, 1, Int::plus) }
                 if (got == keys.size) { cool.remove(p.id); return translated }
                 last = AiError("${p.label}: incomplete answer ($got/${keys.size} lines)")
+                diagnostics?.error("Translation: ${p.label} returned an incomplete batch")
             } catch (e: Exception) {
                 last = e
+                diagnostics?.error("Translation: ${p.label} request failed", e, (e as? AiError)?.status?.takeIf { it > 0 })
                 // the local server stopped answering (not just a bad answer): offline for the rest of the session check
                 if (p.local && e is java.io.IOException) markLocalDown("stopped answering (${e.javaClass.simpleName})")
                 val reconnect = e is ChatGptAuth.AuthError && e.fatal
@@ -440,6 +446,8 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
                     cool[p.id] = System.currentTimeMillis() + coolMs
                 }
                 synchronized(errors) { if (errors.size < 20) errors += "${p.label}: ${e.message}" }
+            } finally {
+                run.attempt(p.local, got, System.nanoTime() - start)
             }
         }
         if (translated.isNotEmpty()) return translated
@@ -447,27 +455,46 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
     }
 
     private fun translateBatch(cues: List<Cue>, out: Array<String?>, idxs: List<Int>, chain: List<Prov>, lang: String, extra: String,
-                               used: MutableMap<String, Int>, errors: MutableList<String>, failed: AtomicInteger, depth: Int = 0) {
+                               used: MutableMap<String, Int>, errors: MutableList<String>, failed: AtomicInteger,
+                               run: Diagnostics.TranslationRun, depth: Int = 0) {
         val lines = LinkedHashMap<String, String>(); idxs.forEachIndexed { k, ci -> lines[(k + 1).toString()] = cues[ci].text }
         val first = idxs.first()
         val context = cues.subList(maxOf(0, first - 3), first).map { it.text }
-        val result = try { translateLines(lines, context, chain, lang, extra, used, errors) } catch (e: Exception) {
+        val result = try { translateLines(lines, context, chain, lang, extra, used, errors, run) } catch (e: Exception) {
             if (depth < 2 && idxs.size > 4) {
                 val mid = (idxs.size + 1) / 2
-                translateBatch(cues, out, idxs.subList(0, mid), chain, lang, extra, used, errors, failed, depth + 1)
-                translateBatch(cues, out, idxs.subList(mid, idxs.size), chain, lang, extra, used, errors, failed, depth + 1)
+                translateBatch(cues, out, idxs.subList(0, mid), chain, lang, extra, used, errors, failed, run, depth + 1)
+                translateBatch(cues, out, idxs.subList(mid, idxs.size), chain, lang, extra, used, errors, failed, run, depth + 1)
             } else failed.addAndGet(idxs.size)
             return
         }
         val missing = mutableListOf<Int>()
         idxs.forEachIndexed { k, ci -> result[(k + 1).toString()]?.takeIf { it.isNotBlank() }?.let { out[ci] = it.replace("\\n", "\n").trim() } ?: missing.add(ci) }
         if (missing.isNotEmpty()) {
-            if (depth < 2 && missing.size < idxs.size) translateBatch(cues, out, missing, chain, lang, extra, used, errors, failed, depth + 1) else failed.addAndGet(missing.size)
+            if (depth < 2 && missing.size < idxs.size) translateBatch(cues, out, missing, chain, lang, extra, used, errors, failed, run, depth + 1) else failed.addAndGet(missing.size)
         }
     }
 
     /** Translates [cues] into [lang] ("Greek", …). Lines that couldn't be translated keep the source text. */
     fun translate(cues: List<Cue>, lang: String, extra: String = "", cancelled: () -> Boolean = { false }, progress: (done: Int, total: Int) -> Unit = { _, _ -> }): Result {
+        val run = Diagnostics.TranslationRun(cues.size)
+        var status = "Failed"
+        var stopped = false
+        try {
+            return translateRun(cues, lang, extra, cancelled, progress, run) { stopped = true }.also {
+                status = if (it.failed == 0) "Completed" else "Incomplete"
+            }
+        } catch (e: Exception) {
+            if (stopped) status = "Cancelled"
+            else diagnostics?.error("Subtitle translation failed", e)
+            throw e
+        } finally {
+            diagnostics?.translations?.add(run.entry(status))
+        }
+    }
+
+    private fun translateRun(cues: List<Cue>, lang: String, extra: String, cancelled: () -> Boolean,
+                             progress: (Int, Int) -> Unit, run: Diagnostics.TranslationRun, onCancelled: () -> Unit): Result {
         val chain = chain()
         if (chain.isEmpty()) throw AiError("No AI provider is set up. Add one under Settings → AI subtitles.")
         val out = arrayOfNulls<String>(cues.size)
@@ -481,14 +508,17 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
                 Callable {
                     while (!cancelled()) {
                         val b = next.getAndIncrement(); if (b >= batches.size) break
-                        translateBatch(cues, out, batches[b], chain, lang, extra, used, errors, failed)
+                        translateBatch(cues, out, batches[b], chain, lang, extra, used, errors, failed, run)
                         progress(done.addAndGet(batches[b].size), cues.size)
                     }
                 }
             }
             pool.invokeAll(workers).forEach { it.get() }
         } finally { pool.shutdownNow() }
-        if (cancelled()) throw AiError("Cancelled")
+        if (cancelled()) {
+            onCancelled()
+            throw AiError("Cancelled")
+        }
         if (failed.get() >= cues.size) throw AiError(errors.firstOrNull() ?: "Every batch failed")
         return Result(cues.mapIndexed { i, c -> c.copy(text = out[i] ?: c.text) }, failed.get(), used, errors.lastOrNull())
     }

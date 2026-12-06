@@ -50,10 +50,19 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
 
     override fun serve(session: IHTTPSession): Response = try {
         route(session)
-    } catch (e: ApiError) { err(e.status, e.message ?: "error") }
-    catch (e: HttpException) { err(502, e.message ?: "error") }
+    } catch (e: ApiError) {
+        if (e.status >= 500) Core.diagnostics.error("Local API", e, e.status)
+        err(e.status, e.message ?: "error")
+    }
+    catch (e: HttpException) {
+        Core.diagnostics.error("Upstream HTTP request", e, e.status)
+        err(502, e.message ?: "error")
+    }
     catch (e: IllegalArgumentException) { err(400, e.message ?: "error") }
-    catch (e: Exception) { err(500, e.message ?: e.javaClass.simpleName) }
+    catch (e: Exception) {
+        Core.diagnostics.error("Local API", e, 500)
+        err(500, e.message ?: e.javaClass.simpleName)
+    }
 
     private fun body(session: IHTTPSession): JSONObject {
         val len = session.headers["content-length"]?.toIntOrNull() ?: 0
@@ -103,6 +112,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/config-replication" -> return json(ConfigReplication.status())
                 p == "/api/update" -> return json(Updater.check(s.parameters["force"] != null))
                 p == "/api/ai/config" -> return json(Core.ai.store.publicJson())
+                p == "/api/ai/history" -> return json(Core.diagnostics.translations.snapshot())
+                p == "/api/diagnostics/errors" -> return json(Core.diagnostics.errors.snapshot())
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))
                 p == "/api/discover/page" -> {
                     fun param(key: String) = s.parameters[key]?.firstOrNull().orEmpty()
@@ -296,7 +307,11 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 }
                 if (prov.baseUrl.isEmpty()) throw ApiError(400, "Enter the address first")
                 return try { val (text, ms) = Core.ai.translator.test(prov); json(JSONObject().put("ok", true).put("sample", text).put("ms", ms)) }
-                catch (e: Exception) { json(JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName)) }
+                catch (e: Exception) {
+                    Core.diagnostics.error("Translation provider test: ${prov.label}", e,
+                        (e as? AiTranslator.AiError)?.status?.takeIf { it > 0 })
+                    json(JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName))
+                }
             }
             "/api/ai/xai/start" -> return try { json(Core.xai.start()) } catch (e: Exception) { json(JSONObject().put("error", e.message ?: "Sign-in failed")) }
             "/api/ai/xai/status" -> return json(Core.xai.status(b.optString("state")))

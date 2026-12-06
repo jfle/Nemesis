@@ -426,6 +426,7 @@ class MpvPlayerActivity : AppCompatActivity() {
 
     private fun onEnd() {
         if (!loaded) {
+            Core.diagnostics.error("mpv playback stopped before loading")
             val position = lastPosition.takeIf { it > 0 } ?: resume.takeIf { it > 0 }
             val k = onlineKey
             if (k == null && PlaybackLauncher.fallback(this, "mpv", id, null, position)) return

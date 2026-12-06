@@ -47,7 +47,7 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
                         cache.mkdirs()
                         cache.listFiles()?.filter { it.extension == "srt" && it.lastModified() < expiry }?.forEach { it.delete() }
                         U.writeAtomic(file, SubText.toSrt(translated.cues))
-                    }
+                    }.onFailure { translator.diagnostics?.error("Translation cache write", it) }
                     Translation(translated.cues, translated.used.entries.sortedByDescending { it.value }.joinToString(", ") { it.key })
                 }
             }
@@ -98,8 +98,13 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
                 return Outcome(null, "This download changed during translation. Try again.")
             val variant = if (preferFresh) "ai-${System.nanoTime().toString(36)}" else "ai"
             val name = "$baseName.${U.lang2(code)}.$variant.srt"
-            U.writeAtomic(File(dir, name), SubText.toSrt(r.cues))
-            SubMeta.recordTranslation(dir, baseName, name, src.label)
+            try {
+                U.writeAtomic(File(dir, name), SubText.toSrt(r.cues))
+                SubMeta.recordTranslation(dir, baseName, name, src.label)
+            } catch (e: Exception) {
+                translator.diagnostics?.error("Saving translated subtitles", e)
+                throw e
+            }
             library.invalidate()
             return Outcome(name, "AI subtitles created (${src.cues.size} cues · ${r.provider})")
         } catch (e: Exception) {

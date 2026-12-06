@@ -437,6 +437,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    Core.diagnostics.error("Media3 playback", error, error.errorCode)
                     if (candidate == null) {
                         if (PlaybackLauncher.fallback(this@PlayerActivity, "media3", id, null, pl.currentPosition)) return
                         Toast.makeText(this@PlayerActivity, "Can't play this file: ${error.errorCodeName}", Toast.LENGTH_LONG).show()

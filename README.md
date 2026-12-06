@@ -60,6 +60,8 @@ In **Settings › Account & sources**:
 
 Nemesis Player renews a saved ChatGPT session automatically. If OpenAI requires a new sign-in, Nemesis Player opens the browser for that account when the app is in the foreground. The renewed account stays in its saved cloud provider slot.
 
+Open **Settings › Subtitles › AI subtitles › Translation history** for dates, elapsed times, and local and cloud usage from the last 100 translation runs. Open **Settings › About › Error log** to review up to 200 recent diagnostic events recorded on the device.
+
 Connect your Stremio account if you want to sync your library and watch history. The app ignores installed Stremio add-ons and old add-on links. Online playback still requires a network connection to your selected providers.
 
 Open **Settings › Account & sources › Sign in with QR code** to link Stremio from a phone. After you approve the connection, the TV can load your library and watch history.

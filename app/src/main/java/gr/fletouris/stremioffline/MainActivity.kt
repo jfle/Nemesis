@@ -99,6 +99,16 @@ class MainActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                    if (message.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                        val file = Uri.parse(message.sourceId().orEmpty()).lastPathSegment
+                        if (file in setOf("app.js", "navigation.js", "i18n.js")) {
+                            Core.diagnostics.error("Interface error in $file (line)", code = message.lineNumber())
+                        }
+                    }
+                    return super.onConsoleMessage(message)
+                }
+
                 override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                     if (Uri.parse(view.url.orEmpty()).host != "127.0.0.1" ||
                         params.acceptTypes.none { "application/json" in it || ".json" in it }) return false

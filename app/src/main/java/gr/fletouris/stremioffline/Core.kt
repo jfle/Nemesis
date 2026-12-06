@@ -23,6 +23,7 @@ object Core {
     lateinit var history: History; private set
     lateinit var intros: IntroSkip; private set
     lateinit var ai: AiSubs; private set
+    internal lateinit var diagnostics: Diagnostics; private set
     internal lateinit var claudeSubtitles: ClaudeSubtitleExchange; private set
     lateinit var gpt: ChatGptAuth
     lateinit var xai: XaiAuth; private set
@@ -33,6 +34,7 @@ object Core {
         if (ready) return
         app = ctx.applicationContext
         val data = File(app.filesDir, "data").apply { mkdirs() }
+        diagnostics = Diagnostics(File(data, "diagnostics")).also { it.installCrashLogger() }
         cfg = Config(app)
         client = AddonClient(cfg)
         library = Library(cfg, client)
@@ -46,7 +48,7 @@ object Core {
         gpt = ChatGptAuth(File(app.filesDir, "ai-creds"), client.http)
         xai = XaiAuth(File(app.filesDir, "ai-creds"), client.http)
         aiStore.describe = { entry -> if (entry.kind == "chatgpt") gpt.summary(entry.credId) else xai.summary(entry.credId) }
-        ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai), library, syncer,
+        ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai).also { it.diagnostics = diagnostics }, library, syncer,
             File(app.cacheDir, "ai-subtitles")) { dl.notice(it) }.also { dl.ai = it }
         gpt.onReauthorized = ai.translator::chatGptReconnected
         browse = Browse(cfg, client, library, cands, dl)
@@ -70,7 +72,10 @@ object Core {
 
     @Synchronized fun startServer() {
         if (server?.isAlive == true) return
-        server = ApiServer(app, PORT).also { runCatching { it.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, true) } }
+        server = ApiServer(app, PORT).also {
+            runCatching { it.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, true) }
+                .onFailure { error -> diagnostics.error("Local server startup", error) }
+        }
     }
 
     /**

@@ -140,7 +140,7 @@ async function render() {
   const tab = h.split('/')[1];
   document.querySelectorAll('#tabs a').forEach((a) => {
     const activeTab = tab === 'title' ? (window.titleSource || 'search')
-      : tab === 'calendar' ? 'home' : tab === 'setup' ? 'library' : ['sources', 'about', 'ai'].includes(tab) ? 'settings' : tab === 'activity' ? 'downloads' : tab;
+      : tab === 'calendar' ? 'home' : tab === 'setup' ? 'library' : ['sources', 'about', 'ai', 'diagnostics'].includes(tab) ? 'settings' : tab === 'activity' ? 'downloads' : tab;
     a.classList.toggle('on', a.dataset.tab === activeTab);
     if (a.dataset.tab === activeTab) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -1662,6 +1662,7 @@ function drawSettings() {
   else body = [
     group(t('SETTINGS_ABOUT'), [
       link('#/about', t('SETTINGS_ABOUT_APP'), t('SETTINGS_ABOUT_DESC')),
+      link('#/diagnostics', 'Error log', 'Review recent errors on this device.'),
       APP ? `<button class="r setting-action" id="check-update"><span class="grow"><b>${t('SETTINGS_CHECK_UPDATES')}</b><small>${t('SETTINGS_CHECK_UPDATES_DESC')}</small></span>${ICON.chev}</button>` : '',
       APP ? `<label class="r setting-select"><span class="grow"><b>GitHub token for updates</b><small>Only needed while the Nemesis Player repository is private: a fine-grained token with read-only access to its contents. Stored on this device only; leave empty to remove.</small></span>
         <input id="update-token" type="password" autocomplete="off" aria-label="GitHub token for updates" placeholder="${s.hasUpdateToken ? 'Saved' : 'github_pat_…'}"></label>` : '',
@@ -1854,6 +1855,57 @@ route(/^\/about$/, async () => {
 });
 
 // ---------------------------------------------------------------- AI subtitles (tablet-side translation)
+const diagnosticDate = (ms) => new Date(ms).toLocaleString();
+function diagnosticDuration(ms) {
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)} s`;
+  return `${Math.floor(seconds / 60)} min ${Math.floor(seconds % 60)} s`;
+}
+
+route(/^\/ai\/history$/, async () => {
+  const runs = await api('/api/ai/history');
+  if (location.hash !== '#/ai/history') return;
+  const providers = [['local', 'Local'], ['cloud', 'Cloud']];
+  const totals = providers.map(([key, label]) => {
+    const active = runs.filter(run => run[key].attempts > 0);
+    const cues = active.reduce((sum, run) => sum + run[key].cues, 0);
+    const ms = active.reduce((sum, run) => sum + run[key].ms, 0);
+    return `<div class="r" tabindex="0"><span class="grow"><b>${label}</b><small>${active.length} ${active.length === 1 ? 'run' : 'runs'} · ${cues} cues · ${diagnosticDuration(ms)} request time</small></span></div>`;
+  }).join('');
+  const recent = runs.map(run => {
+    const usage = providers.filter(([key]) => run[key].attempts).map(([key, label]) => {
+      const { cues, ms, attempts } = run[key];
+      return `<small>${label} · ${cues} cues · ${diagnosticDuration(ms)} request time · ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'}</small>`;
+    }).join('');
+    return `<div class="r" tabindex="0"><span class="grow"><b>${esc(diagnosticDate(run.date))}</b>
+      <small>${esc(run.status)} · ${run.cues} source cues · ${diagnosticDuration(run.ms)} elapsed</small>
+      ${usage || '<small>No provider reached</small>'}</span></div>`;
+  }).join('');
+  $('#app').innerHTML = `${pageHeader('Translation history', { back: '#/ai' })}<div class="page">
+    ${runs.length ? `<h2 class="section-title">Provider totals</h2><div class="set">${totals}</div>
+      <p class="muted small">Totals cover up to 100 recent runs. A run can use both providers. Request times add together parallel attempts.</p>
+      <h2 class="section-title">Recent runs</h2><div class="set">${recent}</div>`
+    : '<p class="muted">New subtitle translations will appear here after they finish.</p>'}
+  </div>`;
+});
+
+route(/^\/diagnostics$/, async () => {
+  const entries = await api('/api/diagnostics/errors');
+  if (location.hash !== '#/diagnostics') return;
+  const rows = entries.map(entry => {
+    const metadata = [diagnosticDate(entry.date), `v${entry.version}`, entry.type,
+      entry.code == null ? '' : `Code ${entry.code}`].filter(Boolean).map(esc).join(' · ');
+    const description = `<span class="grow"><b>${esc(entry.event)}</b><small>${metadata}</small></span>`;
+    return entry.frames?.length
+      ? `<details class="diagnostic-entry"><summary class="r">${description}${ICON.chev}</summary><pre>${esc(entry.frames.join('\n'))}</pre></details>`
+      : `<div class="r" tabindex="0">${description}</div>`;
+  }).join('');
+  $('#app').innerHTML = `${pageHeader('Error log', { back: '#/settings' })}<div class="page">
+    <p class="muted">${entries.length ? 'Showing up to 200 recent errors on this device.' : 'No errors recorded yet.'}</p>
+    ${rows ? `<div class="set">${rows}</div>` : ''}
+  </div>`;
+});
+
 route(/^\/ai$/, async () => {
   let c = await api('/api/ai/config');
   if (location.hash !== '#/ai') return;
@@ -1869,6 +1921,7 @@ route(/^\/ai$/, async () => {
   const draw = () => {
   const restore = navigation.remember($('#app'));
     $('#app').innerHTML = `${pageHeader('AI subtitles', { back: '#/settings' })}<div class="page">
+      <div class="set"><a class="r" href="#/ai/history"><span class="grow"><b>Translation history</b><small>Local and cloud timings and recent runs.</small></span>${ICON.chev}</a></div>
       <div class="section-title">When to translate</div>
       <div class="set">${modes.map(([k, t, d]) => `<button class="r" data-mode="${k}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${mode === k ? 'on' : ''}"></span></button>`).join('')}</div>
       <div class="section-title">Local model</div>

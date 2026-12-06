@@ -397,6 +397,10 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 body, body.app { padding: 0; min-height: 100vh; }
 body { background: radial-gradient(ellipse at 90% 0%, #292139 0, transparent 40rem), var(--bg); }
 body.menu-open { overflow: hidden; }
+.diagnostic-entry summary { cursor: pointer; list-style: none; }
+.diagnostic-entry summary::-webkit-details-marker { display: none; }
+.diagnostic-entry[open] summary svg { transform: rotate(90deg); }
+.diagnostic-entry pre { margin: 0; padding: 0 16px 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
 #navigation {
   position: fixed; z-index: 32; left: 0; top: 0;
@@ -494,7 +498,7 @@ body.playing #navigation { display: none; }
 .scroller { scroll-snap-type: x proximity; gap: 12px; }
 #sheet { border-color: #554965; box-shadow: 0 20px 60px #08060eb0; }
 #sheet .opt svg { color: var(--accent); }
-:is(button,a,select,textarea,input,summary,video):focus-visible, .tv :focus-visible {
+:is(button,a,select,textarea,input,summary,video,.r[tabindex]):focus-visible, .tv :focus-visible {
   outline: 3px solid var(--focus); outline-offset: 2px; scroll-margin-block: 80px 12px;
 }
 #tabs a:focus-visible, .set .r:focus-visible, #sheet .opt:focus-visible {

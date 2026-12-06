@@ -8,8 +8,10 @@ const navigation = (() => {
   const shade = document.querySelector('#menu-shade');
   const sheet = document.querySelector('#sheet');
   const links = [...drawer.querySelectorAll('a')];
-  const selector = 'a[href],button,input,select,textarea,summary,video[controls]';
+  const selector = 'a[href],button,input,select,textarea,summary,video[controls],[tabindex]';
   let returnTo = null;
+  let verticalFocus = null;
+  let column = null;
 
   function controls(scope) {
     return [...scope.querySelectorAll(selector)].filter(el =>
@@ -20,6 +22,40 @@ const navigation = (() => {
     if (!el) return;
     el.focus({ preventScroll: true });
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function moveVertically(current, list, key) {
+    const from = current.getBoundingClientRect();
+    if (verticalFocus !== current) column = (from.left + from.right) / 2;
+    const down = key === 'ArrowDown';
+    const candidates = list.flatMap(el => {
+      if (el === current) return [];
+      const rect = el.getBoundingClientRect();
+      const gap = down ? rect.top - from.bottom : from.top - rect.bottom;
+      if (gap < -2) return [];
+      const strip = el.closest('.scroller,.chips');
+      const bounds = strip?.getBoundingClientRect();
+      const left = bounds ? Math.max(rect.left, bounds.left) : rect.left;
+      const right = bounds ? Math.min(rect.right, bounds.right) : rect.right;
+      if (right <= left) return [];
+      return [{ el, rect, gap, left, right }];
+    });
+    const first = candidates.reduce((nearest, item) => !nearest || item.gap < nearest.gap ? item : nearest, null);
+    if (!first) return null;
+
+    // Choose the next row by height before considering horizontal alignment.
+    // Preserve the starting column through short rows so a later row can restore it.
+    let best = first, bestDistance = Infinity, bestCenter = Infinity;
+    for (const item of candidates) {
+      const overlap = Math.min(first.rect.bottom, item.rect.bottom) - Math.max(first.rect.top, item.rect.top);
+      if (overlap <= Math.min(first.rect.height, item.rect.height) / 2) continue;
+      const distance = Math.max(0, item.left - column, column - item.right);
+      const center = Math.abs((item.left + item.right) / 2 - column);
+      if (distance < bestDistance || (distance === bestDistance && center < bestCenter)) {
+        best = item; bestDistance = distance; bestCenter = center;
+      }
+    }
+    return best.el;
   }
 
   function open() {
@@ -33,7 +69,7 @@ const navigation = (() => {
     shell.setAttribute('aria-modal', 'true');
     shade.hidden = false;
     app.inert = true;
-    focus(drawer.querySelector('[aria-current]') || links[0]);
+    focus(links.includes(document.activeElement) ? document.activeElement : drawer.querySelector('[aria-current]') || links[0]);
   }
 
   function close(target = returnTo?.isConnected ? returnTo : toggle) {
@@ -103,29 +139,24 @@ const navigation = (() => {
     return el.matches('textarea') && (key === 'ArrowUp' ? el.selectionStart > 0 : el.selectionEnd < el.value.length);
   }
 
-  function adjacent(current, list, key) {
+  function moveSideways(current, list, key) {
     const from = current.getBoundingClientRect();
-    const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
-    const forward = key === 'ArrowRight' || key === 'ArrowDown';
-    const start = horizontal ? 'left' : 'top', end = horizontal ? 'right' : 'bottom';
-    const near = horizontal ? 'top' : 'left', far = horizontal ? 'bottom' : 'right';
+    const forward = key === 'ArrowRight';
     let best = null, lowest = Infinity;
     for (const el of list) {
       if (el === current) continue;
       const r = el.getBoundingClientRect();
-      const distance = forward ? r[start] - from[end] : from[start] - r[end];
+      const distance = forward ? r.left - from.right : from.left - r.right;
       if (distance < -2) continue;
-      const overlap = Math.min(r[far], from[far]) - Math.max(r[near], from[near]);
-      // Moving sideways stays in the same row; vertical movement can also
-      // reach staggered controls in a settings grid or a wrapped action group.
-      if (horizontal && overlap <= 0) continue;
+      const overlap = Math.min(r.bottom, from.bottom) - Math.max(r.top, from.top);
+      if (overlap <= 0) continue;
       const strip = el.closest('.scroller,.chips');
-      if (strip && (!horizontal || !strip.contains(current))) {
+      if (strip && !strip.contains(current)) {
         const bounds = strip.getBoundingClientRect();
         if (r.right <= bounds.left || r.left >= bounds.right) continue;
       }
-      const alignment = Math.abs((r[near] + r[far] - from[near] - from[far]) / 2);
-      const score = Math.max(0, distance) + (overlap > 0 ? alignment * 0.25 : 3 * alignment);
+      const alignment = Math.abs((r.top + r.bottom - from.top - from.bottom) / 2);
+      const score = Math.max(0, distance) + alignment * 0.25;
       if (score < lowest) { best = el; lowest = score; }
     }
     return best;
@@ -148,7 +179,9 @@ const navigation = (() => {
         const target = returnTo?.isConnected ? returnTo : null;
         close(null);
         focus(target || controls(app)[0] || toggle);
-      } else if (key === 'ArrowLeft' || (current === toggle && shade.hidden)) {
+      } else if (key === 'ArrowLeft') {
+        open();
+      } else if (current === toggle && shade.hidden && !controls(drawer).length) {
         open();
       } else {
         const items = controls(shell);
@@ -158,7 +191,9 @@ const navigation = (() => {
     }
     const list = controls(sheet.hidden ? app : sheet);
     if (!list.includes(current)) { focus(list[0] || toggle); return; }
-    const next = adjacent(current, list, key);
+    const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+    const next = vertical ? moveVertically(current, list, key) : moveSideways(current, list, key);
+    verticalFocus = vertical ? next : null;
     if (next) focus(next);
     else if (key === 'ArrowLeft' && sheet.hidden && !document.body.classList.contains('playing')) open();
     else if (key === 'ArrowUp' && sheet.hidden && !document.body.classList.contains('playing')) focus(toggle);

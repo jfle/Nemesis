@@ -286,6 +286,7 @@ class VlcPlayerActivity : AppCompatActivity() {
                         else finish()
                     }
                     MediaPlayer.Event.EncounteredError -> {
+                        Core.diagnostics.error("VLC playback")
                         val position = lastPosition.takeIf { it > 0 } ?: resume.takeIf { it > 0 }
                         if (onlineKey == null && PlaybackLauncher.fallback(this, "vlc", id, null, position)) Unit
                         else if (onlineKey == null) AlertDialog.Builder(this).setTitle(el("VLC couldn't play this video"))
@@ -299,12 +300,14 @@ class VlcPlayerActivity : AppCompatActivity() {
             controller.play()
             handler.post(ticker)
             introCtl.load(id)
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            Core.diagnostics.error("VLC startup", e)
             if (!PlaybackLauncher.fallback(this, "vlc", id, key, resume)) {
                 Toast.makeText(this, el("VLC could not start. Try Media3."), Toast.LENGTH_LONG).show()
                 finish()
             }
-        } catch (_: LinkageError) {
+        } catch (e: LinkageError) {
+            Core.diagnostics.error("VLC unavailable", e)
             if (!PlaybackLauncher.fallback(this, "vlc", id, key, resume)) {
                 Toast.makeText(this, el("VLC is unavailable on this device. Try Media3."), Toast.LENGTH_LONG).show()
                 finish()

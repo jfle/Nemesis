@@ -267,7 +267,11 @@ class Downloader(
             syncJob(job, final)
             runCatching { if (job.j.getString("type") == "series") onDownloaded?.invoke(job.stremioId) }
         } catch (e: Exception) {
-            if (job.status == "downloading") { job.status = "error"; job.j.put("error", e.message ?: "error") }
+            if (job.status == "downloading") {
+                Core.diagnostics.error("Download failed", e, (e as? HttpException)?.status)
+                job.status = "error"
+                job.j.put("error", e.message ?: "error")
+            }
         } finally {
             job.call = null
             if (job.status == "canceled") finishCancel(job)
@@ -358,6 +362,7 @@ class Downloader(
                 val st = (e as? HttpException)?.status
                 val hard = st != null && st in 400..499 && st !in listOf(408, 425, 429)
                 if (e is Fatal || (hard && attempts >= 2) || attempts >= max) {
+                    Core.diagnostics.error("Download transfer failed", e, st)
                     job.status = "error"
                     job.j.put("error", if (hard && st in listOf(403, 404, 410)) "${e.message} — the link probably expired. Choose the stream again." else e.message)
                     return false
