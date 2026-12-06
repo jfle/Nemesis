@@ -39,6 +39,8 @@ internal class OnlineSubtitlePicker(
     private var dialog: AlertDialog? = null
     private var automatic: kotlinx.coroutines.Job? = null
     private var lastTranslation: Subtitles.OnlineTrack? = null
+    // Built-in players supply their live position. External players receive a complete file.
+    var playbackPosition: (() -> Long)? = null
 
     fun cancelAutomatic() { automatic?.cancel(); automatic = null }
 
@@ -77,15 +79,21 @@ internal class OnlineSubtitlePicker(
                     android.widget.Toast.makeText(activity,
                         tr("Translating subtitles…", "Μετάφραση υποτίτλων…"), android.widget.Toast.LENGTH_SHORT).show()
                 }
-                val file = runCatching { downloadTrack(track, verifiedOnly = verifiedOnly, durationMs = durationMs) }
+                val loaded = runCatching {
+                    if (track.ai && playbackPosition != null) {
+                        translateDuringPlayback(track, durationMs = durationMs, select = select)
+                    } else {
+                        val file = downloadTrack(track, verifiedOnly = verifiedOnly, durationMs = durationMs)
+                        if (!isActive) return@launch
+                        remember(track, file)
+                        select(file, track)
+                    }
+                }
                     .onFailure { error ->
                         if (error is CancellationException) throw error
                         android.util.Log.i("NemesisSubtitles", "Automatic subtitle attempt failed (language=${track.lang}, rank=${track.rank}, error=${error.javaClass.simpleName})")
-                    }.getOrNull() ?: continue
-                if (!isActive) return@launch
-                files[track] = file
-                if (track.ai) lastTranslation = track
-                select(file, track)
+                    }
+                if (loaded.isFailure) continue
                 android.util.Log.i("NemesisSubtitles", "Automatic subtitle selected (language=${track.lang}, translated=${track.ai})")
                 return@launch
             }
@@ -162,7 +170,7 @@ internal class OnlineSubtitlePicker(
         if (existing == null) { load(track, select); return }
         dialog = AlertDialog.Builder(activity).setTitle(el("AI translation"))
             .setItems(elAll(arrayOf("Use saved translation", "Translate again"))) { _, choice ->
-                if (choice == 0) { lastTranslation = track; select(existing, track) }
+                if (choice == 0) { cancelAutomatic(); lastTranslation = track; select(existing, track) }
                 else load(track, select, fresh = true)
             }.setNegativeButton(el("Close"), null).show()
     }
@@ -177,17 +185,23 @@ internal class OnlineSubtitlePicker(
         val lang = subtitleLanguage(track.lang)
         val loading = busy(if (track.ai) tr("Translating to $lang…", "Μετάφραση σε $lang…") else "Loading $lang subtitles…")
         val job = scope.launch {
-            // Keep the worker responsible for its temporary file if the dialog or player closed.
             val loaded = runCatching {
-                downloadTrack(track, fresh = fresh)
+                if (track.ai && playbackPosition != null) {
+                    translateDuringPlayback(track, fresh) { file, version ->
+                        if (!version.translationUpdate) loading.dismiss()
+                        select(file, version)
+                    }
+                } else {
+                    val file = downloadTrack(track, fresh = fresh)
+                    if (!isActive || dialog !== loading) return@launch
+                    loading.dismiss()
+                    remember(track, file)
+                    select(file, track)
+                }
             }
-            if (!isActive || dialog !== loading) return@launch
-            loading.dismiss()
-            loaded.onSuccess {
-                files.put(track, it)?.takeIf { old -> downloaded == null && old != it }?.let(retiredFiles::add)
-                if (track.ai) lastTranslation = track
-                select(it, track)
-            }.onFailure { error ->
+            loaded.onFailure { error ->
+                if (!isActive || dialog !== loading) return@launch
+                loading.dismiss()
                 val text = error.cause?.message ?: (error as? IllegalArgumentException)?.message ?: "Couldn’t load that subtitle. Try another track."
                 dialog = AlertDialog.Builder(activity).setTitle(el("Subtitle unavailable")).setMessage(text)
                     .setPositiveButton(el("Try again")) { _, _ -> load(track, select, fresh) }
@@ -197,11 +211,77 @@ internal class OnlineSubtitlePicker(
                     }.setNegativeButton(el("Close"), null).show()
             }
         }
+        automatic = job
         loading.setOnCancelListener { job.cancel() }
         loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { job.cancel(); loading.dismiss() }
     }
 
     private val retiredFiles = mutableListOf<File>()
+
+    private fun remember(track: Subtitles.OnlineTrack, file: File) {
+        files.put(track, file)?.takeIf { it != file && it.parentFile == cache }?.let(retiredFiles::add)
+        if (track.ai) lastTranslation = track
+    }
+
+    private suspend fun translateDuringPlayback(
+        track: Subtitles.OnlineTrack, fresh: Boolean = false, durationMs: Long = 0,
+        select: (File, Subtitles.OnlineTrack) -> Unit,
+    ) {
+        val source = runInterruptible(Dispatchers.IO) { Core.subs.onlineTranslationSource(track, durationMs) }
+        val cached = if (fresh) null else withContext(Dispatchers.IO) { Core.ai.cachedOnline(source, track.lang) }
+        if (cached != null) {
+            val file = saveTranslationVersion(track, cached, finished = true)
+            remember(track, file)
+            select(file, track)
+            return
+        }
+        val position = playbackPosition?.invoke()?.coerceIn(0L, source.maxOf { it.end }) ?: 0L
+        val first = source.indexOfFirst { it.end > position - 8_000 }.coerceAtLeast(0)
+        val start = maxOf(position, source[first].start)
+        val end = source.indexOfFirst { it.start >= start + 180_000 }.takeIf { it > first } ?: source.size
+        val nextEnd = source.indexOfFirst { it.start >= start + 720_000 }.takeIf { it >= end } ?: source.size
+        // Extend the playable window first, then fill the end and any scenes before the resume position.
+        val passes = listOf((first until end).toList(), (end until nextEnd).toList(),
+            (nextEnd until source.size).toList() + (0 until first)).filter { it.isNotEmpty() }
+        val translated = arrayOfNulls<Cue>(source.size)
+        for ((pass, indices) in passes.withIndex()) {
+            try {
+                val cues = runInterruptible(Dispatchers.IO) {
+                    Core.ai.translateOnline(indices.map(source::get), track.lang, fresh)
+                }
+                indices.zip(cues).forEach { (index, cue) -> translated[index] = cue }
+                val finished = pass == passes.lastIndex
+                val visible = translated.filterNotNull()
+                val file = saveTranslationVersion(track, visible, finished)
+                if (finished) {
+                    remember(track, file)
+                    withContext(Dispatchers.IO) { Core.ai.cacheOnline(source, track.lang, visible) }
+                } else retiredFiles.add(file)
+                lastTranslation = track
+                select(file, track.copy(translationUpdate = pass > 0))
+                android.util.Log.i("NemesisSubtitles", "Attached translated subtitles: ${visible.size}/${source.size} cues")
+            } catch (error: Exception) {
+                if (error is CancellationException || pass == 0) throw error
+                android.util.Log.w("NemesisSubtitles", "Background subtitle translation stopped (${error.javaClass.simpleName})")
+                android.widget.Toast.makeText(activity,
+                    tr("Translation stopped. The translated part is still available.", "Η μετάφραση σταμάτησε. Το μεταφρασμένο μέρος παραμένει διαθέσιμο."),
+                    android.widget.Toast.LENGTH_LONG).show()
+                return
+            }
+        }
+    }
+
+    private suspend fun saveTranslationVersion(track: Subtitles.OnlineTrack, cues: List<Cue>, finished: Boolean): File =
+        withContext(Dispatchers.IO) {
+            val preview = Core.subs.writeOnlineTrack(cues, track.lang, cache)
+            if (!finished || downloaded == null) return@withContext preview
+            try {
+                require(downloaded.length() == videoLength && downloaded.lastModified() == videoModified) {
+                    "This download changed. Open it again."
+                }
+                Core.subs.saveTrackForDownload(downloaded, track, preview)
+            } finally { preview.delete() }
+        }
 
     private suspend fun downloadTrack(track: Subtitles.OnlineTrack, verifiedOnly: Boolean = false, fresh: Boolean = false,
                                       durationMs: Long = 0): File = withContext(Dispatchers.IO) {

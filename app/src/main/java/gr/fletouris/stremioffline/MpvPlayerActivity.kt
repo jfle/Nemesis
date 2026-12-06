@@ -155,6 +155,7 @@ class MpvPlayerActivity : AppCompatActivity() {
             return
         }
         onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) } ?: local?.let { OnlineSubtitlePicker(this, id, it) }
+        onlineSubtitles?.playbackPosition = { lastPosition }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -558,13 +559,19 @@ class MpvPlayerActivity : AppCompatActivity() {
             pendingSubtitle = file to track
             return
         }
-        val existing = trackList().firstOrNull { it.type == "sub" && it.file == file }
+        val tracks = trackList()
+        val previous = selectedAddonSubtitle
+        val superseded = tracks.firstOrNull {
+            track.translationUpdate && previous != null && previous != file && it.type == "sub" && it.file == previous
+        }
+        val existing = tracks.firstOrNull { it.type == "sub" && it.file == file }
         if (existing != null) m.setPropertyInt("sid", existing.id)
         else m.command(arrayOf("sub-add", file.absolutePath, "select", "${subtitleLanguage(track.lang)} · ${el(track.source)}", track.lang))
+        superseded?.let { m.command(arrayOf("sub-remove", it.id.toString())) }
         selectedAddonSubtitle = file
         selectedAddonLanguage = track.lang
         subSync.watch(file)
-        if (manual) Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
+        if (manual && !track.translationUpdate) Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
     }
 
     private val hideChrome = Runnable { if (::chrome.isInitialized) { currentFocus?.clearFocus(); chrome.visibility = android.view.View.GONE; header.visibility = android.view.View.GONE; liftSubtitles(false) } }

@@ -28,7 +28,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
 
     data class OnlineTrack(
         val match: Match, val source: String, val rank: Int, val reference: Match? = null, val ai: Boolean = false,
-        val localSource: File? = null, val embeddedTrack: Int? = null,
+        val localSource: File? = null, val embeddedTrack: Int? = null, val translationUpdate: Boolean = false,
     ) {
         val lang get() = match.lang
         fun sourceLabel(): String? = reference?.takeIf { ai }?.let {
@@ -148,24 +148,29 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         return (embedded + sidecars).sortedBy { sourceLanguageRank(it.reference?.lang.orEmpty()) }
     }
 
+    private fun checkLength(cues: List<Cue>, match: Match, durationMs: Long): List<Cue> {
+        if (durationMs <= 0 || match.hash) return cues
+        val fit = SyncEngine.durationOnly(cues, durationMs)
+        require(fit.status != "rejected") { "This subtitle does not match the video length." }
+        return if (fit.changes) fit.apply(cues) else cues
+    }
+
+    internal fun onlineTranslationSource(track: OnlineTrack, durationMs: Long): List<Cue> {
+        val ref = requireNotNull(track.reference)
+        val source = track.localSource
+        val raw = if (source == null) usableCues(ref, 5)
+            else if (track.embeddedTrack != null) Mkv.read(source)?.textTracks?.firstOrNull { it.number == track.embeddedTrack }?.cues
+            else source.inputStream().use(::readBounded).let { SubText.parse(decode(it, ref.lang).first) }
+        val cues = raw?.takeIf { it.size >= 5 && SubText.translationProgress(it) == null }
+            ?: throw IllegalArgumentException("The source subtitle could not be loaded.")
+        return checkLength(cues, ref, durationMs)
+    }
+
     fun saveOnlineTrack(track: OnlineTrack, dir: File, verifiedOnly: Boolean = false, fresh: Boolean = false,
                         durationMs: Long = 0): File {
-        fun checkLength(cues: List<Cue>, match: Match): List<Cue> {
-            if (durationMs <= 0 || match.hash) return cues
-            val fit = SyncEngine.durationOnly(cues, durationMs)
-            require(fit.status != "rejected") { "This subtitle does not match the video length." }
-            return if (fit.changes) fit.apply(cues) else cues
-        }
         var cues: List<Cue>
         if (track.ai) {
-            val ref = requireNotNull(track.reference)
-            val source = track.localSource
-            val raw = if (source == null) usableCues(ref, 5)
-                else if (track.embeddedTrack != null) Mkv.read(source)?.textTracks?.firstOrNull { it.number == track.embeddedTrack }?.cues
-                else source.inputStream().use(::readBounded).let { SubText.parse(decode(it, ref.lang).first) }
-            cues = raw?.takeIf { it.size >= 5 && SubText.translationProgress(it) == null }
-                ?: throw IllegalArgumentException("The source subtitle could not be loaded.")
-            cues = Core.ai.translateOnline(checkLength(cues, ref), track.lang, fresh)
+            cues = Core.ai.translateOnline(onlineTranslationSource(track, durationMs), track.lang, fresh)
         } else {
             cues = usableCues(track.match) ?: throw IllegalArgumentException("This subtitle could not be loaded.")
             if (!track.match.verified && track.reference != null) {
@@ -177,10 +182,14 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                 if (fit?.changes == true && fit.conf >= 0.5) cues = fit.apply(cues)
                 else if (verifiedOnly && fit?.status != "ok") throw IllegalArgumentException("The subtitle could not be synchronized.")
             } else if (verifiedOnly && !track.match.verified) throw IllegalArgumentException("The subtitle timing could not be verified.")
-            cues = checkLength(cues, track.match)
+            cues = checkLength(cues, track.match, durationMs)
         }
+        return writeOnlineTrack(cues, track.lang, dir)
+    }
+
+    internal fun writeOnlineTrack(cues: List<Cue>, language: String, dir: File): File {
         check(dir.isDirectory || dir.mkdirs()) { "Couldn't open the subtitle cache." }
-        val target = File.createTempFile("online-${track.lang}-", ".srt", dir)
+        val target = File.createTempFile("online-$language-", ".srt", dir)
         try {
             target.writeText(SubText.toSrt(cues), Charsets.UTF_8)
             return target

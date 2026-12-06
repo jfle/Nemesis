@@ -27,31 +27,47 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
         return result.cues
     }
 
+    private fun translationKey(cues: List<Cue>, code: String): String {
+        val transcript = org.json.JSONArray(cues.map { it.text }).toString()
+        return OnlinePlayback.sourceKey("dialogue-v1:$code:$transcript")
+    }
+
+    internal fun cachedOnline(cues: List<Cue>, code: String): List<Cue>? {
+        val expiry = System.currentTimeMillis() - 30L * 86_400_000
+        val originalKey = OnlinePlayback.sourceKey("$code:\n${SubText.toSrt(cues)}")
+        return listOf(translationKey(cues, code), originalKey).firstNotNullOfOrNull { key ->
+            val file = File(cache, "$key.srt")
+            if (!file.isFile || file.lastModified() < expiry) return@firstNotNullOfOrNull null
+            runCatching { SubText.parse(file.readText()) }.getOrNull()
+                ?.takeIf { it.size == cues.size }
+                ?.let { saved -> cues.zip(saved) { original, translated -> original.copy(text = translated.text) } }
+        }
+    }
+
+    internal fun cacheOnline(cues: List<Cue>, code: String, translated: List<Cue>) {
+        runCatching {
+            cache.mkdirs()
+            val expiry = System.currentTimeMillis() - 30L * 86_400_000
+            cache.listFiles()?.filter { it.extension == "srt" && it.lastModified() < expiry }?.forEach { it.delete() }
+            U.writeAtomic(File(cache, "${translationKey(cues, code)}.srt"), SubText.toSrt(translated))
+        }.onFailure { translator.diagnostics?.error("Translation cache write", it) }
+    }
+
     private fun translateCached(cues: List<Cue>, code: String, fresh: Boolean = false,
                                 progress: (Int, Int) -> Unit = { _, _ -> }): Translation {
         val language = AiKinds.languages[code] ?: throw IllegalArgumentException("This subtitle language is unavailable.")
-        val transcript = org.json.JSONArray(cues.map { it.text }).toString()
-        val key = OnlinePlayback.sourceKey("dialogue-v1:$code:$transcript")
-        val originalKey = OnlinePlayback.sourceKey("$code:\n${SubText.toSrt(cues)}")
-        val file = File(cache, "$key.srt")
-        val expiry = System.currentTimeMillis() - 30L * 86_400_000
+        val key = translationKey(cues, code)
         var mine = false
         val task = translations.computeIfAbsent(key) {
             mine = true
             FutureTask {
-                val cached = if (fresh) null else listOf(file, File(cache, "$originalKey.srt")).firstNotNullOfOrNull {
-                    it.takeIf { candidate -> candidate.isFile && candidate.lastModified() >= expiry }
-                        ?.let { candidate -> runCatching { SubText.parse(candidate.readText()) }.getOrNull() }
-                        ?.takeIf { saved -> saved.size == cues.size }
-                }
-                cached?.let { Translation(it, "cached translation") } ?: translator.translate(cues, language, progress = progress).let { translated ->
+                val cached = if (fresh) null else cachedOnline(cues, code)
+                val caller = Thread.currentThread()
+                cached?.let { Translation(it, "cached translation") } ?: translator.translate(cues, language,
+                    cancelled = { caller.isInterrupted }, progress = progress).let { translated ->
                     if (translated.failed != 0) throw IllegalArgumentException(incomplete(translated.failed, cues.size) +
                         (translated.lastError?.let { " · ${it.take(140)}" } ?: ""))
-                    runCatching {
-                        cache.mkdirs()
-                        cache.listFiles()?.filter { it.extension == "srt" && it.lastModified() < expiry }?.forEach { it.delete() }
-                        U.writeAtomic(file, SubText.toSrt(translated.cues))
-                    }
+                    cacheOnline(cues, code, translated.cues)
                     Translation(translated.cues, translated.used.entries.sortedByDescending { it.value }.joinToString(", ") { it.key })
                 }
             }

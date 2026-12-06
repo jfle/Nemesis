@@ -317,6 +317,7 @@ class PlayerActivity : AppCompatActivity() {
         nextIcon.visibility = if (nextId != null || candidate != null && OnlinePlayback.isEpisode(id)) View.VISIBLE else View.GONE
         this.local = local
         onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) } ?: local?.let { OnlineSubtitlePicker(this, id, it) }
+        onlineSubtitles?.playbackPosition = { player?.currentPosition ?: 0L }
         addonSubtitle = null
         addonSubtitleLabel = null
         addonSubtitleLanguage = null
@@ -509,13 +510,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun selectAddonSubtitle(file: java.io.File, track: Subtitles.OnlineTrack) {
-        if (streamKey == null) {
+        if (streamKey == null && file.parentFile == local?.video?.parentFile && !track.translationUpdate) {
             runCatching { Core.library.find(id) }.getOrNull()?.let { local = it }
             subOffset = 0
             applyChoice(file.name)
             return
         }
-        if (addonSubtitle != file) subOffset = 0
+        if (addonSubtitle != file && !track.translationUpdate) subOffset = 0
         addonSubtitle = file
         addonSubtitleLanguage = track.lang
         addonSubtitleLabel = "${AudioLanguages.display(track.lang)} · ${track.source}"
@@ -601,7 +602,7 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun savePref() { if (streamKey != null) return; val cur = id; val c = subChoice; val o = subOffset; Thread { runCatching { Core.progress.setSubPref(cur, c, o) } }.start() }
+    private fun savePref() { if (streamKey != null || subChoice == "addon") return; val cur = id; val c = subChoice; val o = subOffset; Thread { runCatching { Core.progress.setSubPref(cur, c, o) } }.start() }
 
     private fun builtinTextTracks() = player?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_TEXT }
         .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
@@ -679,7 +680,7 @@ class PlayerActivity : AppCompatActivity() {
             dialog.dismiss()
             picker.show { file, track ->
                 selectAddonSubtitle(file, track)
-                Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
+                if (!track.translationUpdate) Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
             }
         }, 0)
         dialog.show()

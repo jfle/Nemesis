@@ -102,6 +102,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         }
 
         onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) } ?: local?.let { OnlineSubtitlePicker(this, id, it) }
+        onlineSubtitles?.playbackPosition = { lastPosition }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -393,7 +394,8 @@ class VlcPlayerActivity : AppCompatActivity() {
                         attachSubtitleFile(current, sub.file, sub.lang, true)
                     })
                 }
-                for (track in choices.filter { it.id >= 0 && it.id !in attachedSubtitles.filterKeys { file -> saved.any { it.file == file } }.values }) {
+                for (track in choices.filter { it.id >= 0 && (it.id !in supersededSubtitleIds || it.id == current.spuTrack) &&
+                    it.id !in attachedSubtitles.filterKeys { file -> saved.any { it.file == file } }.values }) {
                     add((if (track.id == current.spuTrack) "✓ ${track.name}" else track.name) to { selectNativeSubtitle(current, track.id) })
                 }
                 add("Off" to { selectNativeSubtitle(current, -1) })
@@ -422,13 +424,16 @@ class VlcPlayerActivity : AppCompatActivity() {
     }
 
     private val attachedLanguages = mutableMapOf<File, String>()
+    private val supersededSubtitleIds = mutableSetOf<Int>()
 
     private fun attachSubtitle(current: MediaPlayer, file: java.io.File, track: Subtitles.OnlineTrack, manual: Boolean) {
         if (!playbackReady && !manual) {
             pendingSubtitle = file to track
             return
         }
-        attachSubtitleFile(current, file, track.lang, manual)
+        val previous = current.spuTrack
+        attachSubtitleFile(current, file, track.lang, manual && !track.translationUpdate)
+        if (track.translationUpdate && selectedAddonSubtitle == file && previous >= 0) supersededSubtitleIds.add(previous)
     }
 
     private fun attachSubtitleFile(current: MediaPlayer, file: File, lang: String, manual: Boolean) {
