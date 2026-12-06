@@ -1,11 +1,19 @@
 package gr.fletouris.stremioffline
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackSubtitleOptionsTest {
+    @Test fun automaticFallbackWaitsForPlaybackToReportDuration() = runBlocking {
+        var reads = 0
+        val duration = awaitSubtitleDuration({ if (++reads == 1) 0L else 120_000L }, timeoutMs = 1_000)
+        assertEquals(120_000L, duration)
+        assertEquals(0L, awaitSubtitleDuration({ 0L }, timeoutMs = 25))
+    }
+
     @Test fun automaticSelectionUsesConfiguredLanguageAndMatchOrder() {
         fun track(lang: String, rank: Int, ai: Boolean = false) =
             Subtitles.OnlineTrack(Subtitles.Match("https://example.test/$lang/$rank", lang, "", null, false, 0), "", rank, ai = ai)

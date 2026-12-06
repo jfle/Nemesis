@@ -6,6 +6,16 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.io.File
 
+internal suspend fun awaitSubtitleDuration(duration: () -> Long, timeoutMs: Long = 5_000): Long =
+    withTimeoutOrNull(timeoutMs) {
+        var length = duration()
+        while (length <= 0) {
+            delay(100)
+            length = duration()
+        }
+        length
+    } ?: 0L
+
 /** A playback-scoped picker. Subtitle files stay private and are removed when playback closes. */
 internal class OnlineSubtitlePicker(
     private val activity: AppCompatActivity,
@@ -36,16 +46,27 @@ internal class OnlineSubtitlePicker(
     fun selectPreferred(duration: () -> Long, embeddedLanguage: String? = null, select: (File, Subtitles.OnlineTrack) -> Unit) {
         cancelAutomatic()
         val languages = Core.cfg.subtitleLangs.takeWhile { it != embeddedLanguage }
+        android.util.Log.i("NemesisSubtitles", "Automatic subtitle preferences: ${languages.joinToString()}, embedded=${embeddedLanguage ?: "none"}")
         if (languages.isEmpty()) return
         automatic = scope.launch {
             val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream) } }.getOrNull()
                 ?: return@launch
             if (!isActive) return@launch
             result = found
-            for ((track, verifiedOnly) in Subtitles.automaticAttempts(found, languages, Core.ai.autoFallback())) {
+            val attempts = Subtitles.automaticAttempts(found, languages, Core.ai.autoFallback())
+            android.util.Log.i("NemesisSubtitles", "Automatic subtitle search returned ${attempts.size} attempts, lookupFailed=${found.failed}")
+            var waitedForDuration = false
+            for ((track, verifiedOnly) in attempts) {
                 if (!isActive) return@launch
-                val durationMs = duration()
-                if (!verifiedOnly && track.rank > 2 && durationMs <= 0) continue
+                var durationMs = duration()
+                if (!verifiedOnly && !track.match.verified && durationMs <= 0) {
+                    if (!waitedForDuration) {
+                        waitedForDuration = true
+                        durationMs = awaitSubtitleDuration(duration)
+                    }
+                    if (durationMs <= 0) continue
+                }
+                android.util.Log.i("NemesisSubtitles", "Automatic subtitle attempt (language=${track.lang}, rank=${track.rank}, durationMs=$durationMs)")
                 val file = runCatching { downloadTrack(track, verifiedOnly = verifiedOnly, durationMs = durationMs) }
                     .onFailure { error ->
                         if (error is CancellationException) throw error
