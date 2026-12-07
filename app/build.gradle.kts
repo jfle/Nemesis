@@ -35,6 +35,8 @@ dependencies {
     implementation("dev.jdtech.mpv:libmpv:1.0.0")
     implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
     implementation("androidx.media3:media3-exoplayer-dash:1.8.0")
+    // FFmpeg audio decoders (DTS, TrueHD, E-AC3, etc.) for streams the TV box can't decode itself. Keep in step with Media3.
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
     implementation("com.google.android.gms:play-services-cast-framework:22.3.1")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("eu.agno3.jcifs:jcifs-ng:2.1.10")

@@ -21,6 +21,7 @@ class Config(private val ctx: Context) {
     @Volatile var progressiveSeek = true
     @Volatile var playerFallback = true   // retry a failed stream in the next built-in player
     @Volatile var matchFrameRate = true   // switch the TV refresh rate to the video's frame rate
+    @Volatile var tunneling = true        // tunneled video on TVs: smoother 4K/HDR (Media3 only)
     @Volatile var passthrough = false     // send Dolby/DTS untouched to a soundbar or receiver
     @Volatile var progressSync = true
     @Volatile var autoUpdate = true
@@ -110,6 +111,7 @@ class Config(private val ctx: Context) {
         playerFallback = j.optBoolean("playerFallback", true)
         matchFrameRate = j.optBoolean("matchFrameRate", true)
         passthrough = j.optBoolean("passthrough", false)
+        tunneling = j.optBoolean("tunneling", true)
         progressSync = j.optBoolean("progressSync", j.optBoolean(U.LEGACY_PROGRESS_KEY, true))
         autoUpdate = j.optBoolean("autoUpdate", true)
         updateToken = j.str("updateToken")
@@ -185,7 +187,7 @@ class Config(private val ctx: Context) {
         put("safeAutoStreams", safeAutoStreams)
         put("seekSeconds", seekSeconds)
         put("progressiveSeek", progressiveSeek)
-        put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough)
+        put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough); put("tunneling", tunneling)
         put("progressSync", progressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired);
         put("uiLanguage", uiLanguage); put("uiZoom", uiZoom); put("showTitles", showTitles); put("blurUnwatched", blurUnwatched)
         put("autoplayNext", autoplayNext); put("nextPopup", nextPopup)
@@ -290,6 +292,7 @@ class Config(private val ctx: Context) {
         if (p.has("playerFallback")) playerFallback = p.optBoolean("playerFallback", playerFallback)
         if (p.has("matchFrameRate")) matchFrameRate = p.optBoolean("matchFrameRate", matchFrameRate)
         if (p.has("passthrough")) passthrough = p.optBoolean("passthrough", passthrough)
+        if (p.has("tunneling")) tunneling = p.optBoolean("tunneling", tunneling)
         if (p.has("progressSync")) progressSync = p.optBoolean("progressSync", progressSync)
         if (p.has("autoUpdate")) autoUpdate = p.optBoolean("autoUpdate", autoUpdate)
         if (p.has("updateToken")) updateToken = p.optString("updateToken").trim().takeIf { it.isNotEmpty() && it != "null" }

@@ -1799,6 +1799,7 @@ function drawSettings() {
       sel('player', t('SETTINGS_DEFAULT_PLAYER'), '', [['media3', t('PLAYER_MEDIA3')], ['mpv', t('PLAYER_MPV')], ['vlc', t('PLAYER_VLC')], ['external', t('PLAYER_EXTERNAL')]], s.player || 'media3'),
       sw('playerFallback', t('SETTINGS_FALLBACK'), t('SETTINGS_FALLBACK_DESC'), true),
       sw('matchFrameRate', t('SETTINGS_FRAME_RATE'), t('SETTINGS_FRAME_RATE_DESC'), true),
+      sw('tunneling', t('SETTINGS_TUNNELING'), t('SETTINGS_TUNNELING_DESC'), true),
     ]),
   ].join('');
   else if (settingsTab === 'streaming') body = [
@@ -1963,7 +1964,7 @@ function drawSettings() {
   document.querySelectorAll('[data-t]').forEach((b) => {
     b.onclick = async () => {
       const k = b.dataset.t;
-      const defaultOn = ['autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'progressSync', 'autoUpdate'].includes(k);
+      const defaultOn = ['autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'tunneling', 'progressSync', 'autoUpdate'].includes(k);
       const enabled = defaultOn ? LIB.settings[k] === false : !LIB.settings[k];
       try {
         await api('/api/config', { [k]: enabled });

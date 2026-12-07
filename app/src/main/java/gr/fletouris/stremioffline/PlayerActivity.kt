@@ -40,6 +40,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -56,6 +57,10 @@ class PlayerActivity : AppCompatActivity() {
     private var introAction: (() -> Unit)? = null
     private lateinit var titleView: TextView
     private val handler = Handler(Looper.getMainLooper())
+    private var trackSelector: DefaultTrackSelector? = null
+    private var tunneled = false
+    private var noPictureWatch: Runnable? = null
+    private var pictureShown = false
     private var id = ""
     private var streamKey: String? = null
     private var nextId: String? = null
@@ -250,9 +255,48 @@ class PlayerActivity : AppCompatActivity() {
         }.setNegativeButton(el("Close"), null).show()
     }
 
+    private fun isTelevision() =
+        (getSystemService(UI_MODE_SERVICE) as android.app.UiModeManager).currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+
+    private fun setTunneling(on: Boolean, why: String) {
+        val selector = trackSelector ?: return
+        if (tunneled == on) return
+        tunneled = on
+        android.util.Log.i("NemesisPlayer", "tunneling -> $on ($why)")
+        selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(on))
+    }
+
+    /**
+     * Stremio's rule: Media3 sometimes plays the sound but never shows a picture. Give it a few seconds;
+     * if tunneling is on, first retry without it, then hand the same stream and position to VLC.
+     */
+    private fun watchForPicture(pl: ExoPlayer, id: String, candidate: String?) {
+        if (!pl.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) return
+        val startedAt = pl.currentPosition
+        val check = object : Runnable {
+            override fun run() {
+                if (pictureShown || player !== pl || isFinishing) { noPictureWatch = null; return }
+                if (!pl.isPlaying || pl.currentPosition - startedAt < 2_000) { handler.postDelayed(this, 2_000); return }
+                Core.diagnostics.error("Media3 playback", IllegalStateException("audio without picture (tunneling=$tunneled)"), 0)
+                if (tunneled) {
+                    setTunneling(false, "no picture")
+                    handler.postDelayed(this, 6_000)
+                    return
+                }
+                noPictureWatch = null
+                if (!PlaybackLauncher.fallback(this@PlayerActivity, "media3", id, candidate, pl.currentPosition))
+                    Toast.makeText(this@PlayerActivity, el("No picture from this stream. Try VLC from the player menu."), Toast.LENGTH_LONG).show()
+            }
+        }
+        noPictureWatch = check
+        handler.postDelayed(check, 6_000)
+    }
+
     private fun applyPlaybackPreferences() {
         view.resizeMode = if (preferenceIndex("pictureFit", 0, 2) == 1) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-        player?.setPlaybackSpeed(playbackSpeeds[preferenceIndex("speed", 1, playbackSpeeds.size)])
+        val speed = playbackSpeeds[preferenceIndex("speed", 1, playbackSpeeds.size)]
+        if (speed != 1f && tunneled) setTunneling(false, "playback speed changed")
+        player?.setPlaybackSpeed(speed)
     }
 
     private fun audioDialog() {
@@ -346,7 +390,17 @@ class PlayerActivity : AppCompatActivity() {
                     .apply { if (!Core.cfg.passthrough) setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES) }
                     .build()
         }.setEnableDecoderFallback(true)
-        val builder = ExoPlayer.Builder(this, factory)
+            // Platform decoders first; FFmpeg takes over for audio the box cannot decode (DTS, TrueHD, ...).
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val selector = DefaultTrackSelector(this)
+        trackSelector = selector
+        pictureShown = false
+        noPictureWatch?.let(handler::removeCallbacks); noPictureWatch = null
+        tunneled = Core.cfg.tunneling && isTelevision() && !request.getBooleanExtra("noTunnel", false) &&
+            playbackSpeeds[preferenceIndex("speed", 1, playbackSpeeds.size)] == 1f
+        selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(tunneled))
+        android.util.Log.i("NemesisPlayer", "Media3 start: tunneling=$tunneled ffmpeg=on")
+        val builder = ExoPlayer.Builder(this, factory).setTrackSelector(selector)
             .setSeekBackIncrementMs(SeekControls.stepMs).setSeekForwardIncrementMs(SeekControls.stepMs)
             .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 120_000, 1_000, 2_500).setBackBuffer(60_000, true).build())
         if (online != null) {
@@ -375,6 +429,8 @@ class PlayerActivity : AppCompatActivity() {
                 private var fpsChecked = false
                 private var checkedSubtitles = false
                 override fun onRenderedFirstFrame() {
+                    pictureShown = true
+                    noPictureWatch?.let(handler::removeCallbacks); noPictureWatch = null
                     if (fpsChecked) return
                     fpsChecked = true
                     val declared = pl.videoFormat?.frameRate ?: -1f
@@ -437,6 +493,7 @@ class PlayerActivity : AppCompatActivity() {
                         rememberedSource = true; android.util.Log.i("NemesisTiming", "online ready ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
                         OnlinePlayback.remember(online)
                     }
+                    if (state == Player.STATE_READY && !pictureShown && noPictureWatch == null) watchForPicture(pl, id, candidate)
                     if (state == Player.STATE_ENDED) playNext(ended = true)
                 }
 
@@ -446,6 +503,10 @@ class PlayerActivity : AppCompatActivity() {
                         if (PlaybackLauncher.fallback(this@PlayerActivity, "media3", id, null, pl.currentPosition)) return
                         Toast.makeText(this@PlayerActivity, "Can't play this file: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
                         return
+                    }
+                    // The stream itself works but Media3 cannot decode or parse it: same stream in VLC before giving up on it.
+                    if (error.errorCode in 3001..3004 || error.errorCode in 4001..4005) {
+                        if (PlaybackLauncher.fallback(this@PlayerActivity, "media3", id, candidate, resumePosition(pl, resumed))) return
                     }
                     val status = generateSequence<Throwable>(error) { it.cause }
                         .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
@@ -758,6 +819,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun release() {
+        noPictureWatch?.let(handler::removeCallbacks); noPictureWatch = null
         onlinePlayback.close()
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(subTicker)
