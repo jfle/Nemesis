@@ -591,7 +591,6 @@ async function playOnline(type, id, pick = false) {
 
 // ---------------------------------------------------------------- Discover
 const DISCOVER = { type: 'movie', catalog: 'top', filter: '', sort: '', decade: '', minRating: '' };
-const usesProviderFilters = catalog => ['tmdb.miniseries', 'tmdb.greek'].includes(catalog);
 route(/^\/discover$/, async () => {
   window.titleSource = 'discover';
   $('#app').innerHTML = `${pageHeader('Discover', { brand: true })}<div class="page"><div id="discover-filters"></div><div id="discover-results" aria-live="polite"><p class="muted">Loading catalogs…</p></div></div>`;
@@ -606,107 +605,135 @@ route(/^\/discover$/, async () => {
     return;
   }
   if (!controls.isConnected) return;
-  if (!catalogs.length) {
+  if (!Array.isArray(catalogs) || !catalogs.length) {
     box.textContent = 'No movie or series catalogs are available.';
     return;
   }
+  if (!catalogs.some(entry => entry.type === DISCOVER.type)) DISCOVER.type = catalogs[0].type;
   let request = 0;
   let results = [];
   let offset = 0;
   function drawFilters() {
-    const available = catalogs.filter((catalog) => catalog.type === DISCOVER.type);
-    if (!available.length) {
-      DISCOVER.type = catalogs[0].type;
-      drawFilters();
-      return;
-    }
-    const catalog = available.find((entry) => entry.id === DISCOVER.catalog) || available[0];
+    const filtersExpanded = $('.catalog-advanced', controls)?.open ?? false;
+    const available = catalogs.filter(entry => entry.type === DISCOVER.type);
+    const catalog = available.find(entry => entry.id === DISCOVER.catalog) || available[0];
     DISCOVER.catalog = catalog.id;
     if (!catalog.options.includes(DISCOVER.filter)) DISCOVER.filter = catalog.required ? catalog.options[0] || '' : '';
+    const showYears = !['year', 'tmdb.recent'].includes(catalog.id);
+    if (!showYears) DISCOVER.decade = '';
     const services = available.filter(entry => entry.service);
-    controls.innerHTML = `${services.length ? `<section class="services"><div class="service-heading"><h2>Streaming services</h2></div>
-      <div class="service-grid">${services.map(entry => `<button class="service" data-service="${esc(entry.service)}" data-catalog="${esc(entry.id)}"
-        aria-pressed="${entry.id === catalog.id}"><span class="service-dot" aria-hidden="true"></span>${esc(entry.name)}${ICON.ok}</button>`).join('')}</div></section>` : ''}
-      <div class="filter-bar">
-      ${filterSelect('discover-type', 'Type', [['movie', 'Movies'], ['series', 'Series']].filter(([type]) => catalogs.some((item) => item.type === type)), DISCOVER.type)}
-      ${filterSelect('discover-catalog', 'Catalog', available.map((item) => [item.id, item.name]), catalog.id)}
-      ${catalog.options.length ? filterSelect('discover-filter', catalog.filterLabel || (catalog.id === 'year' ? 'Year' : 'Genre'),
-        [...(catalog.required ? [] : [['', 'All genres']]),
-          ...catalog.options.map((option) => [option, option])], DISCOVER.filter) : ''}
-      ${filterSelect('discover-decade', 'Years', [['', 'Any year'], ...Array.from({ length: 5 }, (_, i) => { const y = new Date().getFullYear() - i; return ['y' + y, String(y)]; }), ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '1990s'], ['1980', '1980s'], ['old', 'Before 1980']], DISCOVER.decade)}
-      ${filterSelect('discover-rating', 'Rating', [['', 'Any rating'], ['6', '6+'], ['7', '7+'], ['8', '8+']], DISCOVER.minRating)}
-      ${filterSelect('discover-sort', 'Sort', [['', 'Catalog order'], ['new', 'Newest first'], ['old', 'Oldest first'], ['rating', 'Top rated']], DISCOVER.sort)}
-      </div>`;
+    const factual = available.filter(entry => entry.group === 'factual');
+    const catalogButtons = (entries) => entries.map(entry => `<button type="button" data-discover-catalog="${esc(entry.id)}"
+      aria-pressed="${entry.id === catalog.id}">${esc(entry.name)}</button>`).join('');
+    const years = [['', 'Any year'], ...Array.from({ length: 5 }, (_, i) => {
+      const year = new Date().getFullYear() - i;
+      return ['y' + year, String(year)];
+    }), ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '1990s'], ['1980', '1980s'], ['old', 'Before 1980']];
+    const filterLabel = () => {
+      const count = [DISCOVER.decade, DISCOVER.minRating, DISCOVER.sort].filter(Boolean).length;
+      return count ? ` (${count})` : '';
+    };
+    const hasTmdb = available.some(entry => entry.id === 'tmdb.trending');
+    controls.innerHTML = `<section class="catalog-menu" aria-label="Catalog menu">
+      <div class="catalog-menu-top">
+        <div class="catalog-media" role="group" aria-label="Media type">
+          ${[['movie', 'Movies'], ['series', 'Series']].filter(([type]) => catalogs.some(entry => entry.type === type))
+            .map(([type, label]) => `<button type="button" data-discover-type="${type}" aria-pressed="${type === DISCOVER.type}">${label}</button>`).join('')}
+        </div>
+        ${services.length ? filterSelect('discover-service', 'Streaming service',
+          [['', 'Choose a service'], ...services.map(entry => [entry.id, entry.name])], catalog.service ? catalog.id : '') : ''}
+      </div>
+      <div class="catalog-links" role="group" aria-label="Browse catalogs">
+        ${catalogButtons(available.filter(entry => !entry.service && !entry.group))}
+      </div>
+      ${factual.length ? `<div class="catalog-factual" role="group" aria-labelledby="catalog-factual-title">
+        <h2 id="catalog-factual-title">Factual TV</h2>
+        <div class="catalog-links">${catalogButtons(factual)}</div>
+      </div>` : ''}
+      <div class="catalog-filters">
+        ${catalog.options.length ? filterSelect('discover-filter', catalog.filterLabel || 'Category',
+          catalog.options.map(option => [option, option]), DISCOVER.filter) : ''}
+        <details class="catalog-advanced"${filtersExpanded ? ' open' : ''}>
+          <summary>Filters<span id="discover-active-filters">${filterLabel()}</span></summary>
+          <div class="catalog-advanced-fields">
+            ${showYears ? filterSelect('discover-decade', 'Years', years, DISCOVER.decade) : ''}
+            ${filterSelect('discover-rating', 'Minimum rating', [['', 'Any rating'], ['6', '6+'], ['7', '7+'], ['8', '8+']], DISCOVER.minRating)}
+            ${filterSelect('discover-sort', 'Sort loaded titles', [['', 'Catalog order'], ['new', 'Newest first'], ['old', 'Oldest first'], ['rating', 'Highest rating']], DISCOVER.sort)}
+          </div>
+        </details>
+      </div>
+      ${hasTmdb ? '' : '<p class="catalog-setup">Add TMDB in <a href="#/sources">Account &amp; sources</a> for more catalogs.</p>'}
+    </section>`;
+    const servicePlaceholder = $('#discover-service option[value=""]', controls);
+    if (servicePlaceholder) servicePlaceholder.disabled = true;
     controls.onclick = (event) => {
-      const button = event.target.closest('[data-service]');
-      if (!button || button.dataset.catalog === DISCOVER.catalog) return;
-      DISCOVER.catalog = button.dataset.catalog;
-      DISCOVER.filter = '';
+      const button = event.target.closest('[data-discover-type], [data-discover-catalog]');
+      if (!button || button.getAttribute('aria-pressed') === 'true') return;
+      const { discoverType, discoverCatalog } = button.dataset;
+      if (discoverType) DISCOVER.type = discoverType;
+      else {
+        DISCOVER.catalog = discoverCatalog;
+        DISCOVER.filter = '';
+      }
       drawFilters();
-      controls.querySelector(`[data-service="${CSS.escape(button.dataset.service)}"]`).focus();
+      const selector = discoverType ? `[data-discover-type="${discoverType}"]` :
+        `[data-discover-catalog="${CSS.escape(discoverCatalog)}"]`;
+      controls.querySelector(selector)?.focus();
       loadPage(true);
     };
     controls.onchange = (event) => {
       const id = event.target.id;
-      const local = { 'discover-decade': 'decade', 'discover-rating': 'minRating', 'discover-sort': 'sort' }[id];
-      if (local) {
-        DISCOVER[local] = event.target.value;
-        if (usesProviderFilters(DISCOVER.catalog) && local !== 'sort') loadPage(true);
-        else drawResults();
-        return;
-      }
-      const key = { 'discover-type': 'type', 'discover-catalog': 'catalog', 'discover-filter': 'filter' }[id];
-      if (!key) return;
+      const key = { 'discover-decade': 'decade', 'discover-rating': 'minRating', 'discover-sort': 'sort',
+        'discover-service': 'catalog', 'discover-filter': 'filter' }[id];
+      if (!key || (key === 'catalog' && !event.target.value)) return;
       DISCOVER[key] = event.target.value;
-      if (key !== 'filter') DISCOVER.filter = '';
-      drawFilters();
-      document.getElementById(id)?.focus();
-      loadPage(true);
+      if (key === 'catalog') {
+        DISCOVER.filter = '';
+        drawFilters();
+        $('#discover-service', controls)?.focus();
+      } else {
+        $('#discover-active-filters', controls).textContent = filterLabel();
+      }
+      if (key === 'sort') {
+        if (!box.querySelector('[aria-busy="true"]')) drawResults();
+      } else loadPage(true);
     };
   }
   function shownResults() {
     let list = results.slice();
     const year = (item) => parseInt(item.year, 10) || 0;
-    if (DISCOVER.decade === 'old') list = list.filter((item) => year(item) && year(item) < 1980);
-    else if (/^y\d{4}$/.test(DISCOVER.decade)) list = list.filter((item) => year(item) === Number(DISCOVER.decade.slice(1)));
-  else if (DISCOVER.decade) list = list.filter((item) => year(item) >= Number(DISCOVER.decade) && year(item) < Number(DISCOVER.decade) + 10);
-    if (DISCOVER.minRating) list = list.filter((item) => parseFloat(item.rating) >= Number(DISCOVER.minRating));
     const sorts = { new: (a, b) => year(b) - year(a), old: (a, b) => (year(a) || 9999) - (year(b) || 9999), rating: (a, b) => (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0) };
     if (sorts[DISCOVER.sort]) list.sort(sorts[DISCOVER.sort]);
     return list;
   }
-  let autoPages = 0;
   function drawResults(focusFrom = null) {
     const shown = shownResults();
     const catalogName = catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog)?.name || 'Titles';
     box.innerHTML = shown.length
       ? `<h2 class="results-title">${esc(catalogName)}</h2><div class="lgrid discover-grid">${shown.map(tile).join('')}</div>`
       : '<div class="empty"><h2>No titles found</h2><p class="muted">Try a different catalog or filter.</p></div>';
+    const description = catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog)?.description;
+    if (shown.length && description) $('.results-title', box).insertAdjacentHTML('afterend',
+      `<p class="catalog-description muted">${esc(description)}</p>`);
     if (offset !== null) {
-        box.insertAdjacentHTML('beforeend', '<button class="btn grey" id="more-discover">Load more</button>');
-        $('#more-discover', box).onclick = () => loadPage(false);
-      }
-      if (focusFrom !== null && document.activeElement === document.body) box.querySelectorAll('.poster')[focusFrom]?.focus();
-      // a local filter can hide a whole page: keep fetching while the provider has more
-      if (!usesProviderFilters(DISCOVER.catalog) && !shown.length && offset !== null && autoPages++ < 5) loadPage(false);
+      if (!shown.length) $('.empty p', box).textContent = 'There are more titles to check. Use Load more to continue.';
+      box.insertAdjacentHTML('beforeend', '<button class="btn grey" id="more-discover">Load more</button>');
+      $('#more-discover', box).onclick = () => loadPage(false);
+    }
+    if (focusFrom !== null && document.activeElement === document.body) box.querySelectorAll('.poster')[focusFrom]?.focus();
   }
   async function loadPage(reset) {
     const current = ++request;
-    if (reset) { results = []; offset = 0; autoPages = 0; }
+    if (reset) { results = []; offset = 0; }
     const button = $('#more-discover', box);
     if (button) button.disabled = true;
-    if (reset) box.innerHTML = '<p class="muted">Loading titles…</p>';
+    if (reset) box.innerHTML = '<p class="muted" aria-busy="true">Loading titles…</p>';
     const before = results.length;
-    const providerFilters = usesProviderFilters(DISCOVER.catalog);
-    const params = new URLSearchParams({ type: DISCOVER.type, catalog: DISCOVER.catalog, filter: DISCOVER.filter });
-    if (providerFilters) {
-      params.set('years', DISCOVER.decade);
-      params.set('minRating', DISCOVER.minRating);
-    }
+    const params = new URLSearchParams({ type: DISCOVER.type, catalog: DISCOVER.catalog, filter: DISCOVER.filter,
+      years: DISCOVER.decade, minRating: DISCOVER.minRating });
     const ids = new Set(results.map((item) => item.id));
     try {
-      const pageLimit = providerFilters ? 4 : 1;
-      for (let loaded = 0; loaded < pageLimit && offset !== null; loaded++) {
+      for (let loaded = 0; loaded < 2 && offset !== null; loaded++) {
         const previous = offset;
         params.set('skip', String(previous));
         const data = await api(`/api/discover/page?${params}`);
@@ -717,7 +744,7 @@ route(/^\/discover$/, async () => {
           results.push(item);
         }
         offset = data.nextSkip > previous ? data.nextSkip : null;
-        if (results.length - before >= 50) break;
+        if (results.length > before) break;
       }
       drawResults(!reset && results.length > before && !DISCOVER.sort ? before : null);
     } catch (error) {
