@@ -86,6 +86,9 @@ function closeSheet() {
   $('#navigation').inert = false;
   if (beforeSheet?.isConnected) beforeSheet.focus({ preventScroll: true });
   beforeSheet = null;
+  const after = sheetClosed;
+  sheetClosed = null;
+  if (after && !location.hash.startsWith('#/title/')) after();
 }
 $('#sheet-backdrop').onclick = closeSheet;
 actionSheet.addEventListener('keydown', (event) => {
@@ -135,6 +138,7 @@ const routes = [];
 const route = (re, fn) => routes.push([re, fn]);
 async function render() {
   clearInterval(pollTimer);
+  CARD.clear();
   const h = location.hash.replace(/^#/, '') || '/home';
   document.body.classList.toggle('playing', h.startsWith('/play/'));
   const tab = h.split('/')[1];
@@ -433,7 +437,7 @@ route(/^\/home$/, async () => {
     }).catch(() => {}),
     api('/api/continue').then(({ items }) => {
       if (continuation.isConnected && items.length) continuation.innerHTML =
-        `<section class="rowline"><h2>${t('CONTINUE_WATCHING')}</h2><div class="scroller">${items.map(contCard).join('')}</div></section>`;
+        shelf(t('CONTINUE_WATCHING'), items.map(contCard).join(''), 'h2');
     }).catch(() => {}),
     api('/api/discover').then(({ rows }) => {
       if (!discovery.isConnected) return;
@@ -444,11 +448,11 @@ route(/^\/home$/, async () => {
           <img src="${esc(title.background)}" alt="" onerror="this.remove()">
           <div class="feature-copy"><span class="feature-meta">${esc([featuredRow.title, title.year].filter(Boolean).join(' · '))}</span>
             <h2>${esc(title.name)}</h2>${title.description ? `<p>${esc(title.description)}</p>` : ''}
-            <a class="btn white" href="#/title/${esc(title.type)}/${esc(title.id)}">View ${title.type === 'series' ? 'series' : 'movie'}${ICON.chev}</a>
+            <a class="btn white" href="#/title/${esc(title.type)}/${esc(title.id)}" data-card="${registerCard(`feature:${title.type}/${title.id}`, title)}">View ${title.type === 'series' ? 'series' : 'movie'}${ICON.chev}</a>
           </div></article>`;
       }
       if (discovery.isConnected) discovery.innerHTML = rows.length ? rows.map((row) =>
-        `<section class="rowline"><h3>${esc(row.title)}</h3><div class="scroller">${row.items.map(posterCard).join('')}</div></section>`).join('')
+        shelf(row.title, row.items.map(tile).join(''))).join('')
         : '<p class="muted">No discovery titles are available right now.</p>';
     }).catch(() => {
       if (discovery.isConnected) discovery.innerHTML = '<p class="muted">Discovery needs internet. Your saved files are under Downloads.</p>';
@@ -609,15 +613,6 @@ route(/^\/discover$/, async () => {
   let request = 0;
   let results = [];
   let offset = 0;
-  box.addEventListener('click', (event) => {
-    const poster = event.target.closest('.discover-grid .poster');
-    if (!poster || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    const item = results.find((entry) => poster.getAttribute('href') === `#/title/${entry.type}/${entry.id}`);
-    if (!item) return;
-    event.preventDefault();
-    poster.focus({ preventScroll: true });
-    discoverPreview(item);
-  });
   function drawFilters() {
     const available = catalogs.filter((catalog) => catalog.type === DISCOVER.type);
     if (!available.length) {
@@ -685,7 +680,7 @@ route(/^\/discover$/, async () => {
     const shown = shownResults();
     const catalogName = catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog)?.name || 'Titles';
     box.innerHTML = shown.length
-      ? `<h2 class="results-title">${esc(catalogName)}</h2><div class="lgrid discover-grid">${shown.map((item) => `<div>${posterCard(item)}<div class="lc-t">${esc(item.name)}</div></div>`).join('')}</div>`
+      ? `<h2 class="results-title">${esc(catalogName)}</h2><div class="lgrid discover-grid">${shown.map(tile).join('')}</div>`
       : '<div class="empty"><h2>No titles found</h2><p class="muted">Try a different catalog or filter.</p></div>';
     if (offset !== null) {
         box.insertAdjacentHTML('beforeend', '<button class="btn grey" id="more-discover">Load more</button>');
@@ -739,74 +734,199 @@ route(/^\/discover$/, async () => {
   await loadPage(true);
 });
 
-async function discoverPreview(item) {
-  const { id, type } = item;
-  const show = `#/title/${encodeURIComponent(type)}/${encodeURIComponent(id)}`;
-  const metadata = (m) => [m.year, m.runtime, m.rating && `★ ${m.rating}`, ...(m.genres || []).slice(0, 3)].filter(Boolean).join(' · ');
-  const thumb = item.poster ? `<img class="preview-poster" src="${esc(item.poster)}" alt="" onerror="this.remove()">` : '';
-  sheet(`<div class="discover-preview">
-    <div class="preview-summary">${thumb}<div><h3>${esc(item.name)}</h3><p class="preview-meta muted small">${esc(metadata(item))}</p></div></div>
+// ---------------------------------------------------------------- Title sheet (every poster, everywhere)
+// One sheet for Home, Discover, Search and Library: play or resume, choose a stream, open the episode list,
+// download, trailer and library actions. Continue watching items show Resume first, so OK twice resumes.
+let sheetClosed = null; // run once when the title sheet closes, e.g. to refresh a changed page
+
+function openTitlePage(m) {
+  sheetClosed = null;
+  closeSheet();
+  if (!window.titleSource) window.titleSource = 'search';
+  location.hash = `#/title/${m.type}/${m.id}`;
+}
+
+function playLocal(id) {
+  if (APP) window.Android.play(id);
+  else location.hash = `#/play/${id}`;
+}
+
+function openTrailer(trailer) {
+  if (APP && window.Android.openTrailer) window.Android.openTrailer(trailer);
+  else window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(trailer)}`, '_blank', 'noopener');
+}
+
+// The remote's Play button: play straight away without the sheet (series without a known episode open their list).
+function quickPlay(m) {
+  if (m.playId) return playDirect(m.type, m.playId, m.local);
+  if (m.type === 'movie' && APP) return playDirect('movie', m.id, m.download?.state === 'downloaded');
+  openTitlePage(m);
+}
+
+async function titleSheet(m) {
+  const { id, type } = m;
+  const page = location.hash;
+  const metadata = (x) => [x.year, x.runtime, x.rating && `★ ${x.rating}`, ...(x.genres || []).slice(0, 3)].filter(Boolean).join(' · ') || typeName(type);
+  const progress = [m.label, m.epTitle].filter(Boolean).join(' · ');
+  sheet(`<div class="title-sheet discover-preview">
+    <div class="preview-summary">${m.poster ? `<img class="preview-poster" src="${esc(m.poster)}" alt="" onerror="this.remove()">` : ''}
+      <div><h3>${esc(m.name)}</h3><p class="preview-meta muted small">${esc(metadata(m))}</p>${progress ? `<p class="preview-progress small">${esc(progress)}</p>` : ''}</div></div>
     <p class="preview-description muted" aria-live="polite">${t('PREVIEW_LOADING')}</p>
-    <div class="preview-actions"><a class="btn blue" href="${show}">${t('PREVIEW_SHOW')}</a></div>
-    </div>`);
-  const panel = $('.discover-preview', actionSheet);
-  const current = () => !actionSheet.hidden && panel.isConnected && location.hash === '#/discover';
-  const actions = $('.preview-actions', panel);
-  $('a', actions).onclick = () => { window.titleSource = 'discover'; closeSheet(); };
-  try {
-    const details = await api(`/api/title/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
-    if (!current()) return;
-    $('h3', panel).textContent = details.name || item.name;
-    actionSheet.setAttribute('aria-label', details.name || item.name);
-    $('.preview-meta', panel).textContent = metadata({ ...item, ...details });
-    const description = $('.preview-description', panel);
-    description.hidden = !details.description;
-    description.textContent = details.description || '';
-    if (details.background) {
-      const art = new Image();
-      art.className = 'preview-background';
-      art.alt = '';
-      art.onload = () => { if (current()) panel.prepend(art); };
-      art.src = details.background;
+    </div><div class="title-actions" role="group" aria-label="${esc(m.name)}"></div>`);
+  const panel = $('.title-sheet', actionSheet);
+  const box = $('.title-actions', actionSheet);
+  const current = () => !actionSheet.hidden && panel.isConnected && location.hash === page;
+  let actions = [];
+  const go = (run) => () => { closeSheet(); run(); };
+
+  function draw(focusFirst) {
+    const focused = document.activeElement?.closest?.('[data-act]')?.dataset.act;
+    box.innerHTML = actions.map((a) => `<button class="opt" data-act="${a.key}"${a.disabled ? ' disabled' : ''}>${a.icon}<span>${esc(a.label)}${a.sub ? `<span class="sub">${esc(a.sub)}</span>` : ''}</span></button>`).join('');
+    box.querySelectorAll('[data-act]').forEach((button) => {
+      const action = actions.find((a) => a.key === button.dataset.act);
+      button.onclick = () => action.run(button);
+    });
+    const again = focused && box.querySelector(`[data-act="${focused}"]`);
+    if (again) again.focus({ preventScroll: true });
+    else if (focusFirst && (document.activeElement === $('.sheet-close', actionSheet) || !actionSheet.contains(document.activeElement))) {
+      box.querySelector('[data-act]:not(:disabled)')?.focus();
     }
-    if (details.trailer && /^[A-Za-z0-9_-]{6,20}$/.test(details.trailer)) {
-      actions.insertAdjacentHTML('beforeend', `<button class="btn grey" data-preview-trailer>${ICON.play}<span>${t('PREVIEW_TRAILER')}</span></button>`);
-      $('[data-preview-trailer]', actions).onclick = () => {
-        if (APP && window.Android.openTrailer) window.Android.openTrailer(details.trailer);
-        else window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(details.trailer)}`, '_blank', 'noopener');
-      };
-    }
-    let saved = details.saved;
-    let watched = details.watch?.status === 'watched';
-    const addAction = (icon, label, action, toggle) => {
-      const button = document.createElement('button');
-      button.className = 'btn grey';
-      button.innerHTML = `${icon}<span></span>`;
-      const update = () => { button.lastElementChild.textContent = t(label()); };
-      update();
-      actions.append(button);
-      button.onclick = async () => {
-        if (button.hasAttribute('aria-busy')) return;
-        button.setAttribute('aria-busy', 'true');
-        try {
-          await api('/api/library/item', { id, type, action: action() });
-          SLIB = null;
-          forceLibraryRefresh = true;
-          toggle();
-          update();
-        } catch (error) {
-          if (current()) toast(error.message);
-        } finally { button.removeAttribute('aria-busy'); }
-      };
-    };
-    addAction(ICON.plus, () => saved ? 'PREVIEW_REMOVE' : 'PREVIEW_SAVE', () => saved ? 'remove' : 'add', () => { saved = !saved; });
-    if (type === 'movie') {
-      addAction(ICON.ok, () => watched ? 'PREVIEW_UNWATCHED' : 'PREVIEW_WATCHED',
-        () => watched ? 'unwatched' : 'watched', () => { watched = !watched; });
-    }
-  } catch {
-    if (current()) $('.preview-description', panel).textContent = t('PREVIEW_UNAVAILABLE');
   }
+
+  // Continue watching knows what to resume before the details arrive.
+  if (m.playId && APP) {
+    actions = [{ key: 'play', icon: ICON.play, label: m.type === 'series' ? `${t('RESUME')} ${progress.replace(/^Next: /, '')}` : t('RESUME'),
+      run: go(() => playDirect(type, m.playId, m.local)) }];
+    draw(true);
+  }
+
+  let T;
+  try {
+    [T] = await Promise.all([api(`/api/title/${encodeURIComponent(type)}/${encodeURIComponent(id)}`), LIB ? null : loadLibrary().catch(() => {})]);
+  } catch {
+    if (!current()) return;
+    $('.preview-description', panel).textContent = t('PREVIEW_UNAVAILABLE');
+    actions.push({ key: 'details', icon: ICON.info, label: t('PREVIEW_SHOW'), run: () => openTitlePage(m) });
+    draw(true);
+    return;
+  }
+  if (!current()) return;
+  $('h3', panel).textContent = T.name || m.name;
+  actionSheet.setAttribute('aria-label', T.name || m.name);
+  $('.preview-meta', panel).textContent = metadata({ ...m, ...T });
+  const description = $('.preview-description', panel);
+  description.hidden = !T.description;
+  description.textContent = T.description || '';
+  if (T.background) {
+    const art = new Image();
+    art.className = 'preview-background';
+    art.alt = '';
+    art.onload = () => { if (!current()) return; panel.prepend(art); if (box.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' }); };
+    art.src = T.background;
+  }
+  if (APP && T.online) prefetchStreams(type, type === 'movie' ? id : (T.upNext || m.playId));
+
+  const signedIn = !!LIB?.settings?.signedIn;
+  const resumable = (eid, pct) => { const p = progressOf(eid); return !!pct || !!(p && p.dur && !p.finished && p.pos > 30); };
+  const changed = () => {
+    SLIB = null;
+    forceLibraryRefresh = true;
+    const tab = window.titleSource;
+    if (tab === 'library' || tab === 'home') sheetClosed = render;
+  };
+  const toggle = (action, done, message) => async (button) => {
+    if (button.hasAttribute('aria-busy')) return;
+    button.setAttribute('aria-busy', 'true');
+    try {
+      await api('/api/library/item', { id, type, action: action() });
+      done();
+      changed();
+      toast(message());
+      build();
+    } catch (error) {
+      if (current()) toast(error.message);
+    } finally { button.removeAttribute('aria-busy'); }
+  };
+
+  function build() {
+    const list = [];
+    const add = (key, icon, label, run, sub = '', disabled = false) => list.push({ key, icon, label, run, sub, disabled });
+    if (type === 'movie') {
+      const d = T.download || { state: 'none' };
+      const resume = resumable(id, T.watch?.status === 'progress' && T.watch.pct);
+      if (d.state === 'downloaded') add('play', ICON.play, resume ? t('RESUME') : t('PLAY'), go(() => playLocal(id)), t('SHEET_FROM_DEVICE'));
+      else if (APP && T.online) {
+        add('play', ICON.play, resume ? t('RESUME') : t('PLAY_NOW'), go(() => playOnline('movie', id)), t('SHEET_BEST_STREAM'));
+        add('stream', ICON.hd, t('CHOOSE_STREAM'), go(() => playOnline('movie', id, true)), t('SHEET_CHOOSE_STREAM_DESC'));
+      }
+      if (d.state === 'downloaded') add('file', ICON.check, `${t('DOWNLOADED')} · ${fmt(d.size)}`, () => localMenu(id), t('SHEET_FILE_DESC'));
+      else if (['downloading', 'queued', 'paused'].includes(d.state)) {
+        add('job', ICON.down, d.state === 'queued' ? t('WAITING_DOWNLOAD') : d.state === 'paused' ? `${t('PAUSED')} · ${d.pct}%` : `${t('DOWNLOADING')} ${d.pct}%`,
+          () => jobMenu(d.jobId, d.state, T.name));
+      } else if (T.online) {
+        add('download', ICON.down, t('DOWNLOAD'), go(() => startDownload('movie', id, T)), d.state === 'error' ? d.error : t('SHEET_DOWNLOAD_DESC'));
+        add('quality', ICON.hd, t('CHOOSE_QUALITY'), go(() => pickStream('movie', id, T)), t('SHEET_QUALITY_DESC'));
+      }
+    } else {
+      const seasons = (T.seasons || []).filter((s) => s.season > 0);
+      const episodes = seasons.flatMap((s) => s.episodes).filter((e) => !e.upcoming);
+      const nextId = T.upNext || m.playId || episodes[0]?.id;
+      const next = episodes.find((e) => e.id === nextId);
+      if (next) {
+        const [, s, e] = next.id.split(':');
+        const label = `${resumable(next.id, next.pct) ? t('RESUME') : t('PLAY')} ${code(s, e)}`;
+        if (next.download.state === 'downloaded') add('play', ICON.play, label, go(() => playLocal(next.id)), next.title);
+        else if (APP && T.online) {
+          add('play', ICON.play, label, go(() => playOnline('series', next.id)), next.title);
+          add('stream', ICON.hd, `${t('CHOOSE_STREAM')} · ${code(s, e)}`, go(() => playOnline('series', next.id, true)), t('SHEET_CHOOSE_STREAM_DESC'));
+        }
+      }
+      add('episodes', ICON.film, t('CHOOSE_EPISODE'), () => openTitlePage(m),
+        seasons.length ? t('SHEET_SEASONS', { s: seasons.length, e: episodes.length }) : '');
+      if (T.online) {
+        const start = Math.max(0, episodes.findIndex((e) => e.id === nextId));
+        const todo = episodes.slice(start).filter((e) => !e.watched && e.download.state === 'none');
+        const getNext = (count) => go(async () => {
+          try {
+            const r = await api('/api/get-next', { imdbId: id, count });
+            toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? '' : 's'}` : 'Nothing new to download');
+            if (window.titleSource === 'library') setTimeout(() => loadStremioLib(true), 2500);
+          } catch (error) { toast(error.message); }
+        });
+        if (todo.length) {
+          const [, s, e] = todo[0].id.split(':');
+          add('download', ICON.down, `${t('DOWNLOAD')} ${code(s, e)}`, getNext(1), todo[0].title);
+        }
+        if (todo.length > 1) add('download5', ICON.down, t('SHEET_DOWNLOAD_NEXT', { n: Math.min(5, todo.length) }), getNext(5));
+        if (todo.length > 5) add('downloadall', ICON.down, t('SHEET_DOWNLOAD_ALL', { n: todo.length }), getNext(50), t('SHEET_ONE_BY_ONE'));
+      }
+    }
+    if (T.trailer && /^[A-Za-z0-9_-]{6,20}$/.test(T.trailer)) add('trailer', ICON.film, t('TRAILER'), () => openTrailer(T.trailer));
+    if (signedIn) {
+      add('library', T.saved ? ICON.ok : ICON.plus, T.saved ? t('PREVIEW_REMOVE') : t('PREVIEW_SAVE'),
+        toggle(() => (T.saved ? 'remove' : 'add'), () => { T.saved = !T.saved; }, () => (T.saved ? 'Added to My Library' : 'Removed from My Library')));
+      if (type === 'movie') {
+        const watched = () => T.watch?.status === 'watched';
+        add('watched', ICON.eye, watched() ? t('MARK_UNWATCHED') : t('MARK_WATCHED'),
+          toggle(() => (watched() ? 'unwatched' : 'watched'), () => { T.watch = { ...(T.watch || {}), status: watched() ? 'new' : 'watched' }; }, () => (watched() ? 'Marked watched' : 'Marked unwatched')));
+      }
+      if (T.canDismiss) {
+        add('dismiss', ICON.x, t('SHEET_DISMISS'), async () => {
+          try {
+            await api('/api/library/item', { id, type, action: 'dismiss' });
+            changed();
+            document.querySelectorAll(`[data-card="cw:${CSS.escape(`${type}/${id}`)}"]`).forEach((card) => card.remove());
+            closeSheet();
+            toast('Removed from Continue Watching');
+          } catch (error) { toast(error.message); }
+        });
+      }
+    }
+    if (type === 'movie') add('details', ICON.info, t('MOVIE_DETAILS'), () => openTitlePage(m), t('SHEET_DETAILS_DESC'));
+    actions = list;
+    draw(true);
+  }
+  build();
 }
 
 function filterSelect(id, label, options, value) {
@@ -837,17 +957,32 @@ route(/^\/search$/, async () => {
   await runSearch(lastQuery);
 });
 
+// Every title card (catalog poster, Continue watching, Library) registers its data here, so one handler can
+// open the same title sheet everywhere: choose to play, pick a stream, open the episode list or download.
+const CARD = new Map();
+function registerCard(key, m) { CARD.set(key, m); return esc(key); }
+const typeName = (type) => (type === 'series' ? t('TYPE_SERIES') : t('TYPE_MOVIE'));
+
 function posterCard(m) {
   const local = LIB && LIB.library.some((x) => x.id === m.id);
-  return `<a class="poster" href="#/title/${m.type}/${m.id}" aria-label="${esc(m.name)}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(m.name)}</div>${m.rating || m.episodes ? `<span class="rate">${[m.rating && `★ ${esc(m.rating)}`, m.episodes && `${esc(m.episodes)} ${t('EPISODES_SHORT')}`].filter(Boolean).join(' · ')}</span>` : ''}${local ? `<span class="badge">${ICON.ok}</span>` : ''}<span class="ptitle">${esc(m.name)}</span></a>`;
+  const key = registerCard(`${m.type}/${m.id}`, m);
+  return `<a class="poster" href="#/title/${m.type}/${m.id}" data-card="${key}" aria-label="${esc(m.name)}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(m.name)}</div>${m.rating || m.episodes ? `<span class="rate">${[m.rating && `★ ${esc(m.rating)}`, m.episodes && `${esc(m.episodes)} ${t('EPISODES_SHORT')}`].filter(Boolean).join(' · ')}</span>` : ''}${local ? `<span class="badge">${ICON.ok}</span>` : ''}</a>`;
 }
+
+// A poster with its title and year underneath. Shelves show the caption when "Show title under catalog items"
+// is on; grids always show it so a long list stays readable.
+function tile(m) {
+  return `<div class="tile">${posterCard(m)}<div class="tile-cap"><div class="lc-t">${esc(m.name)}</div><div class="lc-s">${esc([m.year, typeName(m.type)].filter(Boolean).join(' · '))}</div></div></div>`;
+}
+const shelf = (title, items, heading = 'h3') => `<section class="rowline"><${heading}>${esc(title)}</${heading}><div class="scroller">${items}</div></section>`;
 
 function contCard(m) {
   const d = m.download || {};
   const mark = d.state === 'downloaded' ? `<span class="badge">${ICON.ok}</span>` : ['downloading', 'queued'].includes(d.state) ? `<span class="badge dl">${ICON.down}</span>` : '';
-  // Like Stremio: choosing a Continue watching item plays it (resumes); hold OK or press Menu for details.
+  // Choosing a Continue watching item opens its title sheet with Resume first, so OK twice resumes.
   const playId = m.type === 'series' ? (m.next || '') : m.id;
-  return `<a class="poster cont" href="#/title/${m.type}/${m.id}" data-cw-play="${esc(playId)}" data-cw-type="${m.type}" data-cw-local="${d.state === 'downloaded' ? 1 : 0}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="cap"><b>${esc(m.name)}</b><span>${esc([m.label, m.epTitle].filter(Boolean).join(" · "))}</span></div>${mark}${m.pct ? `<div class="prog"><i style="width:${m.pct}%"></i></div>` : ''}</a>`;
+  const key = registerCard(`cw:${m.type}/${m.id}`, { ...m, playId, local: d.state === 'downloaded' });
+  return `<a class="poster cont" href="#/title/${m.type}/${m.id}" data-card="${key}" aria-label="${esc([m.name, m.label].filter(Boolean).join(', '))}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="ph">${esc(m.name)}</div>`}<div class="cap"><b>${esc(m.name)}</b><span>${esc([m.label, m.epTitle].filter(Boolean).join(' · '))}</span></div>${mark}${m.pct ? `<div class="prog"><i style="width:${m.pct}%"></i></div>` : ''}</a>`;
 }
 
 async function runSearch(q) {
@@ -858,11 +993,11 @@ async function runSearch(q) {
     if (!lastQuery) {
       const [{ rows }, cont] = await Promise.all([api('/api/discover'), api('/api/continue').catch(() => ({ items: [] }))]);
       if (!rows.length) throw new Error('offline');
-      const contRow = cont.items.length ? `<div class="rowline"><h3>${t('CONTINUE_WATCHING')}</h3><div class="scroller">${cont.items.map(contCard).join('')}</div></div>` : '';
-      box.innerHTML = contRow + rows.map((r) => `<div class="rowline"><h3>${esc(r.title)}</h3><div class="scroller">${r.items.map(posterCard).join('')}</div></div>`).join('');
+      const contRow = cont.items.length ? shelf(t('CONTINUE_WATCHING'), cont.items.map(contCard).join(''), 'h2') : '';
+      box.innerHTML = contRow + rows.map((r) => shelf(r.title, r.items.map(tile).join(''))).join('');
     } else {
       const { results } = await api(`/api/search?q=${encodeURIComponent(lastQuery)}`);
-      box.innerHTML = results.length ? `<div class="grid">${results.map(posterCard).join('')}</div>` : `<div class="empty"><h2>No results for “${esc(lastQuery)}”</h2></div>`;
+      box.innerHTML = results.length ? `<h2 class="results-title">${esc(t('SEARCH_RESULTS', { n: results.length }))}</h2><div class="lgrid">${results.map(tile).join('')}</div>` : `<div class="empty"><h2>No results for “${esc(lastQuery)}”</h2></div>`;
     }
   } catch {
     box.innerHTML = `<div class="empty"><div class="big">${ICON.err}</div><h2>You're offline</h2><p class="muted">Search needs internet. Your downloads are ready to watch.</p><a class="btn white" style="margin:20px auto 0;max-width:260px" href="#/downloads">Go to Downloads</a></div>`;
@@ -888,7 +1023,7 @@ function libCard(m) {
   const pct = m.type === 'movie' ? (m.status === 'progress' ? m.pct : 0) : (m.total ? Math.round((m.watched / m.total) * 100) : 0);
   const corner = m.status === 'watched' ? `<span class="lc-seen">${ICON.ok}</span>` : m.type === 'series' && m.unwatched > 0 && m.watched > 0 ? `<span class="lc-new">${m.unwatched}</span>` : '';
   const sub = m.type === 'series' ? (m.next ? `${m.next.code} · ${esc(m.next.title)}` : m.status === 'watched' ? 'All caught up' : `${m.total} episodes`) : m.status === 'watched' ? 'Watched' : m.status === 'progress' ? `${m.pct}% watched` : 'Not watched';
-  return `<button class="lcard" data-lib="${m.id}"><div class="lc-img">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="ph">${esc(m.name)}</div>`}${corner}${dl ? `<span class="lc-dl">${ICON.down}</span>` : ''}${pct ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}</div><div class="lc-t">${esc(m.name)}</div><div class="lc-s">${sub}</div></button>`;
+  return `<button class="lcard" data-lib="${m.id}" data-card="${registerCard(`lib:${m.id}`, m)}"><div class="lc-img">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="ph">${esc(m.name)}</div>`}${corner}${dl ? `<span class="lc-dl">${ICON.down}</span>` : ''}${pct ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}</div><div class="lc-t">${esc(m.name)}</div><div class="lc-s">${sub}</div></button>`;
 }
 function libSorted(list) {
   const a = list.filter(item => libMatch(item));
@@ -911,7 +1046,7 @@ function drawLibrary() {
     ${filterSelect('libtype', 'Type', [['all', 'All'], ['movie', 'Movies'], ['series', 'Series']], LIBF.type)}
     ${filterSelect('libsort', 'Sort by', [['recent', 'Recent'], ['last-watched', 'Last watched'], ['az', 'A–Z'], ['za', 'Z–A'],
       ['most-watched', 'Most watched'], ['watched', 'Watched first'], ['not-watched', 'Unwatched first']], LIBF.sort)}
-    </div>${cont.length && LIBF.filter === 'all' ? `<div class="rowline"><h3>${t('CONTINUE_WATCHING')}</h3><div class="scroller">${cont.map((m) => contCard({ ...m, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join('')}</div></div>` : ''}
+    </div>${cont.length && LIBF.filter === 'all' ? shelf(t('CONTINUE_WATCHING'), cont.map((m) => contCard({ ...m, next: m.next?.id, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join(''), 'h2') : ''}
     <div class="lib-heading"><h2>Saved titles</h2><span>${list.length} ${list.length === 1 ? "title" : "titles"}</span></div>
     <div class="chips" aria-label="Library filters">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${LIBF.filter === k}">${l}<span>${counts[k]}</span></button>`).join('')}
     </div>
@@ -930,42 +1065,6 @@ function drawLibrary() {
       LIBF.filter = filter;
       drawLibrary();
       box.querySelector(`[data-f="${filter}"]`).focus();
-    };
-  });
-  box.querySelectorAll('[data-lib]').forEach((b) => { b.onclick = () => libSheet(SLIB.items.find((m) => m.id === b.dataset.lib)); });
-  box.querySelectorAll('.poster.cont').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); libSheet(SLIB.items.find((m) => a.getAttribute('href').endsWith(m.id))); }; });
-}
-function libSheet(m) {
-  if (!m) return;
-  const open = () => { closeSheet(); window.titleSource = 'library'; location.hash = `#/title/${m.type}/${m.id}`; };
-  let opts = '';
-  if (m.type === 'movie') {
-    const st = m.download ? m.download.state : 'none';
-    opts += st === 'downloaded' ? `<button class="opt" data-a="play">${ICON.play}<span>Play</span></button>` : st === 'none' || st === 'error' ? `<button class="opt" data-a="dl">${ICON.down}<span>Download<span class="sub">Best quality for your settings, Greek subtitles</span></span></button>` : `<button class="opt" disabled>${ICON.down}<span>Downloading…</span></button>`;
-  } else if (m.next) {
-    const st = m.next.download.state;
-    opts += st === 'downloaded' ? `<button class="opt" data-a="playnext">${ICON.play}<span>Play ${m.next.code}<span class="sub">${esc(m.next.title)}</span></span></button>` : st === 'none' || st === 'error' ? `<button class="opt" data-a="next1">${ICON.down}<span>Download ${m.next.code}<span class="sub">${esc(m.next.title)}</span></span></button>` : `<button class="opt" disabled>${ICON.down}<span>${m.next.code} is downloading…</span></button>`;
-    if (m.unwatched > 1) opts += `<button class="opt" data-a="next5">${ICON.down}<span>Download next ${Math.min(5, m.unwatched)} unwatched</span></button>`;
-    if (m.unwatched > 5) opts += `<button class="opt" data-a="nextall">${ICON.down}<span>Download all ${m.unwatched} unwatched<span class="sub">Downloads one after another</span></span></button>`;
-  }
-  if (m.type === 'movie') opts += `<button class="opt" data-a="${m.status === 'watched' ? 'unwatched' : 'watched'}">${ICON.ok}<span>Mark ${m.status === 'watched' ? 'unwatched' : 'watched'}</span></button>`;
-  if (m.status === 'progress' || (m.next && m.watched > 0 && !m.dismissed)) opts += `<button class="opt" data-a="dismiss">${ICON.x}<span>Dismiss from Continue Watching</span></button>`;
-  opts += `<button class="opt" data-a="${m.inLibrary === false ? 'add' : 'remove'}">${ICON.check}<span>${m.inLibrary === false ? 'Add to My Library' : 'Remove from My Library'}</span></button>`;
-  const info = m.type === 'series' ? `${m.watched} of ${m.total} episodes watched${m.downloaded ? ` · ${m.downloaded} on this tablet` : ''}` : (m.status === 'watched' ? 'Watched' : m.status === 'progress' ? `${m.pct}% watched` : 'Not watched yet');
-  sheet(`<div class="lsheet">${m.poster ? `<img src="${esc(m.poster)}" alt="">` : ''}<div><h3>${esc(m.name)}</h3><p class="muted small">${info}</p></div></div>${opts}<button class="opt" data-a="open">${ICON.chev}<span>${m.type === 'series' ? 'Choose an episode' : 'Movie details'}</span></button>`);
-  document.querySelectorAll('#sheet [data-a]').forEach((b) => {
-    b.onclick = async () => {
-      const a = b.dataset.a;
-      if (a === 'open') return open();
-      if (['watched', 'unwatched', 'dismiss', 'add', 'remove'].includes(a)) return changeLibrary(m.id, m.type, a);
-      closeSheet();
-      try {
-        if (a === 'play') location.hash = `#/play/${m.id}`;
-        if (a === 'playnext') location.hash = `#/play/${m.next.id}`;
-        if (a === 'dl') { await startDownload('movie', m.id, { type: 'movie', id: m.id }); }
-        if (a.startsWith('next')) { const n = a === 'next1' ? 1 : a === 'next5' ? 5 : 50; const r = await api('/api/get-next', { imdbId: m.id, count: n }); toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? '' : 's'}` : 'Nothing new to download'); }
-        setTimeout(() => loadStremioLib(true), 2500);
-      } catch (e) { toast(e.message); }
     };
   });
 }
@@ -2355,48 +2454,43 @@ function playDirect(type, id, local) {
   return true;
 }
 
+// Every title card opens the same title sheet. Holding OK, a long press or the Menu key opens the full title
+// page; the remote's Play button plays straight away.
+const cardFrom = (el) => { const card = el?.closest?.('[data-card]'); return card && CARD.has(card.dataset.card) ? card : null; };
 document.addEventListener('click', (event) => {
-  const card = event.target.closest('[data-cw-play]');
-  if (!card || !card.dataset.cwPlay || !APP) return;
+  const card = cardFrom(event.target);
+  if (!card || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
   event.preventDefault();
-  playDirect(card.dataset.cwType, card.dataset.cwPlay, card.dataset.cwLocal === '1');
+  card.focus({ preventScroll: true });
+  titleSheet(CARD.get(card.dataset.card));
 }, true);
 
-// Touch: a long press on a Continue watching item opens its details.
 document.addEventListener('contextmenu', (event) => {
-  const card = event.target.closest('[data-cw-play]');
+  const card = cardFrom(event.target);
   if (!card) return;
   event.preventDefault();
-  location.hash = card.getAttribute('href');
+  openTitlePage(CARD.get(card.dataset.card));
 });
 
-let cwHold = null;
+let cardHold = null;
 document.addEventListener('keydown', (event) => {
-  const card = document.activeElement?.closest?.('.poster');
+  if (!actionSheet.hidden || event.altKey || event.ctrlKey || event.metaKey) return;
+  const card = cardFrom(document.activeElement);
   if (!card) return;
-  const href = card.getAttribute('href') || '';
-  const m = href.match(/^#\/title\/(movie|series)\/(tt\d+)/);
-  if (!m) return;
-  // Continue watching: a short press of OK plays, holding OK (or the Menu key) opens the details page.
-  if (card.dataset.cwPlay && event.key === 'Enter') {
+  const m = CARD.get(card.dataset.card);
+  if (event.key === 'Enter') {
     event.preventDefault();
-    if (!event.repeat && !cwHold) cwHold = { card, held: false, timer: setTimeout(() => { if (cwHold) { cwHold.held = true; location.hash = href; } }, 600) };
+    if (!event.repeat && !cardHold) cardHold = { card, held: false, timer: setTimeout(() => { if (cardHold) { cardHold.held = true; openTitlePage(m); } }, 600) };
     return;
   }
-  if (card.dataset.cwPlay && event.key === 'ContextMenu') { event.preventDefault(); location.hash = href; return; }
-  // The remote's Play button plays straight from any poster (series open their episode list).
-  if (['MediaPlayPause', 'MediaPlay'].includes(event.key)) {
-    event.preventDefault();
-    if (card.dataset.cwPlay) playDirect(card.dataset.cwType, card.dataset.cwPlay, card.dataset.cwLocal === '1');
-    else if (m[1] === 'movie') playDirect('movie', m[2], false);
-    else location.hash = href;
-  }
+  if (event.key === 'ContextMenu') { event.preventDefault(); openTitlePage(m); return; }
+  if (['MediaPlayPause', 'MediaPlay'].includes(event.key)) { event.preventDefault(); quickPlay(m); }
 });
 document.addEventListener('keyup', (event) => {
-  if (event.key !== 'Enter' || !cwHold) return;
-  const { card, held, timer } = cwHold;
+  if (event.key !== 'Enter' || !cardHold) return;
+  const { card, held, timer } = cardHold;
   clearTimeout(timer);
-  cwHold = null;
+  cardHold = null;
   event.preventDefault();
-  if (!held) playDirect(card.dataset.cwType, card.dataset.cwPlay, card.dataset.cwLocal === '1');
+  if (!held && card.isConnected) titleSheet(CARD.get(card.dataset.card));
 });

@@ -376,3 +376,21 @@ new MutationObserver((changes) => {
     else c.addedNodes.forEach(translateNode);
   }
 }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-label', 'title', 'placeholder'] });
+
+// Title sheet shared by every poster (Home, Discover, Search, Library).
+Object.assign(I18N.en, {
+  TYPE_MOVIE: 'Movie', TYPE_SERIES: 'Series', CHOOSE_EPISODE: 'Choose an episode', MOVIE_DETAILS: 'Movie details',
+  SHEET_SEASONS: '{{s}} seasons · {{e}} episodes', SHEET_FROM_DEVICE: 'From this device', SHEET_BEST_STREAM: 'Best stream for your settings',
+  SHEET_CHOOSE_STREAM_DESC: 'See every source, quality and language', SHEET_FILE_DESC: 'Subtitles, open with another player, delete',
+  SHEET_DOWNLOAD_DESC: 'Best quality for your settings, Greek subtitles', SHEET_QUALITY_DESC: 'Pick the file to download',
+  SHEET_DOWNLOAD_NEXT: 'Download next {{n}} unwatched', SHEET_DOWNLOAD_ALL: 'Download all {{n}} unwatched', SHEET_ONE_BY_ONE: 'Downloads one after another',
+  SHEET_DISMISS: 'Dismiss from Continue watching', SHEET_DETAILS_DESC: 'Cast, credits and every option', SEARCH_RESULTS: 'Results ({{n}})',
+});
+Object.assign(I18N.el, {
+  TYPE_MOVIE: 'Ταινία', TYPE_SERIES: 'Σειρά', CHOOSE_EPISODE: 'Επιλογή επεισοδίου', MOVIE_DETAILS: 'Λεπτομέρειες ταινίας',
+  SHEET_SEASONS: '{{s}} κύκλοι · {{e}} επεισόδια', SHEET_FROM_DEVICE: 'Από αυτή τη συσκευή', SHEET_BEST_STREAM: 'Η καλύτερη ροή για τις ρυθμίσεις σας',
+  SHEET_CHOOSE_STREAM_DESC: 'Όλες οι πηγές, ποιότητες και γλώσσες', SHEET_FILE_DESC: 'Υπότιτλοι, άνοιγμα με άλλο πρόγραμμα, διαγραφή',
+  SHEET_DOWNLOAD_DESC: 'Καλύτερη ποιότητα για τις ρυθμίσεις σας, ελληνικοί υπότιτλοι', SHEET_QUALITY_DESC: 'Επιλέξτε το αρχείο για λήψη',
+  SHEET_DOWNLOAD_NEXT: 'Λήψη των επόμενων {{n}} που δεν προβλήθηκαν', SHEET_DOWNLOAD_ALL: 'Λήψη και των {{n}} που δεν προβλήθηκαν', SHEET_ONE_BY_ONE: 'Λήψη ένα-ένα',
+  SHEET_DISMISS: 'Αφαίρεση από τη Συνέχιση παρακολούθησης', SHEET_DETAILS_DESC: 'Ηθοποιοί, συντελεστές και όλες οι επιλογές', SEARCH_RESULTS: 'Αποτελέσματα ({{n}})',
+});

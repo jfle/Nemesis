@@ -377,11 +377,8 @@ class MainActivity : AppCompatActivity() {
             PlaybackLauncher.choose(this@MainActivity, id)
         }
         @JavascriptInterface fun openTrailer(ytId: String) = runOnUiThread {
-            if (!Regex("^[A-Za-z0-9_-]{6,20}$").matches(ytId)) return@runOnUiThread
-            for (url in listOf("vnd.youtube:$ytId", "https://www.youtube.com/watch?v=$ytId")) {
-                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return@runOnUiThread } catch (_: Exception) { }
-            }
-            android.widget.Toast.makeText(this@MainActivity, "No app on this device can open the trailer.", android.widget.Toast.LENGTH_LONG).show()
+            // Play inside Nemesis Player; the YouTube app (with its profile chooser) is only a fallback.
+            if (!runCatching { TrailerActivity.open(this@MainActivity, ytId) }.getOrDefault(false)) TrailerActivity.openExternally(this@MainActivity, ytId)
         }
         @JavascriptInterface fun isTelevision(): Boolean = packageManager.hasSystemFeature("android.software.leanback")
         @JavascriptInterface fun setScreenPinned(pin: Boolean) = runOnUiThread {

@@ -213,11 +213,6 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .chip { min-height:44px; }
 .lc-img,.poster { border-radius:12px; }
 .lgrid { gap:16px; }
-#libbody .poster.cont { width:clamp(205px,43vw,328px); aspect-ratio:16/10; background:linear-gradient(150deg,#24538d,#10223d 85%); }
-#libbody .poster.cont .cap { padding:30px 14px 12px; }
-#libbody .poster.cont .cap b { display:block; font-size:1rem; }
-#libbody .poster.cont .cap span { margin-top:3px; color:#e0ebfa; }
-#libbody .poster.cont .badge { top:9px; bottom:auto; right:9px; }
 
 .setting-action { width:100%; text-align:left; }
 
@@ -233,7 +228,6 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .filter-bar { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 18px; }
 .filter-bar label { display:grid; flex:1 1 105px; max-width:230px; gap:4px; color:var(--muted); font-size:.85rem; }
 .filter-bar select { width:100%; min-height:44px; margin:0; padding:7px 10px; border:1px solid var(--line); border-radius:10px; background:var(--bg2); color:var(--text); font:inherit; }
-.discover-grid .poster { display:block; width:100%; }
 .discover-preview { padding:0 20px 20px; }
 .preview-background { display:block; width:100%; aspect-ratio:3/1; object-fit:cover; border-radius:12px; margin:0 0 16px; }
 .preview-summary { display:flex; align-items:center; gap:14px; }
@@ -287,7 +281,6 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .section-heading h2 { margin:0; font-size:1.25rem; }
 .inline-action { display:inline-flex; align-items:center; gap:4px; min-height:44px; color:var(--accent); font-size:.875rem; font-weight:650; }
 .inline-action svg, .calendar-entry > svg { width:18px; height:18px; flex-shrink:0; }
-.home-discover .rowline h3 { font-size:1rem; margin:10px 0 8px; }
 .setting-select select {
   max-width:min(48%, 230px); min-height:44px; padding:6px 8px; border:1px solid var(--line);
   border-radius:8px; color:var(--text); background:var(--card); font:inherit;
@@ -585,9 +578,6 @@ body.playing #navigation { display: none; }
 .sub-preview{margin:0 16px 14px;min-height:110px;border-radius:8px;display:flex;align-items:flex-end;justify-content:center;padding:18px;
   background:linear-gradient(135deg,#3a4a63,#1b2333 55%,#5a4632)}
 .sub-preview span{padding:2px 8px;border-radius:3px;line-height:1.35;font-weight:500;text-align:center}
-.poster .ptitle{display:none}
-.show-titles .poster .ptitle{display:block;position:absolute;left:0;right:0;bottom:0;padding:22px 6px 6px;font-size:12px;line-height:1.2;
-  color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.85));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .blur-unwatched .ep:not(.seen) .thumb img{filter:blur(10px);transform:scale(1.08)}
 
 /* ---------- 4.0: Stremio-style title page ---------- */
@@ -687,3 +677,34 @@ button.thumb{padding:0;border:0;cursor:pointer}
 .pin-key svg{width:22px;height:22px}
 .pin-key:hover,.pin-key:focus-visible{background:#5b3f8f}
 .pin-key:focus-visible{outline:3px solid #fff;outline-offset:2px}
+
+/* ---------- 4.6: one card system for Home, Discover, Search and Library ---------- */
+.rowline h2 { margin: 22px 0 8px; }
+.rowline h3 { font-size: 1.05rem; font-weight: 650; margin: 18px 0 8px; letter-spacing: -.01em; }
+.tile { min-width: 0; }
+.scroller .tile { flex: none; width: 118px; scroll-snap-align: start; }
+.tile .poster { display: block; width: 100%; }
+.tile-cap { padding: 6px 2px 0; }
+.scroller .tile-cap { display: none; }
+.show-titles .scroller .tile-cap { display: block; }
+.lc-s { color: var(--muted); }
+.results-title { margin: 6px 0 12px; }
+.lgrid .tile .poster, .lcard .lc-img { aspect-ratio: 2/3; }
+.poster, .lc-img { transition: transform .12s ease, box-shadow .12s ease; }
+.lcard:focus-visible { outline: none; }
+.poster:focus-visible, .lcard:focus-visible .lc-img {
+  outline: 3px solid var(--focus); outline-offset: 2px; transform: scale(1.04); box-shadow: 0 10px 26px #06040dcc;
+}
+.lcard:focus-visible .lc-t { color: #fff; }
+.poster.cont .ph { display: grid; }
+@media (min-width: 700px) { .scroller .tile { width: 150px; } }
+@media (prefers-reduced-motion: reduce) { .poster:focus-visible, .lcard:focus-visible .lc-img { transform: none; } }
+
+/* Title sheet: summary, then one list of actions like every other sheet. */
+.title-sheet { padding: 0 20px 6px; }
+.preview-progress { margin: 4px 0 0; color: var(--accent); font-weight: 650; }
+.title-actions { padding: 2px 0 6px; border-top: 1px solid var(--line); margin-top: 4px; }
+.title-actions:empty { display: none; }
+.title-actions .opt[aria-busy="true"] { opacity: .6; }
+.title-actions .opt:disabled { opacity: .55; }
+.title-sheet .preview-background { aspect-ratio: auto; height: clamp(90px, 20vh, 190px); }

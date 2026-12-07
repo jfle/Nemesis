@@ -71,6 +71,9 @@
         <activity android:name=".MpvPlayerActivity" android:exported="false" android:supportsPictureInPicture="true"
             android:theme="@style/Theme.NemesisPlayer.Player"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
+        <activity android:name=".TrailerActivity" android:exported="false"
+            android:theme="@style/Theme.NemesisPlayer.Player"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.playback" android:exported="false"
             android:grantUriPermissions="true">
