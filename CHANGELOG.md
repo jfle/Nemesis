@@ -1,0 +1,53 @@
+# Changelog
+
+What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
+
+## Unreleased
+
+- The catalogue and metadata section is renamed **NeMetaData** (was NeMedata).
+
+## 5.1
+
+- The built-in stream aggregator is now called **NemeStreams**, and the catalogue and metadata section **NeMetaData** (Settings › Library account & NemeStreams).
+- Neutral wording throughout the app: the account that syncs your library and watch history is the **library account**. Nothing changes in how it works, and existing sign-ins, settings and download jobs carry over.
+
+## 5.0
+
+- **Stream rules:** a new tab in Settings (see *Features*). All sources are debrid links, so seeders and torrent health are not used; *instant (cached) only* is the rule that matters. The stream picker says how many streams the rules left out. When no stream passes, it can list every stream with the broken rule marked, or show none; automatic play and Smart Downloads never take a stream that breaks a rule.
+
+## 4.9
+
+- **Set up from a phone or computer:** see *Features*. Signed-in browsers are listed on the TV and can be signed out one by one or all at once; the feature can be switched off on the TV only. The code changes after each use and every 10 minutes, five wrong codes lock pairing for a minute, and API keys are never shown in any browser.
+- **AI subtitles:** DeepSeek and the other cloud providers are tried first, with the local model as backup; the local-first order can still be chosen.
+
+## 4.2
+
+- **Mini-series (complete):** a new row on Home, right after *Popular series*, and a new catalog in **Discover › Series**. It lists shows that are finished with a real ending (TMDB status *Ended*, not *Cancelled*), have a single season and at most 10 episodes. In Discover, the **Episodes** filter changes the limit to 6, 8, 12 or 15. Each poster shows the episode count next to the rating (for example *★ 7.9 · 8 ep*), and **Download season** on the title page downloads the whole series. Needs a TMDB API key in **Library account & NemeStreams**.
+
+## 4.1
+
+- **My Apps:** a new menu page with shortcuts to your other Android apps, for example Greek TV Lite. Add, remove and reorder them in **Settings › My Apps**, which lists every app installed on the device and has a search box. Select a tile to open the app (on Google TV boxes the TV version of the app opens). An app that is later uninstalled stays greyed out until you remove it. Home Assistant can open the My Apps page.
+- **Hidden apps (4.1.1):** set a 4-digit PIN in **Settings › My Apps › Hidden apps**, then hide any of your apps with the crossed-eye button. Hidden apps disappear everywhere (the My Apps page, the settings lists, even the list of apps on the device) until the PIN is typed. Type it on the PIN pad (lock icon on My Apps), or press the 4 digits on the remote's number keys while on My Apps. They lock again when you press **Lock**, leave My Apps / Settings, open an app, or after 15 minutes. After 5 wrong tries the PIN pad waits 60 seconds. Only a salted hash of the PIN is stored. Removing the PIN makes every hidden app visible again.
+
+## 4.0
+
+- Select a title in **Discover** to preview its artwork and summary, open its trailer, save it to your library, or open the full title.
+- Open a downloaded movie or episode's download options and select **Retry subtitle translation** to find the source again, translate it and check the timing against the copy on the device. Existing tracks remain available when a provider fails to finish. See the result in **Download activity**.
+- For **Claude Pro**, select **Translate with Claude Pro** from a download's options. Attach the exported text in Claude, then import or paste the completed Greek SRT. Nemesis Player checks that the result matches the exported subtitle's cue timing and adds it as another track.
+
+## 3.0 — the perfect-experience release
+- **Best picture for *this* device.** New default quality **Best for this device**: the app reads the screen and the hardware decoders at start. On an 11-inch Galaxy Tab S10 Lite (2112×1320 LCD, no HDR, HEVC/H.264/VP9 in hardware, no AV1, no DTS) it picks **1080p SDR HEVC/H.264**. 4K is wasted storage on that screen, HDR looks washed out, Dolby Vision profile 5 shows green/purple, and AV1 and DTS have no hardware decoder there.
+- **Streams are chosen for subtitles too.** Each stream is scored by its source (**WEB-DL > BluRay > WEBRip > REMUX > TV/DVR > DVD > cinema recordings**) *and* by whether OpenSubtitles has a subtitle in your language made for that release (same group / source / service / edition, fps). The stream list shows the source and a green ✓ when a subtitle fits. Why both: for titles from ~2015 on, most Greek and English subtitles are timed to WEB-DL at 23.976 fps, but for older films many Greek subtitles were made for DVD rips (25 fps), so a blanket "prefer WEB-DL" can pick a stream no Greek subtitle fits.
+- **Real subtitles first, AI second.** The app looks for a native track in OpenSubtitles and can translate a matching English track as a fallback. Within OpenSubtitles, the subtitle made for your release comes first and cinema-recording timings come last. Each saved subtitle's release and fps go to `<video>.subsmeta.json`.
+- **Sync that works.** A split-aware aligner (`SplitSync.kt`, alass-style) finds a constant delay, any frame-rate stretch (standard 25↔23.976 etc. *and* slow non-standard drift) and **different cuts**: TV/DVR ad breaks and extended scenes get one delay per part. A wrong subtitle is never "fixed": every part has to prove itself against chance.
+- **The audio is the ground truth.** After a download the app listens to the **whole** audio track with a voice detector that adapts to quiet and loud scenes and ignores bass-heavy music. The English reference subtitle is first checked against the speech and corrected, then used to time the Greek ones. If it doesn't fit the video at all, the Greek subtitles are timed against the speech directly.
+- **Local model: one check per session.** Before using a local model (LM Studio), the app does one quick TCP check of its port and remembers the answer (offline is re-checked after 3 minutes). Away from home, translation goes straight to your cloud providers instead of waiting on the PC for every batch. Settings shows the status.
+
+### 3.0.2
+- **Fast start on the quickest source:** before an automatic download starts, the top three sources are tested in parallel for about 4 seconds (time to first byte included) and the fastest is used, unless the best-ranked one is close.
+- **Quicker switching:** a slow stream is judged after 20 s (was 45 s) on 10-second windows, and only when both the last window and the average since the start are too slow. Streams chosen by hand and finished files are never touched.
+
+### 3.0.1
+- **Every existing download is re-synced once** by the 3.0 engine (whole audio track, split-aware), one file at a time in the background. It's resumable, and a notice says when it's done.
+- **Storage-aware downloads:** "Best for this device" downloads 4K on a 4K TV box only when the file fits comfortably (≈ a third of the free space for a film, 10% for an episode), otherwise 1080p.
+- **Streaming is never limited by storage or by the quality setting** (now *Download quality*): it always picks the best the device can show (4K HDR/Dolby Vision on the 4K TV box, 1080p on the 11-inch tablet).

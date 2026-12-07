@@ -2343,7 +2343,7 @@ route(/^\/(sources|setup)$/, async (view) => {
     <input id="import-stream-file" type="file" accept=".json,application/json" hidden>
     <div class="row-actions"><button class="btn grey" id="import-streams">Import AIOStreams export</button><button class="btn grey" id="test">Test providers</button><button class="btn white" id="save">Save providers</button></div>
     <div id="stream-output" role="status"></div>
-    <div class="section-title">NeMedata</div>
+    <div class="section-title">NeMetaData</div>
     <p class="muted small">Add a TMDB API key to use TMDB charts, regional streaming catalogs and localized title details.</p>
     <label class="small muted" for="tmdb-key">TMDB API key or read access token</label>
     <input class="ta" id="tmdb-key" type="password" autocomplete="off" placeholder="${c.hasTmdbKey ? 'Key saved' : 'Enter a key'}">
