@@ -103,7 +103,7 @@ class AiTranslatorTest {
     @Test fun localFirstThenProvidersInOrderAndFailedOnesAreSkipped() {
         val local = MockLlm("LOC").also { it.start() }; val a = MockLlm("A").also { it.start() }; val b = MockLlm("B").also { it.start() }
         try {
-            val st = store(local.base, a.base to "ka", b.base to "kb")
+            val st = store(local.base, a.base to "ka", b.base to "kb").apply { localModelFirst = true }   // optional order since 4.8.2
             val tr = AiTranslator(st)
             assertEquals(listOf("Local model", "Custom OpenAI-compatible", "Custom OpenAI-compatible"), tr.chain().map { it.label })
 

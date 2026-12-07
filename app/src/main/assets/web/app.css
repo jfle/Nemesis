@@ -741,3 +741,10 @@ a.person:focus-visible .person-photo img { transform: scale(1.06); }
 .person-bio p { margin: 0 0 6px; line-height: 1.6; color: #e9e4f2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden; }
 .person-bio p.open { display: block; }
 @media (max-width: 560px) { .person-intro { flex-direction: column; } }
+
+/* Set up from phone or computer */
+.set .r.remote-pair{align-items:center;gap:22px}
+.remote-qr{width:190px;height:190px;flex:none;border-radius:12px;background:#fff;padding:6px;box-sizing:border-box;image-rendering:pixelated}
+.remote-url{display:block;font-weight:700;font-size:1.15rem;margin:.15em 0 .3em;word-break:break-all}
+.remote-code{display:block;font-size:2.1rem;font-weight:800;letter-spacing:.14em;margin:.1em 0;font-variant-numeric:tabular-nums}
+@media (max-width:520px){.set .r.remote-pair{flex-direction:column;align-items:flex-start}}

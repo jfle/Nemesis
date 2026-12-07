@@ -28,6 +28,8 @@ object Core {
     lateinit var gpt: ChatGptAuth
     lateinit var xai: XaiAuth; private set
     private var server: ApiServer? = null
+    /** The app's API, also used by [RemoteSetup] for paired phone and computer browsers. */
+    fun api(): ApiServer? = server
     @Volatile private var ready = false
 
     /** Loads Silero VAD (pure Kotlin) and proves it runs; the energy speech detector stays in use if it can't. */
@@ -73,6 +75,7 @@ object Core {
         Thread { loadSilero() }.apply { name = "vad-load"; priority = Thread.MIN_PRIORITY }.start()
         ready = true
         ConfigReplication.start()
+        RemoteSetup.init(data)
         // 3.0.1: every download is (re)synced once by the current engine — audio-based, split-aware
         Thread {
             Thread.sleep(20_000)

@@ -76,7 +76,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
     private fun checkPost(session: IHTTPSession) {
         if (session.headers["x-stremioffline"] != "1") throw ApiError(403, "Forbidden")
         val origin = session.headers["origin"]
-        if (origin != null && origin != "null" && !origin.endsWith("//127.0.0.1:${Core.PORT}") && !origin.endsWith("//localhost:${Core.PORT}")) throw ApiError(403, "Forbidden origin")
+        val remoteOk = RemoteSetup.remoteRequest.get() == true && origin?.substringAfter("//") == session.headers["host"]
+        if (origin != null && origin != "null" && !remoteOk && !origin.endsWith("//127.0.0.1:${Core.PORT}") && !origin.endsWith("//localhost:${Core.PORT}")) throw ApiError(403, "Forbidden origin")
     }
 
     private fun libraryState(): JSONObject {
@@ -113,6 +114,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/config-replication" -> return json(ConfigReplication.status())
                 p == "/api/update" -> return json(Updater.check(s.parameters["force"] != null))
                 p == "/api/ai/config" -> return json(Core.ai.store.publicJson())
+            p == "/api/remote" -> return json(RemoteSetup.status())
                 p == "/api/ai/history" -> return json(Core.diagnostics.translations.snapshot())
                 p == "/api/diagnostics/errors" -> return json(Core.diagnostics.errors.snapshot())
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))
@@ -297,6 +299,12 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 Core.library.delete(id); return json(JSONObject().put("ok", true))
             }
             "/api/ai/config" -> { Core.ai.store.update(b); return json(Core.ai.store.publicJson()) }
+            "/api/remote/code" -> { RemoteSetup.newCode(); return json(RemoteSetup.status()) }
+            "/api/remote/revoke" -> { RemoteSetup.revoke(b.str("id")); return json(RemoteSetup.status()) }
+            "/api/remote/enabled" -> {
+                if (RemoteSetup.remoteRequest.get() == true) throw ApiError(403, "Turn this on or off on the TV itself.")
+                RemoteSetup.setEnabled(b.optBoolean("enabled", true)); return json(RemoteSetup.status())
+            }
             "/api/ai/test" -> {
                 val store = Core.ai.store
                 val prov = if (b.optString("kind") == "xaisignin") {

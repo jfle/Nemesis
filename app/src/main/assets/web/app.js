@@ -1756,6 +1756,7 @@ function drawSettings() {
   const q = [['auto', 'Best for this device', s.deviceCaps ? `Recommended · ${s.deviceCaps}` : 'Recommended · picks the resolution that fills your screen'], ['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
   let body = '';
   if (settingsTab === 'general') body = [
+    `<section class="settings-section" id="remote-setup"><h2 class="section-title">${APP ? 'Set up from phone or computer' : 'Phone & computer setup'}</h2><div class="set"><div class="r"><span class="grow"><small>Loading…</small></span></div></div></section>`,
     group(t('SETTINGS_GROUP_LANGUAGE_DISPLAY'), [
       sel('uiLanguage', t('SETTINGS_INTERFACE_LANGUAGE'), '', Object.entries(UI_LANGUAGE_NAMES), s.uiLanguage || 'en'),
       sel('uiZoom', t('SETTINGS_UI_ZOOM'), t('SETTINGS_UI_ZOOM_DESC'), [[60, '60%'], [70, '70%'], [80, '80%'], [90, '90%'], [100, '100%'], [115, '115%'], [130, '130%']], s.uiZoom || 100, true),
@@ -1864,6 +1865,7 @@ function drawSettings() {
   document.querySelectorAll('[data-settings-tab]').forEach((b) => {
     b.onclick = () => { settingsTab = b.dataset.settingsTab; drawSettings(); $(`[data-settings-tab="${settingsTab}"]`)?.focus(); };
   });
+  if (settingsTab === 'general') drawRemoteSetup();
   $('#screen-pin')?.addEventListener('click', () => window.Android.setScreenPinned(!window.Android.isScreenPinned()));
   bindAudioLanguage(s);
   document.querySelectorAll('[data-subtitle-code]').forEach((button) => {
@@ -2556,3 +2558,75 @@ document.addEventListener('keyup', (event) => {
   event.preventDefault();
   if (!held && card.isConnected) titleSheet(CARD.get(card.dataset.card));
 });
+
+// ---- Set up from phone or computer (RemoteSetup.kt) ----
+let remoteTimer = 0;
+const fmtRemoteCode = (c) => (c ? `${c.slice(0, 3)} ${c.slice(3)}` : '');
+async function drawRemoteSetup() {
+  const box = $('#remote-setup');
+  if (!box) return;
+  clearTimeout(remoteTimer);
+  const set = box.querySelector('.set');
+  const row = (html) => `<div class="r">${html}</div>`;
+  const focusId = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : '';
+  let s;
+  try { s = await api('/api/remote'); } catch (e) { set.innerHTML = row(`<span class="grow"><small>${esc(e.message)}</small></span>`); return; }
+  if (!box.isConnected) return;
+  const ago = (ms) => {
+    const m = Math.round((Date.now() - ms) / 60000);
+    return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+  };
+  if (s.remote) {
+    set.innerHTML = row(`<span class="grow"><b>Connected to ${esc(s.deviceName)}</b><small>You are changing this device's settings from your browser. Changes apply straight away.</small></span>`)
+      + `<button class="r setting-action" id="remote-logout"><span class="grow"><b>Sign out this browser</b><small>You will need the code shown on the TV to connect again.</small></span>${ICON.chev}</button>`;
+    $('#remote-logout').onclick = async () => {
+      await fetch('/remote/logout', { method: 'POST', headers: { 'X-StremiOffline': '1' } }).catch(() => {});
+      location.replace('/remote/pair');
+    };
+    return;
+  }
+  const toggle = `<button class="r setting-action" id="remote-toggle" aria-pressed="${s.enabled}"><span class="grow"><b>Allow setup from phone or computer</b><small>Only browsers on your home network that scan the QR code or enter the code.</small></span><span class="switch ${s.enabled ? 'on' : ''}"></span></button>`;
+  const list = s.sessions.map((d) => `<div class="r"><span class="grow"><b>${esc(d.name)}</b><small>Last used ${ago(d.lastSeen)}</small></span><button class="btn grey" id="remote-revoke-${esc(d.id)}" data-remote-revoke="${esc(d.id)}">Sign out</button></div>`).join('');
+  if (!s.enabled) set.innerHTML = toggle;
+  else if (!s.url) set.innerHTML = row('<span class="grow"><b>Not connected to a network</b><small>Connect this device to Wi-Fi or Ethernet to set it up from a phone or computer.</small></span>') + toggle;
+  else set.innerHTML = `<div class="r remote-pair"><img id="remote-qr" class="remote-qr" src="${esc(s.qr || '')}" width="190" height="190" alt="QR code for setup from a phone">
+      <span class="grow"><b>Scan with your phone's camera</b><small>Or on a computer, open</small><span class="remote-url">${esc(s.url)}</span><small>and enter this code:</small><span class="remote-code" id="remote-code">${esc(fmtRemoteCode(s.code))}</span><small id="remote-expiry"></small></span></div>
+    <button class="r setting-action" id="remote-new-code"><span class="grow"><b>New code</b><small>The code also changes after each use and every 10 minutes.</small></span>${ICON.refresh}</button>
+    ${list ? `<div class="r"><span class="grow"><b>Signed-in browsers</b><small>They can change this device's settings until you sign them out.</small></span><button class="btn grey" id="remote-revoke-all" data-remote-revoke="all">Sign out all</button></div>${list}` : ''}
+    ${toggle}`;
+  if (focusId) $(`#${focusId}`)?.focus({ preventScroll: true });
+  $('#remote-toggle').onclick = async () => {
+    try { await api('/api/remote/enabled', { enabled: !s.enabled }); } catch (e) { toast(e.message); }
+    await drawRemoteSetup();
+    $('#remote-toggle')?.focus({ preventScroll: true });
+  };
+  set.querySelectorAll('[data-remote-revoke]').forEach((b) => {
+    b.onclick = async () => {
+      try { await api('/api/remote/revoke', { id: b.dataset.remoteRevoke }); toast('Signed out'); } catch (e) { toast(e.message); }
+      await drawRemoteSetup();
+      ($('#remote-new-code') || $('#remote-toggle'))?.focus({ preventScroll: true });
+    };
+  });
+  const showCode = (n) => {
+    const qr = $('#remote-qr'); const code = $('#remote-code'); const ex = $('#remote-expiry');
+    if (qr && n.qr && n.code !== s.code) qr.src = n.qr;
+    if (code) code.textContent = fmtRemoteCode(n.code);
+    if (ex && n.expiresIn != null) ex.textContent = `Changes in ${Math.max(1, Math.ceil(n.expiresIn / 60))} min`;
+    s = { ...s, code: n.code, qr: n.qr };
+  };
+  if ($('#remote-new-code')) $('#remote-new-code').onclick = async () => {
+    try { showCode(await api('/api/remote/code', {})); } catch (e) { toast(e.message); }
+  };
+  showCode(s);
+  // Keep the QR code and code current without redrawing, so the remote's focus stays where it is.
+  const tick = async () => {
+    if (!box.isConnected) return;
+    try {
+      const n = await api('/api/remote');
+      if (n.enabled !== s.enabled || n.sessions.length !== s.sessions.length || !!n.url !== !!s.url) { drawRemoteSetup(); return; }
+      showCode(n);
+    } catch (_) { /* try again on the next tick */ }
+    remoteTimer = setTimeout(tick, 4000);
+  };
+  if (s.enabled && s.url) remoteTimer = setTimeout(tick, 4000);
+}
