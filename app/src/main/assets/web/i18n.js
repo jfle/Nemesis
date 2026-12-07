@@ -406,3 +406,13 @@ Object.assign(I18N.el, {
   MOVIES: 'Ταινίες', SERIES: 'Σειρές', NO_TITLES: 'Δεν βρέθηκαν άλλοι τίτλοι.',
   KNOWN_FOR_ACTING: 'Ηθοποιός', KNOWN_FOR_DIRECTING: 'Σκηνοθέτης', KNOWN_FOR_WRITING: 'Σεναριογράφος', KNOWN_FOR_PRODUCTION: 'Παραγωγός',
 });
+
+// Stream rules (5.0)
+Object.assign(I18N.en, {
+  RULES_NAV: 'Stream rules', RULES_LEAVE_OUT: 'Leave out', RULES_RES_SIZE: 'Resolution and size', RULES_AUDIO: 'Audio',
+  RULES_GROUPS: 'Release groups', RULES_KEYWORDS: 'Keywords', RULES_RANKING: 'Ranking and results', RULES_CONTENT: 'Catalogue content',
+});
+Object.assign(I18N.el, {
+  RULES_NAV: 'Κανόνες ροών', RULES_LEAVE_OUT: 'Εξαίρεση', RULES_RES_SIZE: 'Ανάλυση και μέγεθος', RULES_AUDIO: 'Ήχος',
+  RULES_GROUPS: 'Ομάδες κυκλοφορίας', RULES_KEYWORDS: 'Λέξεις-κλειδιά', RULES_RANKING: 'Κατάταξη και αποτελέσματα', RULES_CONTENT: 'Περιεχόμενο καταλόγων',
+});

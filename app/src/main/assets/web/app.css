@@ -748,3 +748,16 @@ a.person:focus-visible .person-photo img { transform: scale(1.06); }
 .remote-url{display:block;font-weight:700;font-size:1.15rem;margin:.15em 0 .3em;word-break:break-all}
 .remote-code{display:block;font-size:2.1rem;font-weight:800;letter-spacing:.14em;margin:.1em 0;font-variant-numeric:tabular-nums}
 @media (max-width:520px){.set .r.remote-pair{flex-direction:column;align-items:flex-start}}
+
+/* Settings › Stream rules */
+.rules-root{display:contents}
+.rule-list .grow{min-width:0}
+.rule-chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 8px}
+.rule-chip{display:inline-flex;gap:4px;align-items:center}
+.chip,.chip-move{border:1px solid var(--line);background:var(--bg2);color:var(--text);border-radius:999px;padding:6px 12px;font:inherit;font-size:.9rem;cursor:pointer}
+.chip-move{padding:6px 10px}
+.chip:hover,.chip-move:hover{border-color:var(--accent)}
+.chip:focus-visible,.chip-move:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.rule-add{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.rule-add input,.rule-add select{flex:1;min-width:170px;max-width:340px;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font:inherit}
+.rule-broken,.rule-warn{color:#ffb38a}

@@ -115,6 +115,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/update" -> return json(Updater.check(s.parameters["force"] != null))
                 p == "/api/ai/config" -> return json(Core.ai.store.publicJson())
             p == "/api/remote" -> return json(RemoteSetup.status())
+            p == "/api/rules/options" -> return json(StreamRules.options())
                 p == "/api/ai/history" -> return json(Core.diagnostics.translations.snapshot())
                 p == "/api/diagnostics/errors" -> return json(Core.diagnostics.errors.snapshot())
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))

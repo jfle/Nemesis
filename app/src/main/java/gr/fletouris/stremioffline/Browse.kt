@@ -406,7 +406,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     /** Online stream lists are kept for 3 minutes and shared between simultaneous callers, so a prefetch makes Play now instant. */
     fun streamsCached(type: String, sid: String, online: Boolean, fast: Boolean): JSONObject {
         if (!online) return streams(type, sid, false)
-        val key = "$type|$sid|$fast|${cfg.audioLanguage}|${cfg.streamProviders.map(OnlinePlayback::sourceKey)}"
+        val key = "$type|$sid|$fast|${cfg.audioLanguage}|${cfg.streamRules.hashCode()}|${cfg.streamProviders.map(OnlinePlayback::sourceKey)}"
         streamCache[key]?.let { if (System.currentTimeMillis() - it.first < 180_000) return it.second }
         var mine = false
         val task = streamFlight.computeIfAbsent(key) { mine = true; java.util.concurrent.FutureTask { streams(type, sid, true, fast = fast) } }
@@ -442,7 +442,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     }
 
     fun streams(type: String, sid: String, online: Boolean = false, fast: Boolean = false): JSONObject {
-        val allowed = AudioLanguages.allowed(cfg.audioLanguage)
+        val rules = cfg.streamRules
+        val allowed = rules.audioLanguages.ifEmpty { AudioLanguages.allowed(cfg.audioLanguage) }
         val manifests = cfg.streamProviders
         if (manifests.isEmpty()) throw ApiError(400, "Set up a stream provider in Settings › Account & sources › AIOStreams.")
         val out = mutableListOf<JSONObject>(); val errors = JSONArray()
@@ -523,6 +524,9 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     if (online) "auto" else cfg.quality, cfg.preferCompatible)
                 val cid = cands.create(s, type, sid, m, name)
                 val cached = CACHED_STREAM.containsMatchIn(label)
+                val facts = StreamRules.Facts(label, filename, tok, res, size, ranked.release, audio, cached, type == "movie")
+                val blocked = rules.blockedBy(facts, allowed)
+                val (extra, extraWhy) = rules.bonus(facts, ranked.why.any { it.contains("subtitle") })
                 out += JSONObject().put("cid", cid).put("source", name).put("name", s.optString("name").replace(Regex("\\s*\\n\\s*"), " "))
                     .put("autoSafe", !online || !cfg.safeAutoStreams || StreamRank.automaticVideoSafe(label, filename, caps))
                     .put("title", s.optString("title", s.optString("description"))).put("label", label)
@@ -533,9 +537,10 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     .put("audioConfirmed", reportedAudio.isNotEmpty())
                     .put("audioAllowed", reportedAudio.isEmpty() || audioRank > 0)
                     .put("sourceType", StreamRank.sourceScore(ranked.release).second ?: JSONObject.NULL)
-                    .put("why", JSONArray(ranked.why))
+                    .put("why", JSONArray(ranked.why + extraWhy))
+                    .put("ruleBlocked", blocked ?: JSONObject.NULL)
                     .put("subFit", ranked.why.firstOrNull { it.contains("subtitle") } ?: JSONObject.NULL)
-                    .put("score", ranked.score + if (cached) 20 else 0).also { i++ }
+                    .put("score", ranked.score + extra + if (cached) 20 else 0).also { i++ }
             }
         }
         val preferred = if (online) OnlinePlayback.preferredSource(type, sid) else null
@@ -548,15 +553,26 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 why?.let { o.getJSONArray("why").put(it) }
             }
         }
-        val ranked = options.sortedWith(compareByDescending<JSONObject> { it.optBoolean("autoSafe") }
+        // Stream rules: streams that break a rule are left out; if none pass, either all are shown marked or none.
+        val passing = options.filter { it.isNull("ruleBlocked") }
+        val relaxed = passing.isEmpty() && options.isNotEmpty()
+        val pool = if (!relaxed) passing else if (rules.whenNoneMatch == "relax") options else emptyList()
+        if (relaxed && pool.isEmpty()) errors.put("No stream matches your stream rules (${options.size} found). Change them in Settings › Stream rules.")
+        val ranked = pool.sortedWith(compareByDescending<JSONObject> { it.optBoolean("autoSafe") }
             .thenByDescending { it.optInt("audioRank") }
             .thenByDescending { it.optBoolean("audioConfirmed") }
             .thenByDescending { preferred != null && candidateSource(it) == preferred }
             .thenByDescending { it.getDouble("score") })
         ranked.firstOrNull { it.optBoolean("autoSafe") && (it.optBoolean("audioAllowed") || type !in setOf("movie", "series")) }
             ?.put("recommended", true)
-        val kept = ranked.take(STREAMS_KEPT).let { top -> if (top.none { it.optBoolean("recommended") }) top + ranked.filter { it.optBoolean("recommended") } else top }
+        val perRes = HashMap<String, Int>()
+        val limited = if (rules.perResolution <= 0) ranked else ranked.filter {
+            val k = it.optString("res"); val n = perRes.getOrDefault(k, 0); perRes[k] = n + 1
+            n < rules.perResolution || it.optBoolean("recommended")
+        }
+        val kept = limited.take(rules.maxResults).let { top -> if (top.none { it.optBoolean("recommended") }) top + limited.filter { it.optBoolean("recommended") } else top }
         return JSONObject().put("streams", JSONArray(kept)).put("errors", errors)
+            .put("rules", JSONObject().put("filtered", options.size - passing.size).put("relaxed", relaxed && pool.isNotEmpty()))
             .put("audioPolicy", allowed.joinToString(" or ") { AudioLanguages.display(it) })
     }
 
@@ -601,6 +617,9 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val r = streams(type, sid)
         val list = r.getJSONArray("streams")
         val errs = r.getJSONArray("errors")
+        // Automatic downloads never take a stream that breaks a stream rule.
+        if (r.optJSONObject("rules")?.optBoolean("relaxed") == true)
+            throw ApiError(404, "No stream matches your stream rules. Pick one yourself or change Settings › Stream rules.")
         if (list.length() > 0 && (0 until list.length()).none { list.getJSONObject(it).optBoolean("audioAllowed") }) {
             val languages = AudioLanguages.allowed(cfg.audioLanguage).joinToString(" or ") { AudioLanguages.display(it) }
             throw ApiError(404, "No stream advertises $languages audio. Pick another source or change Audio language in Settings.")

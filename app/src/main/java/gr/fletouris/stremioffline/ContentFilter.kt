@@ -6,7 +6,7 @@ import java.util.Locale
 
 /** Uses production origin and original language. Dubbed audio and availability region are independent. */
 internal object ContentFilter {
-    private val excludedCountries = setOf(
+    val DEFAULT_COUNTRIES = setOf(
         "AF", "AM", "AZ", "BH", "BD", "BT", "BN", "KH", "CN", "GE", "HK", "IN", "ID", "IR", "IQ",
         "IL", "JP", "JO", "KZ", "KW", "KG", "LA", "LB", "MO", "MY", "MV", "MN", "MM", "NP", "KP",
         "OM", "PK", "PS", "PH", "QA", "SA", "SG", "KR", "LK", "SY", "TW", "TJ", "TH", "TL", "TR",
@@ -23,20 +23,26 @@ internal object ContentFilter {
         "czechoslovakia" to "CS", "west germany" to "DE", "east germany" to "DE", "czech republic" to "CZ",
         "uk" to "GB", "usa" to "US", "united states of america" to "US",
     )
-    private val excludedLanguages = setOf(
+    val DEFAULT_LANGUAGES = setOf(
         "asm", "aze", "ben", "bod", "bur", "ceb", "dzo", "fas", "fil", "guj", "heb", "hin", "ind",
         "jav", "jpn", "kan", "kas", "kat", "kaz", "khm", "kir", "kor", "kur", "lao", "mal", "mar", "mon",
         "msa", "may", "mya", "nep", "ori", "pan", "per", "pus", "san", "sin", "snd", "tam", "tel",
         "tgk", "tgl", "tha", "tib", "tur", "tuk", "uig", "urd", "uzb", "vie", "zho",
     )
 
-    fun excluded(title: JSONObject): Boolean = title.optBoolean("adult") ||
-        countries(title).any { it in excludedCountries } ||
-        AudioLanguages.code(title.str("original_language")) in excludedLanguages ||
-        (values(title.optJSONArray("genres")) + values(title.optJSONArray("genre"))).any { genre ->
-            val name = (genre as? JSONObject)?.str("name") ?: genre as? String
-            name.equals("anime", ignoreCase = true) || name.equals("hentai", ignoreCase = true)
-        }
+    /** Settings › Stream rules › Catalogue content (defaults above until changed). */
+    private fun rules(): ContentRules = runCatching { Core.cfg.contentRules }.getOrDefault(ContentRules())
+
+    fun excluded(title: JSONObject): Boolean {
+        val r = rules()
+        return title.optBoolean("adult") ||
+            countries(title).any { it in r.countries } ||
+            AudioLanguages.code(title.str("original_language")) in r.languages ||
+            (values(title.optJSONArray("genres")) + values(title.optJSONArray("genre"))).any { genre ->
+                val name = (genre as? JSONObject)?.str("name") ?: genre as? String
+                (r.hideAnime && name.equals("anime", ignoreCase = true)) || name.equals("hentai", ignoreCase = true)
+            }
+    }
 
     fun hasCountry(title: JSONObject): Boolean = countries(title).isNotEmpty()
 

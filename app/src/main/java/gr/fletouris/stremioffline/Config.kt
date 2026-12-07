@@ -39,6 +39,8 @@ class Config(private val ctx: Context) {
     @Volatile var updateToken: String? = null   // read-only GitHub token, only needed while the repository is private
     @Volatile var introSkip = "auto"      // opening credits: "auto" (skip with Undo), "button" or "off"
     @Volatile var audioLanguage = "eng"
+    @Volatile var streamRules = StreamRules()
+    @Volatile var contentRules = ContentRules()
     var subtitleLangs = mutableListOf("ell")
     @Volatile var translationLanguage: String? = null
     @Volatile var launchOnBoot = false
@@ -123,6 +125,8 @@ class Config(private val ctx: Context) {
         subOutline = j.optString("subOutline", "shadow").takeIf { it in SUB_OUTLINES } ?: "shadow"
         introSkip = j.optString("introSkip", "auto").takeIf { it in setOf("auto", "button", "off") } ?: "auto"
         audioLanguage = AudioLanguages.preference(j.optString("audioLanguage"))
+        streamRules = StreamRules.from(j.optJSONObject("streamRules"))
+        contentRules = ContentRules.from(j.optJSONObject("contentRules"))
         j.optJSONArray("subtitleLangs")?.let { a -> subtitleLangs = MutableList(a.length()) { a.getString(it) } }
         translationLanguage = j.str("translationLanguage")?.takeIf { it in AiKinds.languages }
         launchOnBoot = j.optBoolean("launchOnBoot")
@@ -189,6 +193,7 @@ class Config(private val ctx: Context) {
         put("introSkip", introSkip)
         put("episodeAlerts", episodeAlerts)
         put("audioLanguage", audioLanguage)
+        put("streamRules", streamRules.toJson()); put("contentRules", contentRules.toJson())
         put("subtitleLangs", JSONArray(subtitleLangs))
         put("translationLanguage", translationLanguage ?: JSONObject.NULL)
         put("translationLanguages", JSONObject(AiKinds.languages))
@@ -300,6 +305,8 @@ class Config(private val ctx: Context) {
         if (p.has("subBackground") && p.optString("subBackground") in SUB_BACKGROUNDS) subBackground = p.optString("subBackground")
         if (p.has("subOutline") && p.optString("subOutline") in SUB_OUTLINES) subOutline = p.optString("subOutline")
         if (p.has("audioLanguage")) audioLanguage = AudioLanguages.preference(p.optString("audioLanguage"))
+        if (p.has("streamRules")) streamRules = StreamRules.from(p.optJSONObject("streamRules"))
+        if (p.has("contentRules")) contentRules = ContentRules.from(p.optJSONObject("contentRules"))
         if (p.has("subtitleLangs")) subtitleLangs = list(p.get("subtitleLangs")).map { U.normLang(it) }.filter { it != "und" }.distinct().toMutableList().ifEmpty { mutableListOf("ell") }
         if (p.has("translationLanguage")) translationLanguage = p.str("translationLanguage")?.takeIf { it in AiKinds.languages }
         if (p.has("launchOnBoot")) launchOnBoot = p.optBoolean("launchOnBoot")

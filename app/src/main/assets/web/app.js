@@ -502,11 +502,11 @@ async function changeLibrary(id, type, action, extra = {}) {
   } catch (error) { toast(error.message); }
 }
 
-function showStreamPicker({ heading, streams, audioPolicy, disk, choose }) {
+function showStreamPicker({ heading, streams, audioPolicy, disk, choose, rules }) {
   const resolutions = [...new Set(streams.map((stream) => stream.res).filter(Boolean))];
   const languages = [...new Set(streams.flatMap((stream) => stream.audio || []))].sort();
   sheet(`<h3>${esc(heading)}</h3>
-    <div class="sheet-copy">${disk ? storageAvailable(disk) : ''}${audioPolicy ? `<p class="muted small">Audio preference: ${esc(audioPolicy)}. Unlabeled tracks are checked when available.</p>` : ''}</div>
+    <div class="sheet-copy">${streamRulesNote(rules)}${disk ? storageAvailable(disk) : ''}${audioPolicy ? `<p class="muted small">Audio preference: ${esc(audioPolicy)}. Unlabeled tracks are checked when available.</p>` : ''}</div>
     <div class="stream-filters filter-bar">
       ${filterSelect('stream-resolution', 'Resolution', [['', 'Any'], ...resolutions.map((res) => [res, res])], '')}
       ${filterSelect('stream-audio', 'Audio', [['', 'Any match'], ...languages.map((lang) => [lang, lang]), ['unknown', 'Unlabeled']], '')}
@@ -539,6 +539,7 @@ function showStreamPicker({ heading, streams, audioPolicy, disk, choose }) {
       <span><b>${esc(stream.res || 'Unknown resolution')}</b>${stream.size ? ` · ${fmt(stream.size)}` : ''}
       ${stream.sourceType ? ` · ${esc(stream.sourceType)}` : ''}${stream.dolbyVision ? ' · Dolby Vision' : stream.hdr ? ' · HDR' : ''}${stream.hevc ? ' · HEVC' : ''}
       ${stream.recommended ? '<span class="rec">RECOMMENDED</span>' : ''}
+      ${stream.ruleBlocked ? `<span class="sub rule-broken">Breaks a stream rule: ${esc(stream.ruleBlocked)}</span>` : ''}
       ${stream.subFit ? `<span class="sub subfit">✓ ${esc(stream.subFit)}</span>` : ''}
       <span class="sub">${esc(stream.source)} · ${stream.audio?.length ? `${stream.audioConfirmed ? 'Audio' : 'Language hints'}: ${esc(stream.audio.join(', '))}` : 'Audio unlabeled'}</span>
       <span class="sub">${esc((stream.title || stream.name || '').split('\n')[0])}</span></span></button>`).join('')
@@ -568,7 +569,7 @@ async function playOnline(type, id, pick = false) {
   const current = () => location.hash === page && !$('#sheet').hidden && $('#sheet').lastElementChild === loading;
   try {
     const endpoint = `/api/streams/${type}/${id}?online=1${pick ? '' : '&fast=1'}`;
-    const { streams, errors, audioPolicy } = await api(endpoint);
+    const { streams, errors, audioPolicy, rules } = await api(endpoint);
     if (!current()) return;
     const permitted = streams.filter((stream) => !['movie', 'series'].includes(type) || stream.audioAllowed !== false);
     if (!permitted.length) {
@@ -579,7 +580,7 @@ async function playOnline(type, id, pick = false) {
     }
     const choose = (cid) => window.Android.playOnline(id, cid);
     const recommended = permitted.find((stream) => stream.recommended);
-    if (pick || !recommended) showStreamPicker({ heading: 'Choose a stream', streams: permitted, audioPolicy, choose });
+    if (pick || !recommended || rules?.relaxed) showStreamPicker({ heading: 'Choose a stream', streams: permitted, audioPolicy, rules, choose });
     else {
       closeSheet();
       choose(recommended.cid);
@@ -1363,7 +1364,7 @@ async function pickStream(type, id, T) {
   const loading = actionSheet.lastElementChild;
   const current = () => location.hash === page && !actionSheet.hidden && actionSheet.lastElementChild === loading;
   try {
-    const [{ streams, errors, audioPolicy }, { disk }] = await Promise.all([
+    const [{ streams, errors, audioPolicy, rules }, { disk }] = await Promise.all([
       api(`/api/streams/${type}/${id}`), api('/api/library').catch(() => ({}))
     ]);
     if (!current()) return;
@@ -1375,7 +1376,7 @@ async function pickStream(type, id, T) {
       return;
     }
     showStreamPicker({
-      heading: 'Choose quality', streams: permitted, audioPolicy, disk,
+      heading: 'Choose quality', streams: permitted, audioPolicy, disk, rules,
       async choose(cid) {
         try {
           await api('/api/get', { type, id, cid });
@@ -1745,7 +1746,7 @@ function drawSettings() {
   const link = (href, title, desc) => `<a class="r" href="${href}"><span class="grow"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span>${ICON.chev}</a>`;
   const group = (title, rows) => `<section class="settings-section"><h2 class="section-title">${title}</h2><div class="set">${rows.join('')}</div></section>`;
   const secs = (n) => n === 1 ? t('SECOND') : t('SECONDS', { n });
-  const tabs = [['general', 'SETTINGS_NAV_GENERAL'], ['player', 'SETTINGS_NAV_PLAYER'], ['subtitles', 'SETTINGS_SECTION_SUBTITLES'], ['streaming', 'SETTINGS_NAV_STREAMING'], ['downloads', 'SETTINGS_NAV_OFFLINE'], ['integrations', 'SETTINGS_NAV_INTEGRATIONS'], ['apps', 'SETTINGS_NAV_APPS'], ['about', 'SETTINGS_ABOUT']];
+  const tabs = [['general', 'SETTINGS_NAV_GENERAL'], ['player', 'SETTINGS_NAV_PLAYER'], ['subtitles', 'SETTINGS_SECTION_SUBTITLES'], ['streaming', 'SETTINGS_NAV_STREAMING'], ['rules', 'RULES_NAV'], ['downloads', 'SETTINGS_NAV_OFFLINE'], ['integrations', 'SETTINGS_NAV_INTEGRATIONS'], ['apps', 'SETTINGS_NAV_APPS'], ['about', 'SETTINGS_ABOUT']];
   const subPreview = () => {
     const bg = { none: 'transparent', semi: 'rgba(0,0,0,.6)', solid: '#000' }[s.subBackground || 'semi'];
     const edge = { none: 'none', shadow: '2px 2px 3px #000', outline: '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000' }[s.subOutline || 'shadow'];
@@ -1806,6 +1807,7 @@ function drawSettings() {
       sw('stremioProgressSync', t('SETTINGS_SYNC_PROGRESS'), t('SETTINGS_SYNC_PROGRESS_DESC'), true),
     ]),
   ].join('');
+  else if (settingsTab === 'rules') body = '<div id="rules-root" class="rules-root"><p class="muted">Loading…</p></div>';
   else if (settingsTab === 'downloads') body = [
     group(t('SETTINGS_NAV_OFFLINE'), [
       sw('smartDownloads', 'Smart Downloads', 'Finish an episode and the next one downloads automatically.', false),
@@ -1866,6 +1868,7 @@ function drawSettings() {
     b.onclick = () => { settingsTab = b.dataset.settingsTab; drawSettings(); $(`[data-settings-tab="${settingsTab}"]`)?.focus(); };
   });
   if (settingsTab === 'general') drawRemoteSetup();
+  if (settingsTab === 'rules') drawStreamRules();
   $('#screen-pin')?.addEventListener('click', () => window.Android.setScreenPinned(!window.Android.isScreenPinned()));
   bindAudioLanguage(s);
   document.querySelectorAll('[data-subtitle-code]').forEach((button) => {
@@ -2629,4 +2632,152 @@ async function drawRemoteSetup() {
     remoteTimer = setTimeout(tick, 4000);
   };
   if (s.enabled && s.url) remoteTimer = setTimeout(tick, 4000);
+}
+
+// ---- Settings › Stream rules (StreamRules.kt) ----
+let RULES_OPTS = null;
+async function drawStreamRules(focusId) {
+  const root = $('#rules-root');
+  if (!root) return;
+  let cfg;
+  try {
+    if (!RULES_OPTS) RULES_OPTS = await api('/api/rules/options');
+    cfg = await api('/api/config');
+  } catch (e) { root.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  if (!root.isConnected) return;
+  const R = { ...RULES_OPTS.streamDefaults, ...(cfg.streamRules || {}) };
+  const C = { ...RULES_OPTS.contentDefaults, ...(cfg.contentRules || {}) };
+  const countryName = Object.fromEntries(RULES_OPTS.countries.map((c) => [c.code, c.name]));
+  const langName = { per: 'Persian', may: 'Malay', tib: 'Tibetan', bur: 'Burmese', tgl: 'Tagalog', chi: 'Chinese', arm: 'Armenian', geo: 'Georgian', ...Object.fromEntries(RULES_OPTS.languages.map((l) => [l.code, l.name])), ...(RULES_OPTS.audioOptions || {}) };
+  const sizes = [[0, 'No limit'], ...[0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 80].map((g) => [g, `${g} GB`])];
+  const resOpts = (anyLabel) => [['any', anyLabel], ['2160p', '4K (2160p)'], ['1440p', '1440p'], ['1080p', '1080p'], ['720p', '720p'], ['480p', 'SD (480p)']];
+
+  const section = (title, rows) => `<section class="settings-section"><h2 class="section-title">${title}</h2><div class="set">${rows.join('')}</div></section>`;
+  const note = (html) => `<div class="r"><span class="grow"><small>${html}</small></span></div>`;
+  const toggle = (scope, k, title, desc) => {
+    const on = !!(scope === 'C' ? C : R)[k];
+    return `<button class="r setting-action" id="rule-${k}" data-rule-bool="${scope}:${k}" aria-pressed="${on}"><span class="grow"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span><span class="switch ${on ? 'on' : ''}"></span></button>`;
+  };
+  const choice = (k, title, desc, options, numeric = false) => `<label class="r setting-select"><span class="grow"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span>
+    <select id="rule-${k}" data-rule-sel="${k}"${numeric ? ' data-num="1"' : ''} aria-label="${esc(title)}">${options.map(([v, label]) => `<option value="${esc(String(v))}"${String(v) === String(R[k]) ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select></label>`;
+  // An editable list: each entry is a button that removes it (the first can be moved with ↑ in ordered lists).
+  const list = (scope, k, title, desc, { nameOf = (v) => v, pick = null, placeholder = '', ordered = false } = {}) => {
+    const items = (scope === 'C' ? C : R)[k] || [];
+    const chips = items.length ? items.map((v, i) => `<span class="rule-chip">${ordered && i > 0 ? `<button class="chip-move" id="up-${k}-${i}" data-chip-up="${scope}:${k}:${i}" aria-label="Move ${esc(nameOf(v))} up">↑</button>` : ''}<button class="chip" id="chip-${k}-${i}" data-chip="${scope}:${k}:${i}" aria-label="Remove ${esc(nameOf(v))}">${ordered ? `${i + 1}. ` : ''}${esc(nameOf(v))}<span aria-hidden="true"> ×</span></button></span>`).join('')
+      : '<span class="muted small">None</span>';
+    const adder = pick
+      ? `<select id="add-${k}" aria-label="Add to ${esc(title)}"><option value="">Add…</option>${pick.filter(([v]) => !items.includes(v)).map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join('')}</select>`
+      : `<input id="add-${k}" type="text" autocomplete="off" placeholder="${esc(placeholder)}" aria-label="Add to ${esc(title)}">`;
+    return `<div class="r rule-list"><span class="grow"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}<span class="rule-chips">${chips}</span>
+      <span class="rule-add">${adder}<button class="btn grey" id="add-${k}-btn" data-add="${scope}:${k}">Add</button></span></span></div>`;
+  };
+  const active = ['cachedOnly', 'excludeCam', 'excludeTv', 'excludeDvd', 'excludeRemux', 'exclude3d', 'excludeDv', 'excludeHdr', 'excludeHevc', 'excludeAv1'].filter((k) => R[k]).length
+    + (R.minRes !== 'any') + (R.maxRes !== 'any') + ['movieMinGb', 'movieMaxGb', 'episodeMinGb', 'episodeMaxGb'].filter((k) => R[k] > 0).length
+    + (R.audioStrict && R.audioLanguages.length ? 1 : 0) + R.blockedGroups.length + R.excludedKeywords.length + (R.requiredKeywords.length ? 1 : 0);
+
+  root.innerHTML = [
+    section(t('RULES_NAV'), [
+      note(`<b>${active} active ${active === 1 ? 'rule' : 'rules'}.</b> They apply to every stream list on this device — online playback and downloads. Typing is easier from a phone or computer: see Settings › General.`),
+      note('All sources are debrid links, so seeders, peers and torrent age are not used. What matters is whether a file is already cached (instant).'),
+      `<button class="r setting-action" id="rules-reset"><span class="grow"><b>Reset stream rules</b><small>Back to the defaults: leave out cinema recordings and 3D only.</small></span>${ICON.refresh}</button>`,
+    ]),
+    section(t('RULES_LEAVE_OUT'), [
+      toggle('R', 'cachedOnly', 'Only instantly available streams', 'Leave out links your debrid service still has to download (no ⚡ or [AD+] mark).'),
+      toggle('R', 'excludeCam', 'Cinema recordings', 'CAM, TS, TC and screeners.'),
+      toggle('R', 'excludeTv', 'TV captures', 'HDTV, DVB and satellite recordings.'),
+      toggle('R', 'excludeDvd', 'DVD rips', 'Low resolution.'),
+      toggle('R', 'excludeRemux', 'REMUX', 'Untouched disc copies: the best picture, but often 30–80 GB.'),
+      toggle('R', 'exclude3d', '3D versions', 'Side-by-side and over-under files.'),
+      toggle('R', 'excludeDv', 'Dolby Vision', 'Use when Dolby Vision files show wrong colours on this TV.'),
+      toggle('R', 'excludeHdr', 'HDR', 'HDR10 and HDR10+. Use on screens without HDR.'),
+      toggle('R', 'excludeHevc', 'HEVC (x265)', 'Usually not needed: Prefer compatible files already checks what this device decodes.'),
+      toggle('R', 'excludeAv1', 'AV1', 'Older TV boxes cannot decode AV1 in hardware.'),
+    ]),
+    section(t('RULES_RES_SIZE'), [
+      choice('minRes', 'Lowest resolution', 'Streams below this are left out.', resOpts('Any')),
+      choice('maxRes', 'Highest resolution', 'Streams above this are left out.', resOpts('Any')),
+      choice('movieMinGb', 'Films: smallest file', 'Very small files are often poor quality.', sizes, true),
+      choice('movieMaxGb', 'Films: largest file', 'Large files take longer to start and to download.', sizes, true),
+      choice('episodeMinGb', 'Episodes: smallest file', '', sizes, true),
+      choice('episodeMaxGb', 'Episodes: largest file', '', sizes, true),
+      note('Streams that do not state their size or resolution are kept.'),
+    ]),
+    section(t('RULES_AUDIO'), [
+      list('R', 'audioLanguages', 'Audio languages, in order', R.audioLanguages.length ? 'The first language is preferred; the others are next best.' : `Empty: the Audio language setting is used (${esc(langName[cfg.audioLanguage] || cfg.audioLanguage)} first).`,
+        { nameOf: (v) => langName[v] || v, pick: Object.entries(RULES_OPTS.audioOptions || {}).map(([code, name]) => [code, name]), ordered: true }),
+      toggle('R', 'audioStrict', 'Only these languages', 'Leave out streams whose audio is known and is none of the languages above. Unlabeled streams are kept.'),
+      toggle('R', 'preferSurround', 'Prefer surround sound', '5.1/7.1, Dolby Digital Plus, Atmos, DTS and TrueHD move up.'),
+    ]),
+    section(t('RULES_GROUPS'), [
+      note('The release group is the name at the end of a file, for example …x264-<b>FLUX</b>. Nemesis already uses it to match subtitles. Blocked groups never appear; preferred groups move up when everything else is equal.'),
+      list('R', 'preferredGroups', 'Preferred groups', 'Groups whose files you trust.', { placeholder: 'e.g. FLUX, NTb' }),
+      list('R', 'blockedGroups', 'Blocked groups', 'Groups known for fake files, bad encodes or burned-in subtitles.', { placeholder: 'e.g. YIFY' }),
+    ]),
+    section(t('RULES_KEYWORDS'), [
+      list('R', 'excludedKeywords', 'Leave out streams containing', 'Whole words in the file name, for example HC (burned-in subtitles), KORSUB, SAMPLE. Write /…/ for a pattern.', { placeholder: 'e.g. HC, KORSUB' }),
+      list('R', 'requiredKeywords', 'Only streams containing one of', 'Leave empty to allow all. Example: NF, AMZN to keep only streaming-service releases.', { placeholder: 'e.g. NF, AMZN' }),
+    ]),
+    section(t('RULES_RANKING'), [
+      choice('emphasis', 'What matters most', 'How the remaining streams are ordered.', [['balanced', 'Balanced (recommended)'], ['quality', 'Best picture quality'], ['fast', 'Fastest start (smaller files)'], ['subtitles', 'Best subtitle match']]),
+      choice('maxResults', 'Streams to show', '', [[10, '10'], [20, '20'], [40, '40']], true),
+      choice('perResolution', 'Per resolution, at most', 'Keeps the list varied, for example 3 × 4K, 3 × 1080p…', [[0, 'No limit'], [2, '2'], [3, '3'], [5, '5'], [10, '10']], true),
+      choice('whenNoneMatch', 'When no stream passes the rules', '', [['relax', 'Show all streams, marked'], ['hide', 'Show none']]),
+    ]),
+    section(t('RULES_CONTENT'), [
+      note('Which titles Discover and recommendations leave out. Adult titles are always left out. This does not affect search or titles you open yourself.'),
+      toggle('C', 'hideAnime', 'Leave out anime', ''),
+      list('C', 'countries', 'Leave out titles produced in', `${C.countries.length} ${C.countries.length === 1 ? 'country' : 'countries'}.`, { nameOf: (v) => countryName[v] || v, pick: RULES_OPTS.countries.map((c) => [c.code, c.name]) }),
+      list('C', 'languages', 'Leave out titles originally in', `${C.languages.length} ${C.languages.length === 1 ? 'language' : 'languages'}.`, { nameOf: (v) => langName[v] || v, pick: RULES_OPTS.languages.map((l) => [l.code, l.name]) }),
+      `<button class="r setting-action" id="content-reset"><span class="grow"><b>Restore the built-in lists</b><small>The countries and languages Nemesis left out before these settings existed.</small></span>${ICON.refresh}</button>`,
+    ]),
+  ].join('');
+
+  const save = async (patch, focus) => {
+    try { await api('/api/config', patch); } catch (e) { toast(e.message); }
+    await drawStreamRules(focus);
+  };
+  const target = (spec) => { const [scope, k] = spec.split(':'); return [scope === 'C' ? C : R, k, scope]; };
+  const patchFor = (scope) => (scope === 'C' ? { contentRules: C } : { streamRules: R });
+  root.querySelectorAll('[data-rule-bool]').forEach((b) => {
+    b.onclick = () => { const [obj, k, scope] = target(b.dataset.ruleBool); obj[k] = !obj[k]; save(patchFor(scope), b.id); };
+  });
+  root.querySelectorAll('[data-rule-sel]').forEach((s) => {
+    s.onchange = () => { R[s.dataset.ruleSel] = s.dataset.num ? Number(s.value) : s.value; save({ streamRules: R }, s.id); };
+  });
+  root.querySelectorAll('[data-chip]').forEach((b) => {
+    b.onclick = () => {
+      const [scope, k, i] = b.dataset.chip.split(':'); const obj = scope === 'C' ? C : R;
+      const removed = obj[k][+i]; obj[k] = obj[k].filter((_, n) => n !== +i);
+      toast(`Removed ${removed}`);
+      save(patchFor(scope), obj[k].length ? `chip-${k}-${Math.min(+i, obj[k].length - 1)}` : `add-${k}`);
+    };
+  });
+  root.querySelectorAll('[data-chip-up]').forEach((b) => {
+    b.onclick = () => {
+      const [scope, k, i] = b.dataset.chipUp.split(':'); const obj = scope === 'C' ? C : R; const a = [...obj[k]];
+      [a[+i - 1], a[+i]] = [a[+i], a[+i - 1]]; obj[k] = a;
+      save(patchFor(scope), +i - 1 > 0 ? `up-${k}-${+i - 1}` : `chip-${k}-0`);
+    };
+  });
+  root.querySelectorAll('[data-add]').forEach((b) => {
+    const [obj, k, scope] = target(b.dataset.add);
+    const input = $(`#add-${k}`);
+    const add = () => {
+      const values = input.tagName === 'SELECT' ? [input.value] : input.value.split(',').map((v) => v.trim());
+      const fresh = values.filter((v) => v && !(obj[k] || []).some((x) => x.toLowerCase() === v.toLowerCase()));
+      if (!fresh.length) { input.focus(); return; }
+      obj[k] = [...(obj[k] || []), ...fresh];
+      save(patchFor(scope), `add-${k}`);
+    };
+    b.onclick = add;
+    if (input.tagName === 'INPUT') input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  });
+  $('#rules-reset').onclick = () => save({ streamRules: RULES_OPTS.streamDefaults }, 'rules-reset');
+  $('#content-reset').onclick = () => save({ contentRules: RULES_OPTS.contentDefaults }, 'content-reset');
+  if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
+}
+function streamRulesNote(rules) {
+  if (rules?.relaxed) return '<p class="muted small rule-warn">No stream passed your stream rules, so every stream found is listed. The rule each one breaks is shown.</p>';
+  if (rules?.filtered) return `<p class="muted small">${rules.filtered} ${rules.filtered === 1 ? 'stream was' : 'streams were'} left out by your stream rules.</p>`;
+  return '';
 }
