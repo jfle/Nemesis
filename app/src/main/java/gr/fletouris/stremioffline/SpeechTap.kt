@@ -50,7 +50,7 @@ class SpeechTap : BaseAudioProcessor() {
         if (model != null && pcmCount > SileroVad.RATE * 20) runCatching {
             val probs = model.probabilities(pcm.copyOf(pcmCount))
             AudioSpeech.neuralSpans(probs, startMs, startMs, end)?.let { return AudioSpeech.Win(startMs, end, it, true) }
-        }.onFailure { android.util.Log.w("StremiSync", "Silero VAD failed: $it") }
+        }.onFailure { android.util.Log.w("NemesisSync", "Silero VAD failed: $it") }
         val spans = AudioSpeech.detect(sumSq.copyOf((collected / hop).toInt() + 1), cnt.copyOf((collected / hop).toInt() + 1), startMs)
         return if (spans.size >= 8) AudioSpeech.Win(startMs, end, spans) else null
     }

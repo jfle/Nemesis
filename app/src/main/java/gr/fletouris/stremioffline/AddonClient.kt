@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 
 class HttpException(val status: Int, msg: String) : Exception(msg)
 
-/** Talks the Stremio addon protocol to your other addons, plus Cinemeta for titles. */
+/** Talks the standard addon protocol to your addons, plus Cinemeta for titles. */
 class AddonClient(private val cfg: Config) {
     val metadata = EmbeddedMetadata(cfg, this)
     val ua = "NemesisPlayer/${BuildConfig.VERSION_NAME} (Android)"
@@ -64,7 +64,7 @@ class AddonClient(private val cfg: Config) {
         return List(a.length()) { a.getJSONObject(it) }
     }
 
-    /** Stremio subtitles request. With the video's OpenSubtitles hash + size, addons can return subtitles made for this exact file. */
+    /** Addon subtitles request. With the video's OpenSubtitles hash + size, addons can return subtitles made for this exact file. */
     fun subtitles(manifestUrl: String, type: String, id: String, filename: String?, videoHash: String? = null, videoSize: Long = 0, timeoutMs: Long = minOf(cfg.subtitleTimeoutMs, 60_000)): List<JSONObject> {
         val b = "${base(manifestUrl)}/subtitles/$type/${idPart(id)}"
         fun enc(v: String) = URLEncoder.encode(v, "UTF-8").replace("+", "%20")

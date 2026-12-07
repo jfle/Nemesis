@@ -18,7 +18,7 @@ object Core {
     lateinit var dl: Downloader; private set
     lateinit var browse: Browse; private set
     lateinit var progress: Progress; private set
-    lateinit var account: StremioAccount; private set
+    lateinit var account: LibraryAccount; private set
     lateinit var syncer: SubSyncer; private set
     lateinit var history: History; private set
     lateinit var intros: IntroSkip; private set
@@ -38,8 +38,8 @@ object Core {
             val vad = SileroVad(app.assets.open("silero_vad.bin").use { it.readBytes() })
             vad.probabilities(FloatArray(SileroVad.RATE)) // one second of silence: proves it works here
             AudioSpeech.silero = vad
-            android.util.Log.i("StremiSync", "Silero VAD ready")
-        }.onFailure { android.util.Log.w("StremiSync", "Silero VAD unavailable: $it") }
+            android.util.Log.i("NemesisSync", "Silero VAD ready")
+        }.onFailure { android.util.Log.w("NemesisSync", "Silero VAD unavailable: $it") }
     }
 
     @Synchronized fun init(ctx: Context) {
@@ -66,7 +66,7 @@ object Core {
         gpt.onReauthorized = ai.translator::chatGptReconnected
         browse = Browse(cfg, client, library, cands, dl)
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
-        account = StremioAccount(cfg, client)
+        account = LibraryAccount(cfg, client)
         history = History(cfg, account, client, data) { progress }
         browse.history = history
         intros = IntroSkip(data, client, library)
@@ -126,6 +126,6 @@ object Core {
     }
 }
 
-class StremiApp : Application() {
+class NemesisApp : Application() {
     override fun onCreate() { super.onCreate(); Core.init(this); ActivityReporter.install(this) }
 }

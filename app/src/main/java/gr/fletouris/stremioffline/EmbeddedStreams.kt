@@ -34,7 +34,7 @@ internal object EmbeddedStreams {
 
     data class SourceImport(val providers: List<String>, val skipped: Int)
 
-    /** AIOStreams exports can include resolved URLs, custom sources and credential-based presets. */
+    /** AIOStreams export files (imported into NemeStreams) can include resolved URLs, custom sources and credential-based presets. */
     fun fromExport(export: JSONObject): SourceImport {
         val config = export.optJSONObject("config") ?: export
         val addons = config.optJSONArray("addons") ?: JSONArray()

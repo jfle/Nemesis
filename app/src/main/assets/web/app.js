@@ -196,7 +196,7 @@ function drawDownloads() {
       ${library.length ? '<button class="btn grey" id="watched-cleanup">Delete watched</button>' : ''}
     </div></div>`;
   if (APP && !settings.allFiles) html += `<button class="smart" style="width:100%;text-align:left;border:0" onclick="window.Android.requestStorage()">${ICON.err}<div style="flex:1"><b>Use a shared download folder</b><div class="muted small">Optional. Android’s file access setting lets you see downloads in My Files.</div></div>${ICON.chev}</button>`;
-  if (!settings.hasSources) html += `<a class="smart" href="#/sources">${ICON.err}<div style="flex:1"><b>Set up downloads</b><div class="muted small">Configure a stream provider in AIOStreams.</div></div>${ICON.chev}</a>`;
+  if (!settings.hasSources) html += `<a class="smart" href="#/sources">${ICON.err}<div style="flex:1"><b>Set up downloads</b><div class="muted small">Configure a stream provider in NemeStreams.</div></div>${ICON.chev}</a>`;
   html += `<a class="smart" href="#/settings">${ICON.spark}<div style="flex:1"><b>Smart Downloads</b> <span class="muted small">${settings.smartDownloads ? 'ON' : 'OFF'}</span><div class="muted small">${settings.smartDownloads ? 'Finish an episode and the next one downloads automatically.' : 'Turn on to download the next episode automatically.'}</div></div>${ICON.chev}</a>`;
 
   if (active.length) {
@@ -289,7 +289,7 @@ route(/^\/activity$/, async () => {
       };
       const saved = new Set(library.flatMap((title) => title.type === 'movie'
         ? [title.id] : title.episodes.map((ep) => `${title.id}:${ep.season}:${ep.episode}`)));
-      $('#activity-completed').innerHTML = completed.map((job) => `<div class="item"><span class="info"><strong class="name">${esc(job.name)}</strong><span class="muted small">100% · ${fmt(job.bytes)}${saved.has(job.stremioId) ? '' : ' · File removed'}</span></span><span class="pill seen">Complete</span></div>`).join('')
+      $('#activity-completed').innerHTML = completed.map((job) => `<div class="item"><span class="info"><strong class="name">${esc(job.name)}</strong><span class="muted small">100% · ${fmt(job.bytes)}${saved.has(job.mediaId) ? '' : ' · File removed'}</span></span><span class="pill seen">Complete</span></div>`).join('')
         || '<p class="muted">Completed downloads will appear here.</p>';
     } catch (error) {
       if (location.hash === '#/activity' && !$('#activity-active').textContent) $('#activity-active').textContent = error.message;
@@ -343,7 +343,7 @@ function jobMenu(id, status, name) {
   if (status === 'paused') opts.push(['resume', ICON.down, 'Resume download']);
   if (status === 'error') {
     opts.push(['resume', ICON.down, 'Try again']);
-    if (job?.stremioId) opts.push(['choose', ICON.hd, 'Choose another stream']);
+    if (job?.mediaId) opts.push(['choose', ICON.hd, 'Choose another stream']);
   }
   opts.push(['cancel', ICON.x, 'Cancel download']);
   sheet(`<h3>${esc(name)}</h3>${opts.map(([a, i, t]) => `<button class="opt" data-a="${a}">${i}<span>${t}</span></button>`).join('')}`);
@@ -351,7 +351,7 @@ function jobMenu(id, status, name) {
     b.onclick = async () => {
       closeSheet();
       if (b.dataset.a === 'choose') {
-        return pickStream(job.type, job.stremioId, { type: job.type, id: job.stremioId.split(':')[0] });
+        return pickStream(job.type, job.mediaId, { type: job.type, id: job.mediaId.split(':')[0] });
       }
       try { await api(`/api/jobs/${id}/${b.dataset.a}`, {}); render(); } catch (e) { toast(e.message); }
     };
@@ -389,16 +389,16 @@ function localMenu(id) {
       if (b.dataset.a === 'open-with') window.Android.choosePlayer(id);
       if (b.dataset.a === 'vlc') location.href = vlcIntent(f.item);
       if (b.dataset.a === 'subs') {
-        try { await api('/api/library/subsync', { stremioId: id }); toast('Checking subtitles — this takes a minute'); } catch (e) { toast(e.message); }
+        try { await api('/api/library/subsync', { mediaId: id }); toast('Checking subtitles — this takes a minute'); } catch (e) { toast(e.message); }
       }
       if (b.dataset.a === 'audiosync') {
-        try { await api('/api/library/subsync', { stremioId: id, audio: true }); toast('Listening to the audio — this takes a few minutes'); } catch (e) { toast(e.message); }
+        try { await api('/api/library/subsync', { mediaId: id, audio: true }); toast('Listening to the audio — this takes a few minutes'); } catch (e) { toast(e.message); }
       }
       if (b.dataset.a === 'ai') {
-        try { await api('/api/library/ai-subs', { stremioId: id }); toast(t('SUBTITLE_RETRY_STARTED')); } catch (e) { toast(e.message); }
+        try { await api('/api/library/ai-subs', { mediaId: id }); toast(t('SUBTITLE_RETRY_STARTED')); } catch (e) { toast(e.message); }
       }
       if (b.dataset.a === 'del') {
-        try { await api('/api/library/delete', { stremioId: id }); toast('Download deleted'); render(); } catch (e) { toast(e.message); }
+        try { await api('/api/library/delete', { mediaId: id }); toast('Download deleted'); render(); } catch (e) { toast(e.message); }
       }
     };
   });
@@ -433,7 +433,7 @@ route(/^\/home$/, async () => {
   const discovery = $('#home-rows');
   await Promise.all([
     api('/api/config').then((cfg) => {
-      if (setup.isConnected && !cfg.signedIn) setup.innerHTML = '<p><a class="btn blue" href="#/setup">Connect your Stremio account</a></p>';
+      if (setup.isConnected && !cfg.signedIn) setup.innerHTML = '<p><a class="btn blue" href="#/setup">Connect your library account</a></p>';
     }).catch(() => {}),
     api('/api/continue').then(({ items }) => {
       if (continuation.isConnected && items.length) continuation.innerHTML =
@@ -469,7 +469,7 @@ route(/^\/calendar$/, async () => {
     const cfg = await api('/api/config');
     if (!box.isConnected) return;
     if (!cfg.signedIn) {
-      box.innerHTML = '<p>Connect your Stremio account to see upcoming episodes from saved series.</p><a class="btn blue" href="#/setup">Connect account</a>';
+      box.innerHTML = '<p>Connect your library account to see upcoming episodes from saved series.</p><a class="btn blue" href="#/setup">Connect account</a>';
       return;
     }
     const { items } = await api('/api/calendar');
@@ -922,7 +922,7 @@ async function titleSheet(m) {
           try {
             const r = await api('/api/get-next', { imdbId: id, count });
             toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? '' : 's'}` : 'Nothing new to download');
-            if (window.titleSource === 'library') setTimeout(() => loadStremioLib(true), 2500);
+            if (window.titleSource === 'library') setTimeout(() => loadAccountLib(true), 2500);
           } catch (error) { toast(error.message); }
         });
         if (todo.length) {
@@ -1037,7 +1037,7 @@ async function runSearch(q) {
 }
 
 
-// ---------------------------------------------------------------- Library tab (Stremio library, poster grid)
+// ---------------------------------------------------------------- Library tab (account library, poster grid)
 let forceLibraryRefresh = false;
 let LIBF = { type: 'all', filter: 'all', sort: 'recent' }; let SLIB = null;
 const LIB_FILTERS = [['all', 'All'], ['unwatched', 'Unwatched'], ['progress', 'In progress'], ['downloaded', 'Downloaded']];
@@ -1082,7 +1082,7 @@ function drawLibrary() {
     <div class="lib-heading"><h2>Saved titles</h2><span>${list.length} ${list.length === 1 ? "title" : "titles"}</span></div>
     <div class="chips" aria-label="Library filters">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${LIBF.filter === k}">${l}<span>${counts[k]}</span></button>`).join('')}
     </div>
-    ${list.length ? `<div class="lgrid">${list.map(libCard).join('')}</div>` : `<div class="empty"><h2>${items.length ? 'No matching titles' : 'Your library is empty'}</h2><p class="muted">${items.length ? 'Choose a different filter to see more titles.' : 'Add titles to My Library in Stremio, then refresh here.'}</p></div>`}`;
+    ${list.length ? `<div class="lgrid">${list.map(libCard).join('')}</div>` : `<div class="empty"><h2>${items.length ? 'No matching titles' : 'Your library is empty'}</h2><p class="muted">${items.length ? 'Choose a different filter to see more titles.' : 'Add titles to your library, then refresh here.'}</p></div>`}`;
   restore();
   for (const [id, key] of [['libtype', 'type'], ['libsort', 'sort']]) {
     document.getElementById(id).onchange = (event) => {
@@ -1100,22 +1100,22 @@ function drawLibrary() {
     };
   });
 }
-async function loadStremioLib(refresh) {
-  try { SLIB = await api(`/api/stremio-library${refresh ? '?refresh=1' : ''}`); drawLibrary(); } catch (e) { const box = $('#libbody'); if (box && !SLIB) box.innerHTML = `<div class="empty"><div class="big">${ICON.err}</div><h2>Couldn't load your Stremio library</h2><p class="muted">${esc(e.message)}</p></div>`; }
+async function loadAccountLib(refresh) {
+  try { SLIB = await api(`/api/account-library${refresh ? '?refresh=1' : ''}`); drawLibrary(); } catch (e) { const box = $('#libbody'); if (box && !SLIB) box.innerHTML = `<div class="empty"><div class="big">${ICON.err}</div><h2>Couldn't load your library</h2><p class="muted">${esc(e.message)}</p></div>`; }
 }
 route(/^\/library$/, async () => {
   window.titleSource = 'library';
   $('#app').innerHTML = `${pageHeader('My Library', { brand: true, action: `<button class="header-action" id="librefresh" aria-label="Refresh library" title="Refresh library">${ICON.refresh}</button>` })}<div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid" aria-label="Loading library">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
   const refreshButton = $('#librefresh');
-  refreshButton.onclick = () => { toast('Refreshing from Stremio…'); loadStremioLib(true); };
+  refreshButton.onclick = () => { toast('Refreshing your library…'); loadAccountLib(true); };
   if (SLIB) drawLibrary();
-  const preview = await api('/api/stremio-library?preview=1');
+  const preview = await api('/api/account-library?preview=1');
   if (!refreshButton.isConnected) return;
-  if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Connect your Stremio account to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
+  if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Connect your library account to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
   if (!SLIB) { SLIB = preview; drawLibrary(); }
   const refresh = forceLibraryRefresh;
   forceLibraryRefresh = false;
-  await loadStremioLib(refresh);
+  await loadAccountLib(refresh);
 });
 
 // ---------------------------------------------------------------- Title page
@@ -1178,7 +1178,7 @@ function drawTitle(T) {
   const scrollY = window.scrollY;
   const bg = T.background || T.poster || '';
   const watchedMovie = T.watch?.status === 'watched';
-  // Stremio-style details: full-screen artwork behind, details on the left, seasons and episodes on the right.
+  // Details: full-screen artwork behind, details on the left, seasons and episodes on the right.
   let html = `<div class="mbg">${bg ? `<img src="${esc(bg)}" alt="" onerror="this.src!=='${esc(T.poster || '')}'&&'${esc(T.poster || '')}'?this.src='${esc(T.poster || '')}':this.remove()">` : ''}</div>
     <div class="mdetails${T.type === 'series' ? ' has-episodes' : ''}"><div class="mtop"><button class="back" aria-label="${t('BACK')}" onclick="history.length>1?history.back():location.hash='#/search'">${ICON.back}</button></div><div class="mcols"><section class="mleft tpage">`;
   html += `<h1 class="mtitle">${T.logo ? `<img class="mlogo" src="${esc(T.logo)}" alt="${esc(T.name)}" onerror="this.replaceWith(document.createTextNode(this.alt))">` : esc(T.name)}</h1>`;
@@ -1186,7 +1186,7 @@ function drawTitle(T) {
   if ((T.genres || []).length) html += `<div class="mgenres">${T.genres.slice(0, 4).map((g) => `<span>${esc(g)}</span>`).join('')}</div>`;
   html += `<p class="desc">${esc(T.description)}</p>`;
 
-  // Round actions, as in Stremio: Library, Trailer, Watched, Dismiss.
+  // Round actions: Library, Trailer, Watched, Dismiss.
   const acts = [];
   if (LIB?.settings.signedIn) {
     acts.push(`<button class="mact${T.saved ? ' on' : ''}" data-library-action="${T.saved ? 'remove' : 'add'}">${T.saved ? ICON.ok : ICON.plus}<span>${T.saved ? t('IN_LIBRARY') : t('ADD_TO_LIBRARY')}</span></button>`);
@@ -1278,7 +1278,7 @@ function drawTitle(T) {
   $('#app').innerHTML = html;
   restore();
   window.scrollTo(0, scrollY);
-  // Open the episode panel at the next episode to watch, like Stremio.
+  // Open the episode panel at the next episode to watch.
   const panel = $('.mright'); const upnext = panel && panel.querySelector('.ep.upnext');
   if (panel && upnext && !drawTitle.scrolled?.[T.id]) { (drawTitle.scrolled ||= {})[T.id] = true; panel.scrollTop = Math.max(0, upnext.offsetTop - 120); }
 
@@ -1733,7 +1733,7 @@ function bindAudioLanguage(settings) {
 
 let settingsTab = 'general';
 
-/** Stremio-style Settings: General · Player · Streaming · Downloads · Integrations · About. */
+/** Settings: General · Player · Streaming · Downloads · Integrations · About. */
 function drawSettings() {
   const restore = navigation.remember($('#app'));
   const s = LIB.settings;
@@ -1767,7 +1767,7 @@ function drawSettings() {
       ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin Nemesis Player' : 'Pin Nemesis Player to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
       link('#/config-master', 'Config Master', 'Share settings with other Nemesis Players on your local network.'),
     ]),
-    group(t('SETTINGS_ACCOUNT'), [link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? `${esc(s.stremioEmail)}` : s.hasSources ? 'AIOStreams configured' : 'Configure AIOStreams')]),
+    group(t('SETTINGS_ACCOUNT'), [link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? `${esc(s.accountEmail)}` : s.hasSources ? 'NemeStreams configured' : 'Configure NemeStreams')]),
   ].join('');
   else if (settingsTab === 'subtitles') body = [
     group(t('SETTINGS_SECTION_SUBTITLES'), [
@@ -1803,8 +1803,8 @@ function drawSettings() {
   ].join('');
   else if (settingsTab === 'streaming') body = [
     group(t('SETTINGS_NAV_STREAMING'), [
-      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? esc(s.stremioEmail) : 'Library and watch history'),
-      sw('stremioProgressSync', t('SETTINGS_SYNC_PROGRESS'), t('SETTINGS_SYNC_PROGRESS_DESC'), true),
+      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? esc(s.accountEmail) : 'Library and watch history'),
+      sw('progressSync', t('SETTINGS_SYNC_PROGRESS'), t('SETTINGS_SYNC_PROGRESS_DESC'), true),
     ]),
   ].join('');
   else if (settingsTab === 'rules') body = '<div id="rules-root" class="rules-root"><p class="muted">Loading…</p></div>';
@@ -1963,7 +1963,7 @@ function drawSettings() {
   document.querySelectorAll('[data-t]').forEach((b) => {
     b.onclick = async () => {
       const k = b.dataset.t;
-      const defaultOn = ['autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'stremioProgressSync', 'autoUpdate'].includes(k);
+      const defaultOn = ['autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'progressSync', 'autoUpdate'].includes(k);
       const enabled = defaultOn ? LIB.settings[k] === false : !LIB.settings[k];
       try {
         await api('/api/config', { [k]: enabled });
@@ -2308,40 +2308,40 @@ route(/^\/ai$/, async () => {
   draw();
 });
 
-// ---------------------------------------------------------------- Embedded providers and Stremio library
+// ---------------------------------------------------------------- Embedded providers and library account
 route(/^\/(sources|setup)$/, async (view) => {
   const setup = view === 'setup';
   const c = await api('/api/config');
   if (location.hash !== `#/${view}`) return;
   const hasSources = c.streamProviders.length > 0;
   const acct = c.signedIn
-    ? `<div class="set"><div class="r"><span class="grow"><b>Signed in as ${esc(c.stremioEmail)}</b><small>Your library and watch history sync with Stremio.</small></span></div></div>
+    ? `<div class="set"><div class="r"><span class="grow"><b>Signed in as ${esc(c.accountEmail)}</b><small>Your library and watch history sync with your account.</small></span></div></div>
       <div class="row-actions"><button class="btn grey" id="logout">Sign out</button></div>`
-    : `<button class="btn blue" id="stremio-qr">Sign in with QR code</button>
-      <div id="stremio-link" class="stremio-link" role="status" hidden></div>
+    : `<button class="btn blue" id="account-qr">Sign in with QR code</button>
+      <div id="account-link" class="account-link" role="status" hidden></div>
       <form id="connect-form" class="connect-form">
-      <label for="em">Stremio email</label><input id="em" class="ta" type="email" autocomplete="username" autocapitalize="none" required>
+      <label for="em">Account email</label><input id="em" class="ta" type="email" autocomplete="username" autocapitalize="none" required>
       <label for="pw">Password</label><div class="password-field"><input id="pw" class="ta" type="password" autocomplete="current-password" required><button type="button" id="show-password" aria-controls="pw">Show password</button></div>
       <div id="login-error" class="form-error" role="alert"></div>
-      <button class="btn blue" id="login" type="submit">Connect Stremio account</button>
-      <p class="muted small">Your password goes to Stremio. This app keeps your sign-in token.</p>
+      <button class="btn blue" id="login" type="submit">Connect library account</button>
+      <p class="muted small">Your password goes only to the account service. This app keeps your sign-in token.</p>
       </form>`;
   const heading = setup ? (c.signedIn ? "Account connected" : "Connect your account") : "Account & sources";
   const setupPanel = setup ? `<section class="setup-panel">
     <img class="welcome-logo" src="/icon-192.png" alt="">
-    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Set up AIOStreams to play and download titles.") : "Connect Stremio to sync your library and watch history."}</p>
+    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Set up NemeStreams to play and download titles.") : "Connect your library account to sync your library and watch history."}</p>
     ${audioLanguageField(c)}
     ${acct}<div id="out" role="status"></div>
     <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${!hasSources ? '<a class="btn grey" href="#/sources">Manage sources</a>' : ""}</div>
   </section>` : "";
   $('#app').innerHTML = `${pageHeader(heading, { back: setup ? '#/library' : '#/settings' })}<div class="page">${setup ? setupPanel : `
-    <div class="section-title">Stremio account</div>${acct}<div id="out" style="margin-top:10px"></div>
-    <div class="section-title">AIOStreams</div>
+    <div class="section-title">Library account</div>${acct}<div id="out" style="margin-top:10px"></div>
+    <div class="section-title">NemeStreams</div>
     <p class="muted small">Enter one direct stream provider link per line. Providers must return playable HTTP links.</p>
     <label class="small muted" for="src">Stream provider links</label>
     <textarea id="src" class="ta" rows="3" spellcheck="false" autocapitalize="none">${esc((c.streamProviders || []).join('\n'))}</textarea>
     <input id="import-stream-file" type="file" accept=".json,application/json" hidden>
-    <div class="row-actions"><button class="btn grey" id="import-streams">Import AIOStreams JSON</button><button class="btn grey" id="test">Test providers</button><button class="btn white" id="save">Save providers</button></div>
+    <div class="row-actions"><button class="btn grey" id="import-streams">Import AIOStreams export</button><button class="btn grey" id="test">Test providers</button><button class="btn white" id="save">Save providers</button></div>
     <div id="stream-output" role="status"></div>
     <div class="section-title">AIOMetadata</div>
     <p class="muted small">Add a TMDB API key to use TMDB charts, regional streaming catalogs and localized title details.</p>
@@ -2359,23 +2359,23 @@ route(/^\/(sources|setup)$/, async (view) => {
     `}</div>`;
   if (setup) bindAudioLanguage(c);
   const busy = (b, t) => { b.disabled = true; b.textContent = t; };
-  if ($('#stremio-qr')) $('#stremio-qr').onclick = async () => {
-    const button = $('#stremio-qr');
-    const panel = $('#stremio-link');
+  if ($('#account-qr')) $('#account-qr').onclick = async () => {
+    const button = $('#account-qr');
+    const panel = $('#account-link');
     const screen = location.hash;
     panel.hidden = false;
     button.disabled = true;
     panel.textContent = 'Getting a sign-in code…';
     try {
-      const { code, link, qrcode } = await api('/api/stremio/link/start', {});
+      const { code, link, qrcode } = await api('/api/account/link/start', {});
       if (!panel.isConnected) return;
-      panel.innerHTML = `<img width="220" height="220" src="${esc(qrcode)}" alt="Stremio sign-in QR code">
-        <p>Scan with your phone and sign in to Stremio.</p><a class="btn grey" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open sign-in link</a>`;
+      panel.innerHTML = `<img width="220" height="220" src="${esc(qrcode)}" alt="Sign-in QR code">
+        <p>Scan with your phone and sign in.</p><a class="btn grey" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open sign-in link</a>`;
       const deadline = Date.now() + 300000;
       while (panel.isConnected && screen === location.hash && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 3000));
         if (!panel.isConnected || screen !== location.hash) return;
-        const status = await api('/api/stremio/link/status', { code });
+        const status = await api('/api/account/link/status', { code });
         if (status.ok) {
           LIB = SLIB = null;
           if (panel.isConnected && screen === location.hash) render();
@@ -2403,19 +2403,19 @@ route(/^\/(sources|setup)$/, async (view) => {
     busy(b, 'Connecting…'); error.textContent = '';
     const currentPage = location.hash;
     try {
-      await api('/api/stremio/login', { email: $('#em').value.trim(), password: password.value });
+      await api('/api/account/login', { email: $('#em').value.trim(), password: password.value });
       LIB = null;
       SLIB = null;
       if (location.hash === currentPage) render();
     } catch (e) {
       error.textContent = e.message;
       b.disabled = false;
-      b.textContent = 'Connect Stremio account';
+      b.textContent = 'Connect library account';
     }
   };
   if ($('#logout')) $('#logout').onclick = async () => {
-    if (!confirm('Sign out of Stremio?')) return;
-    try { await api('/api/stremio/logout', {}); LIB = null; SLIB = null; render(); } catch (e) { toast(e.message); }
+    if (!confirm('Sign out of your library account?')) return;
+    try { await api('/api/account/logout', {}); LIB = null; SLIB = null; render(); } catch (e) { toast(e.message); }
   };
   if (setup) return;
   const streamOutput = $('#stream-output');
@@ -2444,7 +2444,7 @@ route(/^\/(sources|setup)$/, async (view) => {
       streamOutput.textContent = result.providers.length
         ? `Found ${result.providers.length} stream provider link(s). Save providers to apply. ${result.skipped ? `${result.skipped} entries require manual setup.` : ''}`
         : 'No direct stream provider links were found in this export.';
-    } catch (e) { streamOutput.textContent = 'Could not import this AIOStreams JSON file.'; }
+    } catch (e) { streamOutput.textContent = 'Could not import this AIOStreams export.'; }
   };
   $('#test-tmdb').onclick = async () => {
     const button = $('#test-tmdb');
@@ -2513,7 +2513,7 @@ if (APP) setTimeout(async () => {
   } catch { /* offline: try next time */ }
 }, 5000);
 
-// ---------------------------------------------------------------- Direct play (Stremio-style)
+// ---------------------------------------------------------------- Direct play
 function playDirect(type, id, local) {
   if (!APP || !id) return false;
   if (local) { window.Android.play(id); return true; }

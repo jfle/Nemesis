@@ -82,26 +82,26 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
     }
 
     /** Blocking. Saves "<base>.<lang>.ai.srt" next to the video. */
-    fun generate(type: String, stremioId: String, dir: File, baseName: String, filename: String?, onProgress: (Int) -> Unit = {}): Outcome {
-        if (!running.add(stremioId)) return Outcome(null, "Already translating this title")
+    fun generate(type: String, mediaId: String, dir: File, baseName: String, filename: String?, onProgress: (Int) -> Unit = {}): Outcome {
+        if (!running.add(mediaId)) return Outcome(null, "Already translating this title")
         try {
-            return generateLocked(type, stremioId, dir, baseName, filename, onProgress = onProgress)
-        } finally { running.remove(stremioId) }
+            return generateLocked(type, mediaId, dir, baseName, filename, onProgress = onProgress)
+        } finally { running.remove(mediaId) }
     }
 
-    private fun generateLocked(type: String, stremioId: String, dir: File, baseName: String, filename: String?,
+    private fun generateLocked(type: String, mediaId: String, dir: File, baseName: String, filename: String?,
                                preferFresh: Boolean = false, onProgress: (Int) -> Unit = {}): Outcome {
         try {
             if (!store.hasAnyProvider()) return Outcome(null, "No AI provider is set up (Settings → AI subtitles)")
             val code = targetLang()
-            val local = library.find(stremioId)
+            val local = library.find(mediaId)
             val video = local?.video
             val modified = video?.lastModified()
             val size = video?.length() ?: 0L
             val localSource = local?.let { subs.localTranslationSource(it, code) }
             val src = localSource?.takeUnless { preferFresh } ?: run {
                 val hash = video?.let { v -> runCatching { OsHash.of(v) }.getOrNull() }
-                val matches = runCatching { subs.matches(type, stremioId, filename ?: video?.name, hash, size) }
+                val matches = runCatching { subs.matches(type, mediaId, filename ?: video?.name, hash, size) }
                     .getOrElse { error -> if (localSource == null) throw error else emptyList() }
                 val downloaded = subs.translationSources(matches, code).take(6).firstNotNullOfOrNull { match ->
                     subs.usableCues(match, 30)?.let { Subtitles.Source(it, Subtitles.translationSourceLabel(match.lang, match.release)) }
@@ -133,22 +133,22 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
     }
 
     /** Fetches, translates, and synchronizes subtitles without downloading the video again. */
-    fun retryFor(stremioId: String) {
-        val local = library.find(stremioId) ?: throw IllegalArgumentException("Not in the library")
+    fun retryFor(mediaId: String) {
+        val local = library.find(mediaId) ?: throw IllegalArgumentException("Not in the library")
         if (!store.hasAnyProvider()) throw IllegalArgumentException("No AI provider is set up (Settings → AI subtitles)")
-        val id = U.parseId(stremioId)
+        val id = U.parseId(mediaId)
         val type = if (id.isEpisode) "series" else "movie"
         val video = local.video
-        val filename = library.sourceFilename(stremioId) ?: video.name
-        require(running.add(stremioId)) { "Already translating this title" }
+        val filename = library.sourceFilename(mediaId) ?: video.name
+        require(running.add(mediaId)) { "Already translating this title" }
         Thread({
             try {
-                val result = generateLocked(type, stremioId, video.parentFile!!, video.nameWithoutExtension, filename, preferFresh = true)
+                val result = generateLocked(type, mediaId, video.parentFile!!, video.nameWithoutExtension, filename, preferFresh = true)
                 if (result.file == null) {
                     notice(result.message)
                 } else {
                     val synced = runCatching {
-                        syncer.process(type, stremioId, video, filename, newTranslation = result.file)
+                        syncer.process(type, mediaId, video, filename, newTranslation = result.file)
                     }
                     notice(when {
                         synced.isFailure -> "${result.message}. Sync failed. Use Check subtitles to retry."
@@ -162,7 +162,7 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
                         else -> "${result.message}. The translation did not match this video."
                     })
                 }
-            } finally { running.remove(stremioId) }
+            } finally { running.remove(mediaId) }
         }, "subtitle-retry").start()
     }
 

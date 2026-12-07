@@ -147,7 +147,7 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
         fun remember(candidate: JSONObject) {
             StreamStats.ready(candidate)
             val manifest = candidate.str("sourceManifest") ?: return
-            val key = preferenceKey(candidate.getString("type"), candidate.getString("stremioId"))
+            val key = preferenceKey(candidate.getString("type"), candidate.getString("mediaId"))
             preferences().edit().putString(key, sourceKey(manifest)).apply()
         }
 

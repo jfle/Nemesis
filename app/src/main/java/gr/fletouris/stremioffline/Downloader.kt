@@ -16,18 +16,18 @@ class Candidates(dir: File) {
     private val file = File(dir, "candidates.json")
     private val map = ConcurrentHashMap<String, JSONObject>()
     init {
-        U.readJson(file)?.let { j -> j.keys().forEach { k -> map[k] = j.getJSONObject(k) } }
+        U.readJson(file)?.let { j -> j.keys().forEach { k -> map[k] = U.migrateId(j.getJSONObject(k)) } }
         val cutoff = System.currentTimeMillis() - 24 * 3600_000L
         map.entries.removeIf { !it.value.optBoolean("embeddedSource") || it.value.optLong("createdAt") < cutoff }
     }
-    fun create(s: JSONObject, type: String, stremioId: String, sourceManifest: String, sourceName: String): String {
+    fun create(s: JSONObject, type: String, mediaId: String, sourceManifest: String, sourceName: String): String {
         val url = s.optString("url")
         val hints = s.optJSONObject("behaviorHints") ?: JSONObject()
         val headers = hints.optJSONObject("proxyHeaders")?.optJSONObject("request") ?: JSONObject()
         val id = MessageDigest.getInstance("SHA-256")
-            .digest(listOf(type, stremioId, sourceManifest, url, headers.toString()).joinToString("\u0000").toByteArray())
+            .digest(listOf(type, mediaId, sourceManifest, url, headers.toString()).joinToString("\u0000").toByteArray())
             .take(12).joinToString("") { "%02x".format(it) }
-        map[id] = JSONObject().put("id", id).put("type", type).put("stremioId", stremioId).put("url", url).put("headers", headers)
+        map[id] = JSONObject().put("id", id).put("type", type).put("mediaId", mediaId).put("url", url).put("headers", headers)
             .put("filename", hints.str("filename") ?: JSONObject.NULL)
             .put("videoHash", hints.str("videoHash") ?: JSONObject.NULL)
             .put("videoSize", hints.optLong("videoSize", 0))
@@ -84,14 +84,14 @@ class Progress(dir: File, private val onFinished: (String) -> Unit) {
 
 class Job(var j: JSONObject) {
     val id get() = j.getString("id")
-    val stremioId get() = j.getString("stremioId")
+    val mediaId get() = j.getString("mediaId")
     var status: String get() = j.getString("status"); set(v) { j.put("status", v) }
     var bytes: Long get() = j.optLong("bytes"); set(v) { j.put("bytes", v) }
     var total: Long get() = j.optLong("total"); set(v) { j.put("total", v) }
     @Volatile var speed = 0L
     @Volatile var lastBytes = -1L
     @Volatile var call: Call? = null
-    fun pub(): JSONObject = JSONObject().put("id", id).put("stremioId", stremioId).put("type", j.optString("type"))
+    fun pub(): JSONObject = JSONObject().put("id", id).put("mediaId", mediaId).put("type", j.optString("type"))
         .put("name", j.optString("name")).put("source", j.optString("sourceName")).put("label", j.optString("label"))
         .put("status", status).put("bytes", bytes).put("total", total).put("speed", speed)
         .put("error", j.opt("error") ?: JSONObject.NULL).put("subs", j.optJSONObject("subs") ?: JSONObject()).put("waiting", j.opt("waiting") ?: JSONObject.NULL)
@@ -121,10 +121,10 @@ class Downloader(
     init {
         U.readJsonArray(file)?.let { a ->
             for (i in 0 until a.length()) {
-                val job = Job(a.getJSONObject(i))
+                val job = Job(U.migrateId(a.getJSONObject(i)))
                 if (job.status in active && !job.j.optBoolean("embeddedSource")) {
                     job.status = "error"
-                    job.j.put("error", "Choose a new stream from AIOStreams to continue this download.")
+                    job.j.put("error", "Choose a new stream from NemeStreams to continue this download.")
                 } else if (job.status == "downloading") job.status = "queued"
                 job.j.optJSONObject("subs")?.let { s -> if (s.optString("status") in listOf("fetching", "waiting")) s.put("status", "pending") }
                 jobs += job
@@ -158,7 +158,7 @@ class Downloader(
                 jobs.filter { it.status == "done" && it.j.optJSONObject("subs")?.optString("status") == "pending" }
             }
             pending.forEach { job ->
-                library.find(job.stremioId)?.video?.let { syncJob(job, it) }
+                library.find(job.mediaId)?.video?.let { syncJob(job, it) }
             }
         }
     }
@@ -176,13 +176,13 @@ class Downloader(
     fun list(): JSONArray = synchronized(lock) { JSONArray(jobs.map { it.pub() }) }
     fun activeJobs(): List<Job> = synchronized(lock) { jobs.filter { it.status in active } }
     fun hasWork(): Boolean = synchronized(lock) { jobs.any { it.status == "queued" || it.status == "downloading" } }
-    fun activeFor(stremioId: String): Job? = synchronized(lock) { jobs.firstOrNull { it.stremioId == stremioId && it.status in active } }
-    fun failedFor(stremioId: String): Job? = synchronized(lock) { jobs.firstOrNull { it.stremioId == stremioId && it.status == "error" } }
+    fun activeFor(mediaId: String): Job? = synchronized(lock) { jobs.firstOrNull { it.mediaId == mediaId && it.status in active } }
+    fun failedFor(mediaId: String): Job? = synchronized(lock) { jobs.firstOrNull { it.mediaId == mediaId && it.status == "error" } }
     private fun get(id: String) = synchronized(lock) { jobs.firstOrNull { it.id == id } }
 
     /** Returns "queued" / "downloaded" if nothing new was started. */
     fun enqueue(c: JSONObject, replace: Boolean = false): String? {
-        val sid = c.getString("stremioId")
+        val sid = c.getString("mediaId")
         if (activeFor(sid) != null) return "queued"
         if (!replace && library.find(sid) != null) return "downloaded"
         val id = U.parseId(sid)
@@ -196,7 +196,7 @@ class Downloader(
         }
         val job = Job(JSONObject()
             .put("id", java.util.UUID.randomUUID().toString().replace("-", "").take(12))
-            .put("stremioId", sid).put("type", type).put("imdbId", id.imdbId)
+            .put("mediaId", sid).put("type", type).put("imdbId", id.imdbId)
             .put("season", id.season ?: JSONObject.NULL).put("episode", id.episode ?: JSONObject.NULL)
             .put("name", t.displayName).put("titleDir", t.titleDir.absolutePath).put("dir", t.dir.absolutePath).put("baseName", t.baseName)
             .put("embeddedSource", true).put("url", c.getString("url")).put("headers", c.optJSONObject("headers") ?: JSONObject())
@@ -206,7 +206,7 @@ class Downloader(
             .put("alts", c.optJSONArray("alts") ?: JSONArray()).put("tried", JSONArray().put(c.optString("id"))).put("expected", c.optLong("videoSize", 0).takeIf { it > 0 } ?: U.parseSize(c.optString("label")) ?: 0L)
             .put("createdAt", System.currentTimeMillis()).put("subs", JSONObject().put("status", "pending").put("files", JSONArray()).put("message", "")))
         synchronized(lock) {
-            jobs.removeAll { it.stremioId == sid && it.status !in active }
+            jobs.removeAll { it.mediaId == sid && it.status !in active }
             jobs += job
         }
         save(); pump()
@@ -285,7 +285,7 @@ class Downloader(
                 job.j.optInt("episode").takeIf { job.j.has("episode") && !job.j.isNull("episode") }, File(job.j.getString("titleDir")), final, job.j.str("filename"))
             notice("Downloaded ${job.j.optString("name")}")
             syncJob(job, final)
-            runCatching { if (job.j.getString("type") == "series") onDownloaded?.invoke(job.stremioId) }
+            runCatching { if (job.j.getString("type") == "series") onDownloaded?.invoke(job.mediaId) }
         } catch (e: Exception) {
             if (job.status == "downloading") {
                 Core.diagnostics.error("Download failed", e, (e as? HttpException)?.status)
@@ -482,7 +482,7 @@ class Downloader(
         save()
         try {
             val hash = runCatching { OsHash.of(video) }.getOrNull()
-            val r = subs.fetchFor(job.j.getString("type"), job.stremioId, video.parentFile!!, video.nameWithoutExtension,
+            val r = subs.fetchFor(job.j.getString("type"), job.mediaId, video.parentFile!!, video.nameWithoutExtension,
                 job.j.str("filename") ?: video.name, hash, video.length(),
                 attached = job.j.optJSONArray("streamSubtitles"))
             val files = (s.optJSONArray("files") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) } }.toMutableSet()
@@ -499,7 +499,7 @@ class Downloader(
             when {
                 translator != null -> {
                     s.put("status", "waiting").put("message", "Translating subtitles…"); save()
-                    val o = translator.generate(job.j.getString("type"), job.stremioId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename")) { pct ->
+                    val o = translator.generate(job.j.getString("type"), job.mediaId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename")) { pct ->
                         s.put("message", "Translating subtitles… $pct%")
                     }
                     if (o.file != null) {
@@ -522,7 +522,7 @@ class Downloader(
             val sy = syncer ?: return@launch
             val s = job.j.optJSONObject("subs") ?: JSONObject().also { job.j.put("subs", it) }
             s.put("sync", "checking"); save()
-            val rec = runCatching { sy.process(job.j.getString("type"), job.stremioId, video, job.j.str("filename")) }.getOrNull()
+            val rec = runCatching { sy.process(job.j.getString("type"), job.mediaId, video, job.j.str("filename")) }.getOrNull()
             if (rec != null) {
                 val f = rec.optJSONObject("files") ?: JSONObject()
                 s.put("sync", "done").put("files", JSONArray(f.keys().asSequence().toList()))
@@ -541,15 +541,15 @@ class Downloader(
     }
 
     /** "Check subtitles": fetch again (with the file hash) and re-check timing. */
-    fun refreshSubs(stremioId: String, audio: Boolean = false) {
-        val local = library.find(stremioId) ?: throw IllegalArgumentException("Not in the library")
-        val id = U.parseId(stremioId)
+    fun refreshSubs(mediaId: String, audio: Boolean = false) {
+        val local = library.find(mediaId) ?: throw IllegalArgumentException("Not in the library")
+        val id = U.parseId(mediaId)
         val before = local.subs.size
         scope.launch {
-            val rec = syncer?.process(if (id.isEpisode) "series" else "movie", stremioId, local.video, library.sourceFilename(stremioId), audio = audio)
+            val rec = syncer?.process(if (id.isEpisode) "series" else "movie", mediaId, local.video, library.sourceFilename(mediaId), audio = audio)
             if (rec == null) {
                 if (syncer != null) return@launch notice("Subtitle check already running")
-                val r = subs.fetchFor(if (id.isEpisode) "series" else "movie", stremioId, local.video.parentFile!!, local.video.nameWithoutExtension, null)
+                val r = subs.fetchFor(if (id.isEpisode) "series" else "movie", mediaId, local.video.parentFile!!, local.video.nameWithoutExtension, null)
                 library.invalidate()
                 return@launch notice(if (r.saved.isNotEmpty()) "Added ${r.saved.size} subtitle file(s)" else "No new subtitles found")
             }
@@ -573,7 +573,7 @@ class Downloader(
     fun resume(id: String) {
         val j = get(id) ?: return
         if (j.status !in listOf("paused", "error")) return
-        if (!j.j.optBoolean("embeddedSource")) throw ApiError(409, "Choose a new stream from AIOStreams to continue this download.")
+        if (!j.j.optBoolean("embeddedSource")) throw ApiError(409, "Choose a new stream from NemeStreams to continue this download.")
         j.status = "queued"; j.j.put("attempts", 0).put("error", JSONObject.NULL)
         save(); pump()
     }
@@ -581,7 +581,7 @@ class Downloader(
     private fun finishCancel(job: Job) {
         val dir = File(job.j.getString("dir"))
         File(dir, "${job.j.getString("baseName")}.part").delete()
-        if (library.find(job.stremioId) == null) {
+        if (library.find(job.mediaId) == null) {
             job.j.optJSONObject("subs")?.optJSONArray("files")?.let { a -> for (i in 0 until a.length()) File(dir, a.getString(i)).delete() }
             File(dir, "${job.j.getString("baseName")}.thumb.jpg").delete()
         }

@@ -25,7 +25,7 @@ internal class OnlineSubtitlePicker(
     constructor(activity: AppCompatActivity, id: String, local: Library.Local) : this(
         activity,
         JSONObject().put("type", if (U.parseId(id).isEpisode) "series" else "movie")
-            .put("stremioId", id).put("filename", Core.library.sourceFilename(id) ?: local.video.name),
+            .put("mediaId", id).put("filename", Core.library.sourceFilename(id) ?: local.video.name),
         local.video,
     )
 
@@ -59,7 +59,7 @@ internal class OnlineSubtitlePicker(
             if (!isActive) return@launch
             result = found
             val attempts = Subtitles.automaticAttempts(found, languages, translate)
-            val titleId = U.parseId(stream.optString("stremioId")).clean
+            val titleId = U.parseId(stream.optString("mediaId")).clean
             android.util.Log.i("NemesisSubtitles", "Automatic subtitle search for $titleId: ${found.tracks.size} tracks, ${attempts.size} attempts, lookupFailed=${found.failed}")
             var waitedForDuration = false
             var announcedTranslation = false

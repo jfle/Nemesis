@@ -85,17 +85,17 @@ object AudioSpeech {
             if (source.startsWith("http", ignoreCase = true)) ex.setDataSource(source, headers)
             else File(source).let { video -> video.inputStream().use { ex.setDataSource(it.fd, 0, video.length()) } }
             val tracks = AudioLanguages.audioTracks(ex)
-            if (tracks.isEmpty()) android.util.Log.i("StremiSync", "Android audio extractor returned no audio tracks")
+            if (tracks.isEmpty()) android.util.Log.i("NemesisSync", "Android audio extractor returned no audio tracks")
             for (t in tracks) {
                 val fmt = ex.getTrackFormat(t)
                 val began = System.currentTimeMillis()
                 val win = withDecoder(ex, t, fmt) { decodeWindow(ex, it, fromMs, fromMs + lengthMs, deadline) }
                     ?: continue
-                android.util.Log.i("StremiSync", "listened track $t from ${fromMs / 1000}s for ${lengthMs / 1000}s: ${win.spans.size} speech spans (${if (win.neural) "Silero" else "energy"}) in ${System.currentTimeMillis() - began} ms")
+                android.util.Log.i("NemesisSync", "listened track $t from ${fromMs / 1000}s for ${lengthMs / 1000}s: ${win.spans.size} speech spans (${if (win.neural) "Silero" else "energy"}) in ${System.currentTimeMillis() - began} ms")
                 if (win.spans.size >= 8) return win
             }
             return null
-        } catch (e: Exception) { android.util.Log.w("StremiSync", "listen failed: $e"); return null } finally { ex.release() }
+        } catch (e: Exception) { android.util.Log.w("NemesisSync", "listen failed: $e"); return null } finally { ex.release() }
     }
 
     private fun decodeTrack(ex: MediaExtractor, track: Int, fmt: MediaFormat, durMs: Long, full: Boolean = true): List<Win>? {
@@ -115,7 +115,7 @@ object AudioSpeech {
             val compatible = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)
             if (compatible != null) MediaCodec.createByCodecName(compatible) else MediaCodec.createDecoderByType(mime)
         }.getOrElse {
-            android.util.Log.w("StremiSync", "No decoder could open the $mime audio track")
+            android.util.Log.w("NemesisSync", "No decoder could open the $mime audio track")
             return null
         }
         try {
@@ -124,7 +124,7 @@ object AudioSpeech {
             codec.start()
             return work(codec)
         } catch (e: Exception) {
-            android.util.Log.w("StremiSync", "Could not decode the $mime audio track (${e.javaClass.simpleName})")
+            android.util.Log.w("NemesisSync", "Could not decode the $mime audio track (${e.javaClass.simpleName})")
             return null
         } finally {
             runCatching { codec.stop() }
@@ -203,8 +203,8 @@ object AudioSpeech {
         }
         val energy = detect(sumSq, cnt, startMs, fullSq)
         val neural = if (vadFailed) null else runCatching { neuralSpans(vad!!.finish(), vadOrigin, startMs, endMs) }
-            .onFailure { android.util.Log.w("StremiSync", "Silero VAD failed: $it") }.getOrNull()
-        android.util.Log.i("StremiSync", "speech ${startMs / 1000}-${endMs / 1000}s: energy ${energy.size}, Silero ${neural?.size ?: "-"} spans, ${System.currentTimeMillis() - began} ms")
+            .onFailure { android.util.Log.w("NemesisSync", "Silero VAD failed: $it") }.getOrNull()
+        android.util.Log.i("NemesisSync", "speech ${startMs / 1000}-${endMs / 1000}s: energy ${energy.size}, Silero ${neural?.size ?: "-"} spans, ${System.currentTimeMillis() - began} ms")
         return if (neural != null) Win(startMs, endMs, neural, true) else Win(startMs, endMs, energy)
     }
 

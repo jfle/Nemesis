@@ -1,8 +1,8 @@
 package gr.fletouris.stremioffline
 
 /**
- * Where playback starts: StremiOffline's own saved position, or the one Stremio has when it was saved later
- * (watched in Stremio or on another device). Returns ms, 0 = from the start.
+ * Where playback starts: Nemesis Player's own saved position, or the library account's when it was saved later
+ * (watched on another device). Returns ms, 0 = from the start.
  */
 internal object Resume {
     fun startMs(id: String): Long {

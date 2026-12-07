@@ -38,7 +38,7 @@ internal object AudioLanguages {
         "🇺🇦" to "ukr", "🇯🇵" to "jpn", "🇰🇷" to "kor", "🇮🇳" to "hin", "🇨🇳" to "zho",
     )
 
-    // AIOStreams' language line can come from filenames and can include subtitle languages.
+    // An aggregator addon's language line can come from filenames and can include subtitle languages.
     fun streamHints(label: String): List<String> = label.lineSequence()
         .map(String::trimStart)
         .filter { it.startsWith("🌎") }

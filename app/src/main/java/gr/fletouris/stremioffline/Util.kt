@@ -65,7 +65,7 @@ object U {
         return m?.value ?: ""
     }
 
-    // ---- languages (Stremio uses ISO 639-2; Greek = "ell") ----
+    // ---- languages (addons use ISO 639-2; Greek = "ell") ----
     private val ALIASES = mapOf(
         "ell" to listOf("el", "ell", "gre", "greek", "ελληνικά"),
         "eng" to listOf("en", "eng", "english"),
@@ -112,7 +112,7 @@ object U {
     fun qualityTokens(label: String): Set<String> {
         val t = label.lowercase()
         val p = mapOf(
-            // AIOStreams-style badges too: 4K UHD / QHD / FHD / HD / SD / Low Quality
+            // aggregator-style badges too: 4K UHD / QHD / FHD / HD / SD / Low Quality
             "2160p" to "2160p|\\b4k\\b|\\buhd\\b", "1440p" to "1440p|\\bqhd\\b|\\b2k\\b", "1080p" to "1080p|\\bfhd\\b|full ?hd",
             "720p" to "720p|(?<![a-z])hd(?![a-z0-9])", "480p" to "480p|576p|\\bsd\\b|low quality|\\bcam\\b|\\bts\\b",
             "vc1" to "vc-?1", "dts" to "\\bdts", "truehd" to "truehd|atmos",
@@ -156,6 +156,18 @@ object U {
 
     // ---- json files ----
     fun readJson(f: File): JSONObject? = runCatching { JSONObject(f.readText()) }.getOrNull()
+
+    // Names used in files saved before 5.1; read once, then saved under the new names.
+    const val LEGACY_ACCOUNT_KEY = "stremioAuthKey"
+    const val LEGACY_EMAIL_KEY = "stremioEmail"
+    const val LEGACY_PROGRESS_KEY = "stremioProgressSync"
+    private const val LEGACY_ID_KEY = "stremioId"
+
+    /** A saved download job or stream choice from before 5.1: its title id moves to "mediaId". */
+    fun migrateId(o: JSONObject): JSONObject {
+        if (!o.has("mediaId") && o.has(LEGACY_ID_KEY)) o.put("mediaId", o.remove(LEGACY_ID_KEY))
+        return o
+    }
     fun readJsonArray(f: File): JSONArray? = runCatching { JSONArray(f.readText()) }.getOrNull()
     fun writeAtomic(f: File, text: String) {
         f.parentFile?.mkdirs()

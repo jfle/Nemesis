@@ -36,14 +36,14 @@ class EpisodeAlerts : JobService() {
 
     private fun checkReleases() {
         Core.init(this)
-        val account = Core.cfg.stremioEmail ?: return
+        val account = Core.cfg.accountEmail ?: return
         if (!Core.cfg.episodeAlerts || !allowed(this)) return
         val prefs = getSharedPreferences("episode-alerts", MODE_PRIVATE)
         val key = "lastCheck:$account"
         val checked = prefs.getLong(key, 0)
         val now = System.currentTimeMillis()
         val episodes = Core.browse.calendar()
-        if (Thread.currentThread().isInterrupted || Core.cfg.stremioEmail != account || !Core.cfg.episodeAlerts) return
+        if (Thread.currentThread().isInterrupted || Core.cfg.accountEmail != account || !Core.cfg.episodeAlerts) return
         val released = (0 until episodes.length()).map { episodes.getJSONObject(it) }
             .filter { checked > 0 && it.optLong("release") in (checked + 1)..now }
         if (released.isNotEmpty()) {
@@ -70,7 +70,7 @@ class EpisodeAlerts : JobService() {
             val scheduler = context.getSystemService(JobScheduler::class.java)
             if (!enabled) { scheduler.cancel(JOB_ID); return }
             if (scheduler.getPendingJob(JOB_ID) != null) return
-            Core.cfg.stremioEmail?.let { account ->
+            Core.cfg.accountEmail?.let { account ->
                 val prefs = context.getSharedPreferences("episode-alerts", Context.MODE_PRIVATE)
                 val key = "lastCheck:$account"
                 prefs.edit().putLong(key, System.currentTimeMillis()).apply()

@@ -85,7 +85,7 @@ internal class StreamSubSync(
             val win = if (cues.size < 20) null else try { listener.listen(from, lengthMs, auto) } catch (e: SyncUnavailable) { unavailable = e; null } catch (_: Exception) { null }
             val match = win?.let { AudioSpeech.matchWindow(cues, it) }
             val err = unavailable
-            android.util.Log.i("StremiSync", "auto=$auto cues=${cues.size} heard=${win?.spans?.size} match=${match?.first}/${match?.second} unavailable=${err?.message}")
+            android.util.Log.i("NemesisSync", "auto=$auto cues=${cues.size} heard=${win?.spans?.size} match=${match?.first}/${match?.second} unavailable=${err?.message}")
             activity.runOnUiThread {
                 busy = false
                 if (closed || selected != revision || activity.isFinishing || activity.isDestroyed) return@runOnUiThread

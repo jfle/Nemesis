@@ -10,7 +10,7 @@ import androidx.core.content.FileProvider
 import org.json.JSONObject
 
 internal object PlaybackLauncher {
-    private val players = linkedMapOf("media3" to "Media3 (ExoPlayer, Stremio's player)", "vlc" to "VLC", "mpv" to "mpv (as in Stremio)", "external" to "External player")
+    private val players = linkedMapOf("media3" to "Media3 (ExoPlayer)", "vlc" to "VLC", "mpv" to "mpv", "external" to "External player")
 
     private fun secondary(a: AppCompatActivity) = a is VlcPlayerActivity || a is MpvPlayerActivity
 
@@ -20,7 +20,7 @@ internal object PlaybackLauncher {
         candidate?.optJSONObject("headers")?.let { json -> json.keys().asSequence().associateWith { json.optString(it) } }.orEmpty()
 
     fun candidate(id: String, key: String?): JSONObject? = key?.let(Core.cands::get)?.takeIf {
-        it.optString("stremioId") == id && it.optString("sourceManifest") in Core.cfg.streamProviders &&
+        it.optString("mediaId") == id && it.optString("sourceManifest") in Core.cfg.streamProviders &&
             Uri.parse(it.optString("url")).scheme?.lowercase() in setOf("http", "https")
     }
 
@@ -41,7 +41,7 @@ internal object PlaybackLauncher {
         if (launch(activity, mode, id, key, position, renewed) && secondary(activity)) activity.finish()
     }
 
-    // Same order as Stremio on Android TV: ExoPlayer first, VLC as the backup; mpv only as a last resort.
+    // ExoPlayer first, VLC as the backup; mpv only as a last resort.
     private val fallbackOrder = listOf("media3", "vlc", "mpv")
     private val shortNames = mapOf("media3" to "Media3", "mpv" to "mpv", "vlc" to "VLC")
 

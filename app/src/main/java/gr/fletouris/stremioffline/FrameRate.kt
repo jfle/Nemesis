@@ -6,14 +6,14 @@ import android.view.Display
 import kotlin.math.abs
 
 /**
- * Frame-rate matching, as Kodi and Stremio do on Android TV: when a film is 23.976/24/25/29.97/50 fps, the window asks
+ * Frame-rate matching, as Kodi does on Android TV: when a film is 23.976/24/25/29.97/50 fps, the window asks
  * for the display mode at the same resolution whose refresh rate is that frame rate (or an exact multiple of it),
  * so pans don't judder. The system restores the normal mode when the player closes.
  */
 internal object FrameRate {
     /** Switches the display to a refresh rate that fits [fps]; returns true when a switch was requested. */
     fun match(activity: Activity, fps: Float): Boolean {
-        android.util.Log.i("StremiFrameRate", "video reports $fps fps (matching ${if (Core.cfg.matchFrameRate) "on" else "off"})")
+        android.util.Log.i("NemesisFrameRate", "video reports $fps fps (matching ${if (Core.cfg.matchFrameRate) "on" else "off"})")
         if (!Core.cfg.matchFrameRate || fps.isNaN() || fps < 10f || fps > 121f) return false
         if (activity.isFinishing || activity.isDestroyed) return false
         val display = (if (Build.VERSION.SDK_INT >= 30) activity.display else null)
@@ -28,7 +28,7 @@ internal object FrameRate {
         if (attrs.preferredDisplayModeId == best.modeId) return false
         attrs.preferredDisplayModeId = best.modeId
         activity.window.attributes = attrs
-        android.util.Log.i("StremiFrameRate", "video %.3f fps → display mode %d (%.3f Hz)".format(fps, best.modeId, best.refreshRate))
+        android.util.Log.i("NemesisFrameRate", "video %.3f fps → display mode %d (%.3f Hz)".format(fps, best.modeId, best.refreshRate))
         return true
     }
 
@@ -55,7 +55,7 @@ internal object FrameRate {
                 val standard = floatArrayOf(23.976f, 24f, 25f, 29.97f, 30f, 47.952f, 48f, 50f, 59.94f, 60f)
                 val snapped = standard.minByOrNull { abs(it - fps) }!!
                 if (abs(snapped - fps) / snapped < 0.0006f) onFps(snapped)
-                else android.util.Log.i("StremiFrameRate", "measured %.3f fps, not a standard rate".format(fps))
+                else android.util.Log.i("NemesisFrameRate", "measured %.3f fps, not a standard rate".format(fps))
             }
         }
     }

@@ -92,7 +92,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
 
     fun onlineTracks(stream: JSONObject, downloaded: File? = null, refresh: Boolean = false): OnlineResult {
         val type = stream.getString("type")
-        val id = stream.getString("stremioId")
+        val id = stream.getString("mediaId")
         if (type !in setOf("movie", "series")) return OnlineResult(emptyList(), emptyList(), false)
         val filename = stream.str("filename") ?: stream.str("label")?.lineSequence()?.firstOrNull()
         val hash = downloaded?.let { runCatching { OsHash.of(it) }.getOrNull() } ?: stream.str("videoHash")
@@ -304,16 +304,16 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
      * The OpenSubtitles v3 list for a title (release names, fps, hash flags), cached for 30 minutes — used to rank
      * streams by whether a subtitle fits them *before* downloading.
      */
-    fun catalog(type: String, stremioId: String): List<JSONObject> = client.cached("os-catalog:$type:$stremioId", 300_000) {
-        org.json.JSONArray(client.subtitles(OPENSUBTITLES, type, stremioId, null, null, 0, timeoutMs = 8_000))
+    fun catalog(type: String, mediaId: String): List<JSONObject> = client.cached("os-catalog:$type:$mediaId", 300_000) {
+        org.json.JSONArray(client.subtitles(OPENSUBTITLES, type, mediaId, null, null, 0, timeoutMs = 8_000))
     }.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
 
-    fun fetchFor(type: String, stremioId: String, dir: File, baseName: String, filename: String?,
+    fun fetchFor(type: String, mediaId: String, dir: File, baseName: String, filename: String?,
                  videoHash: String? = null, videoSize: Long = 0, extraSlots: Int = 0,
                  attached: org.json.JSONArray? = null): Result {
         val res = Result()
         val wanted = cfg.subtitleLangs.toList()
-        val matches = runCatching { matches(type, stremioId, filename, videoHash, videoSize, attached = attached) }
+        val matches = runCatching { matches(type, mediaId, filename, videoHash, videoSize, attached = attached) }
             .onFailure { res.errors += "OpenSubtitles could not be reached." }.getOrDefault(emptyList())
         res.refs += matches.filter { it.lang == "eng" }.map { it.url }.distinct()
         val candidates = matches.filter { it.lang in wanted }

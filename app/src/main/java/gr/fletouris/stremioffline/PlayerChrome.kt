@@ -37,7 +37,7 @@ internal fun subtitleLanguage(lang: String?): String = when (AudioLanguages.code
 }
 
 internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> Unit>>, title: String = "Subtitles") {
-    val accent = STREMIO_ACCENT
+    val accent = PLAYER_ACCENT
     val rows = ListView(context).apply {
         divider = GradientDrawable().apply { setColor(0x207B5BF5); setSize(1, dp(context, 1)) }
         dividerHeight = dp(context, 1)
@@ -104,7 +104,7 @@ internal fun showSubtitleAppearance(context: Context, changed: () -> Unit) {
     }))
 }
 
-internal const val STREMIO_ACCENT = 0xFF7B5BF5.toInt()
+internal const val PLAYER_ACCENT = 0xFF7B5BF5.toInt()
 
 /** Pill-shaped text button, used for floating actions (Skip intro, Next episode, Play on TV). */
 internal fun playerControl(context: Context, label: String, action: () -> Unit): Button {
@@ -116,7 +116,7 @@ internal fun playerControl(context: Context, label: String, action: () -> Unit):
     }
     val shape = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_pressed), surface(0xFF5B45C2.toInt(), Color.WHITE))
-        addState(intArrayOf(android.R.attr.state_focused), surface(STREMIO_ACCENT, Color.WHITE, 2))
+        addState(intArrayOf(android.R.attr.state_focused), surface(PLAYER_ACCENT, Color.WHITE, 2))
         addState(intArrayOf(), surface(0xCC1B1A2B.toInt(), 0x66FFFFFF))
     }
     return Button(context).apply {
@@ -137,11 +137,11 @@ internal fun playerControl(context: Context, label: String, action: () -> Unit):
 }
 
 /**
- * Stremio-style player screen shared by Media3, mpv and VLC: a dark gradient at the top with Back, the title, the episode
+ * Player screen shared by Media3, mpv and VLC: a dark gradient at the top with Back, the title, the episode
  * and the clock; a dark gradient at the bottom with elapsed time, the progress bar and the remaining time, then a row of
  * round icon buttons. The players keep their own logic and only fill in the slots.
  */
-internal class StremioChrome(private val activity: Activity, onBack: () -> Unit) {
+internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private fun dp(n: Int) = (n * activity.resources.displayMetrics.density).toInt()
 
@@ -217,9 +217,9 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
 
     fun setPlayer(name: String) { playerName.text = name }
 
-    /** Puts the player's own progress bar between the elapsed and the total time, styled like Stremio. */
+    /** Puts the player's own progress bar between the elapsed and the total time, styled in the app's colours. */
     fun attachSeekBar(bar: SeekBar) {
-        bar.progressTintList = ColorStateList.valueOf(STREMIO_ACCENT)
+        bar.progressTintList = ColorStateList.valueOf(PLAYER_ACCENT)
         bar.thumbTintList = ColorStateList.valueOf(Color.WHITE)
         bar.progressBackgroundTintList = ColorStateList.valueOf(0x66FFFFFF)
         bar.secondaryProgressTintList = ColorStateList.valueOf(0x99FFFFFF.toInt())
@@ -227,10 +227,10 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
         timeline.addView(total)
     }
 
-    /** Stremio's loading circle while the stream opens or buffers. */
+    /** Loading circle while the stream opens or buffers. */
     private val spinner = android.widget.ProgressBar(activity).apply {
         isIndeterminate = true
-        indeterminateTintList = ColorStateList.valueOf(STREMIO_ACCENT)
+        indeterminateTintList = ColorStateList.valueOf(PLAYER_ACCENT)
         visibility = View.GONE
     }
     fun loading(on: Boolean) {
@@ -245,7 +245,7 @@ internal class StremioChrome(private val activity: Activity, onBack: () -> Unit)
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
     }
 
-    /** Called when the controls appear or hide, so players can lift subtitles above them like Stremio. */
+    /** Called when the controls appear or hide, so players can lift subtitles above them. */
     var onVisibility: ((Boolean) -> Unit)? = null
     /** Lets separate Play and Pause keys know the current state. */
     var isPaused: (() -> Boolean)? = null

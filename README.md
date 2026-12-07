@@ -1,24 +1,41 @@
 # Nemesis Player for Android
 
-A native Android app that gives your Stremio sources a **Netflix-style offline mode**. You download movies and episodes with Greek subtitles, then watch them anywhere without internet.
+A native Android media player for TV boxes and tablets. It finds streams through **NemeStreams**, its built-in stream aggregator, plays them online in 4K, and downloads movies and episodes with Greek subtitles for watching anywhere without internet.
 
 No Termux and no command line: install the APK and open the app.
 
 ## Features
+- **NemeStreams:** add the manifest links of your stream addons (for example Comet, MediaFusion, StremThru, Meteor with a debrid key). Nemesis queries them together, removes duplicates and ranks the results for your device, audio language and subtitle fit.
+- **Stream rules (5.0):** decide which streams you see, for online playback and downloads: instant (cached) links only, no cinema recordings, 3D, REMUX, Dolby Vision, HDR, HEVC or AV1, lowest and highest resolution, file-size limits for films and episodes, audio languages in priority order, preferred and blocked release groups, excluded and required keywords, ranking emphasis and result limits. Catalogue content (countries, original languages, anime) is editable too.
+- **Set up from a phone or computer (4.9):** Settings › General shows a QR code, the device's address and a 6-digit code. Scan the code with a phone, or open the address on a computer and type the code, to use the full settings screens with a real keyboard.
 - **Downloads tab:** your offline library as posters, with progress, resume bars, a storage bar and Smart Downloads.
 - **Search tab:** popular rows and search (Cinemeta). Title pages have a **Download** button, a season picker, **Download season**, and download icons per episode.
-- **Automatic quality:** *Standard* (720p), *Higher* (1080p) or *Best* (4K). It understands AIOStreams' 4K UHD / QHD / FHD / HD badges and avoids VC-1, REMUX and (optionally) HEVC and DTS. You can also use **Choose quality** to pick a specific stream from your configured providers.
+- **Automatic quality:** *Standard* (720p), *Higher* (1080p), *Best* (4K) or *Best for this device*. It understands aggregator-style 4K UHD / QHD / FHD / HD badges and avoids VC-1, REMUX and (optionally) HEVC and DTS. You can also use **Choose quality** to pick a specific stream.
 - **Background downloads:** a foreground service with a progress notification keeps them going with the screen off. They resume after network drops, retry, and check free space first.
-- **Greek subtitles:** from OpenSubtitles with optional AI translation. They're stored as UTF-8 `.el.srt` next to the video, and Windows-1253 / ISO-8859-7 files are converted.
+- **Greek subtitles:** from OpenSubtitles, with AI translation as backup (DeepSeek, Gemini, other cloud providers or a local model). They're stored as UTF-8 `.el.srt` next to the video, and Windows-1253 / ISO-8859-7 files are converted.
 - **Subtitle sync (2.2):** after each download the app queries OpenSubtitles again with the file's OpenSubtitles hash and size, then checks every Greek subtitle against a timing reference: a text track inside the MKV, or English subtitles matched to the same file (two agreeing when possible). Offsets and frame-rate stretches (25↔23.976/24, 29.97…) are corrected automatically. Without a reference, the subtitle's length is checked against the video. Wrong versions and unfinished AI translations are dropped, and the best subtitle becomes the default. Badges show the result: *Verified in sync*, *Auto-synced −2.5 s*, *Frame rate fixed 25→24 fps*, *Length matches*.
-- **Native ExoPlayer:** plays MKV, MP4 and HEVC/H.264, with Greek subtitles on by default, resume, and a **Next episode** button. The **CC Subtitles** button picks between Greek versions and nudges timing by ±0.5 s. Both are remembered per title.
-- **Library tab (2.4):** your whole Stremio library as a Netflix-style poster grid: watched ticks, progress bars, red counters for unwatched episodes, filters (Unwatched, In progress, Series, Movies, Downloaded) and sorting. Tap a poster to play or download the next episode, the next 5, or every unwatched one.
-- **Watch history (2.3):** your Stremio watch history comes in through your sign-in. The Search tab starts with **Continue watching**: movies you're part-way through, and the next unwatched episode of each series. Title pages mark watched episodes and **Up next**. **Download unwatched** skips episodes you've already seen. Whatever you finish or stop part-way in Nemesis Player is written back to your Stremio account, so Stremio on the TV knows too.
+- **Players:** Media3 (ExoPlayer), VLC and mpv, with Greek subtitles on by default, resume, and a **Next episode** button. The **CC Subtitles** button picks between Greek versions and nudges timing by ±0.5 s. Both are remembered per title.
+- **Library tab (2.4):** your library account's titles as a poster grid: watched ticks, progress bars, red counters for unwatched episodes, filters (Unwatched, In progress, Series, Movies, Downloaded) and sorting. Tap a poster to play or download the next episode, the next 5, or every unwatched one.
+- **Watch history (2.3):** sign in to your library account and your watch history comes in. Home starts with **Continue watching**: movies you're part-way through, and the next unwatched episode of each series. Title pages mark watched episodes and **Up next**. **Download unwatched** skips episodes you've already seen. Whatever you finish or stop part-way in Nemesis Player is written back to the account, so your other devices know too.
 - **Smart Downloads:** finish an episode and the next one downloads. Optionally, the watched episode is deleted.
+
+## What's new in 5.1
+
+- The built-in stream aggregator is now called **NemeStreams** (Settings › Library account & NemeStreams).
+- Neutral wording throughout the app: the account that syncs your library and watch history is the **library account**. Nothing changes in how it works, and existing sign-ins, settings and download jobs carry over.
+
+## What's new in 5.0
+
+- **Stream rules:** a new tab in Settings (see *Features*). All sources are debrid links, so seeders and torrent health are not used; *instant (cached) only* is the rule that matters. The stream picker says how many streams the rules left out. When no stream passes, it can list every stream with the broken rule marked, or show none; automatic play and Smart Downloads never take a stream that breaks a rule.
+
+## What's new in 4.9
+
+- **Set up from a phone or computer:** see *Features*. Signed-in browsers are listed on the TV and can be signed out one by one or all at once; the feature can be switched off on the TV only. The code changes after each use and every 10 minutes, five wrong codes lock pairing for a minute, and API keys are never shown in any browser.
+- **AI subtitles:** DeepSeek and the other cloud providers are tried first, with the local model as backup; the local-first order can still be chosen.
 
 ## What's new in 4.2
 
-- **Mini-series (complete):** a new row on Home, right after *Popular series*, and a new catalog in **Discover › Series**. It lists shows that are finished with a real ending (TMDB status *Ended*, not *Cancelled*), have a single season and at most 10 episodes. In Discover, the **Episodes** filter changes the limit to 6, 8, 12 or 15. Each poster shows the episode count next to the rating (for example *★ 7.9 · 8 ep*), and **Download season** on the title page downloads the whole series. Needs a TMDB API key in **Account & sources**.
+- **Mini-series (complete):** a new row on Home, right after *Popular series*, and a new catalog in **Discover › Series**. It lists shows that are finished with a real ending (TMDB status *Ended*, not *Cancelled*), have a single season and at most 10 episodes. In Discover, the **Episodes** filter changes the limit to 6, 8, 12 or 15. Each poster shows the episode count next to the rating (for example *★ 7.9 · 8 ep*), and **Download season** on the title page downloads the whole series. Needs a TMDB API key in **Library account & NemeStreams**.
 
 ## What's new in 4.1
 
@@ -35,9 +52,9 @@ No Termux and no command line: install the APK and open the app.
 - **Best picture for *this* device.** New default quality **Best for this device**: the app reads the screen and the hardware decoders at start. On an 11-inch Galaxy Tab S10 Lite (2112×1320 LCD, no HDR, HEVC/H.264/VP9 in hardware, no AV1, no DTS) it picks **1080p SDR HEVC/H.264**. 4K is wasted storage on that screen, HDR looks washed out, Dolby Vision profile 5 shows green/purple, and AV1 and DTS have no hardware decoder there.
 - **Streams are chosen for subtitles too.** Each stream is scored by its source (**WEB-DL > BluRay > WEBRip > REMUX > TV/DVR > DVD > cinema recordings**) *and* by whether OpenSubtitles has a subtitle in your language made for that release (same group / source / service / edition, fps). The stream list shows the source and a green ✓ when a subtitle fits. Why both: for titles from ~2015 on, most Greek and English subtitles are timed to WEB-DL at 23.976 fps, but for older films many Greek subtitles were made for DVD rips (25 fps), so a blanket "prefer WEB-DL" can pick a stream no Greek subtitle fits.
 - **Real subtitles first, AI second.** The app looks for a native track in OpenSubtitles and can translate a matching English track as a fallback. Within OpenSubtitles, the subtitle made for your release comes first and cinema-recording timings come last. Each saved subtitle's release and fps go to `<video>.subsmeta.json`.
-- **Sync that works.** A new split-aware aligner (`SplitSync.kt`, alass-style, the same engine as the Pi addon) finds a constant delay, any frame-rate stretch (standard 25↔23.976 etc. *and* slow non-standard drift) and **different cuts**: TV/DVR ad breaks and extended scenes get one delay per part. A wrong subtitle is never "fixed": every part has to prove itself against chance.
-- **The audio is the ground truth.** After a download the app listens to the **whole** audio track (not 6 short samples) with a better voice detector that adapts to quiet and loud scenes and ignores bass-heavy music. The English reference subtitle is first checked against the speech and corrected, then used to time the Greek ones. If it doesn't fit the video at all, the Greek subtitles are timed against the speech directly.
-- **Local model: one check per session.** Before using the free local model (LM Studio), the app does one quick TCP check of its port and remembers the answer (offline is re-checked after 3 minutes). Away from home, translation goes straight to your cloud providers in order instead of waiting on the PC for every batch. Settings shows the status.
+- **Sync that works.** A split-aware aligner (`SplitSync.kt`, alass-style) finds a constant delay, any frame-rate stretch (standard 25↔23.976 etc. *and* slow non-standard drift) and **different cuts**: TV/DVR ad breaks and extended scenes get one delay per part. A wrong subtitle is never "fixed": every part has to prove itself against chance.
+- **The audio is the ground truth.** After a download the app listens to the **whole** audio track with a voice detector that adapts to quiet and loud scenes and ignores bass-heavy music. The English reference subtitle is first checked against the speech and corrected, then used to time the Greek ones. If it doesn't fit the video at all, the Greek subtitles are timed against the speech directly.
+- **Local model: one check per session.** Before using a local model (LM Studio), the app does one quick TCP check of its port and remembers the answer (offline is re-checked after 3 minutes). Away from home, translation goes straight to your cloud providers instead of waiting on the PC for every batch. Settings shows the status.
 
 ### 3.0.2
 - **Fast start on the quickest source:** before an automatic download starts, the top three sources are tested in parallel for about 4 seconds (time to first byte included) and the fastest is used, unless the best-ranked one is close.
@@ -50,21 +67,21 @@ No Termux and no command line: install the APK and open the app.
 
 ## Set up the built-in integrations
 
-Install the APK, open Nemesis Player and allow **All files access** to use the existing download folder in internal storage.
+Install the APK, open Nemesis Player and allow **All files access** to use the existing download folder in internal storage. Typing is easiest from a phone or computer: see **Settings › General › Set up from phone or computer**.
 
-In **Settings › Account & sources**:
+In **Settings › Library account & NemeStreams**:
 
-- **AIOStreams.** Add each direct stream provider's manifest link, or import an AIOStreams JSON export. The importer supports resolved links, custom providers, and Torrentio or TorBox presets with API keys in the export. For other presets, configure the provider directly and paste its manifest link. Providers must supply playable HTTP streams. The app combines results and ranks them for your device, preferred audio and subtitle fit. A download left incomplete before the update needs a fresh stream.
-- **AIOMetadata.** Add your TMDB API key or read access token for TMDB charts, regional streaming-service catalogs and localized title metadata. Set a country code and metadata language. Cinemeta supplies the default catalogs and episode information.
+- **NemeStreams.** Add each direct stream provider's manifest link, or import an AIOStreams export file. The importer supports resolved links, custom providers, and Torrentio or TorBox presets with API keys in the export. For other presets, configure the provider directly and paste its manifest link. Providers must supply playable HTTP streams. Wrapper addons (AIOStreams and similar) can't be added: add their providers directly. A download left incomplete before an update may need a fresh stream.
+- **Metadata.** Add your TMDB API key or read access token for TMDB charts, regional streaming-service catalogs and localized title metadata. Set a country code and metadata language. Cinemeta supplies the default catalogs and episode information.
 - **Greek Subtitles.** OpenSubtitles works immediately. Select a provider in **AI subtitles** to enable AI fallback for downloads and online playback. Online Greek tracks can be retimed on the device when a release-matched reference is available. Downloads also check timing against the finished video.
+
+Use **Settings › Stream rules** to choose which streams NemeStreams shows.
 
 Nemesis Player renews a saved ChatGPT session automatically. If OpenAI requires a new sign-in, Nemesis Player opens the browser for that account when the app is in the foreground. The renewed account stays in its saved cloud provider slot.
 
 Open **Settings › Subtitles › AI subtitles › Translation history** for dates, elapsed times, and local and cloud usage from the last 100 translation runs. Open **Settings › About › Error log** to review up to 200 recent diagnostic events recorded on the device.
 
-Connect your Stremio account if you want to sync your library and watch history. The app ignores installed Stremio add-ons and old add-on links. Online playback still requires a network connection to your selected providers.
-
-Open **Settings › Account & sources › Sign in with QR code** to link Stremio from a phone. After you approve the connection, the TV can load your library and watch history.
+Connect your **library account** if you want to sync your library and watch history; addons are not taken from the account. Online playback still requires a network connection to your selected providers. Select **Sign in with QR code** to link the account from a phone; after you approve the connection, the TV loads your library and watch history.
 
 Use **Settings › Subtitles** to set subtitle languages, the translation target and appearance. While a title is playing, **Subtitles** contains track selection, source translation, appearance and timing. For VLC, appearance changes apply when you next open playback.
 
@@ -82,7 +99,7 @@ Nemesis saves the server's own settings and one encrypted backup per enrolled cl
 
 Automatic stream selection allows 4K. With the compatibility setting enabled, it skips labeled Dolby Vision and HDR formats the display does not advertise. Open the stream picker to make a manual choice.
 
-## Storage layout (shared with the earlier Termux version)
+## Storage layout
 ```
 <download folder>/
 ├── Movies/Inception (2010)/Inception (2010).mkv, .el.srt, poster.jpg, background.jpg, info.json
@@ -94,21 +111,23 @@ Automatic stream selection allows 4K. With the compatibility setting enabled, it
 JDK 17+ and Android SDK (platform 36). Create `local.properties` with `sdk.dir=/path/to/android-sdk`, then:
 ```
 ./gradlew assembleDebug        # → app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest    # subtitle sync engine tests (parsing, hash, MKV tracks, alignment)
+./gradlew testDebugUnitTest    # unit tests (subtitle sync engine, stream rules, …)
 ```
 
 ## How it works
-- `Core.kt` holds the app-wide services. `ApiServer.kt` is a local HTTP API on `127.0.0.1:7700` (NanoHTTPD) that serves the UI in `assets/web/`.
+- `Core.kt` holds the app-wide services. `ApiServer.kt` is a local HTTP API on `127.0.0.1:7700` (NanoHTTPD) that serves the UI in `assets/web/`. `RemoteSetup.kt` serves the same screens to paired phone and computer browsers on port 7710.
 - `Downloader.kt` handles the queue, resumable OkHttp downloads, the candidates store and watch progress. `DownloadService.kt` keeps downloads alive in the background.
-- `Library.kt` indexes the folders on disk. `Subtitles.kt` handles OpenSubtitles, release matching and encodings. `EmbeddedMetadata.kt` builds catalogs locally. `Browse.kt` aggregates stream providers and ranks results.
+- `Library.kt` indexes the folders on disk. `Subtitles.kt` handles OpenSubtitles, release matching and encodings. `EmbeddedMetadata.kt` builds catalogs locally. `Browse.kt` is NemeStreams: it aggregates stream providers and ranks results. `StreamRules.kt` holds the stream and catalogue rules.
+- `LibraryAccount.kt` signs in to the library account; `History.kt` reads and writes its watch history.
 - `SubSync.kt` is the pure-Kotlin sync engine (SRT/VTT/ASS, OpenSubtitles hash, Matroska text-track reader, offset + frame-rate alignment). `SplitSync.kt` is the split-aware aligner (FFT cross-correlation + dynamic programming). `AudioSpeech.kt` finds speech in the audio. `SubSyncer.kt` runs them after downloads and writes `<video>.subsync.json`.
 - `ReleaseInfo.kt` parses release names and ranks streams for the device and for subtitle fit. `DeviceProbe.kt` reads the screen and hardware decoders.
-- `MainActivity.kt` shows the UI in a WebView. `PlayerActivity.kt` is the Media3 ExoPlayer player.
-
+- `MainActivity.kt` shows the UI in a WebView. `PlayerActivity.kt`, `VlcPlayerActivity.kt` and `MpvPlayerActivity.kt` are the players, sharing `PlayerChrome.kt`.
 
 ## App versioning
 
 The release version and Android build number are defined in `gradle.properties` as
-`stremiVersionName` and `stremiVersionCode`. Increase the build number for an app update
+`nemesisVersionName` and `nemesisVersionCode`. Increase the build number for an app update
 and keep the signing key consistent across updates to the same package. Settings → About
 Nemesis Player reads both values from the running Android build.
+
+The Android package id, the deep-link scheme, the Home Assistant event names and the download folder keep their original internal names, so updates install over existing installations and automations keep working.

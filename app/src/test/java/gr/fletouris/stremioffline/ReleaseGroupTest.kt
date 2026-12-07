@@ -19,7 +19,7 @@ class ReleaseGroupTest {
         assertNull(Release.parse("Film.2024.1080p.WEB-DL.mkv").group)
     }
 
-    /** AIOStreams descriptions end with flags and sizes, not the group: the file name decides. */
+    /** Aggregator descriptions end with flags and sizes, not the group: the file name decides. */
     @Test fun streamGroupComesFromTheFileNotTheDescription() {
         val r = Release.parse("Film.2024.1080p.WEB-DL.H.264-FLUX.mkv 🎥 WEB-DL 1080p 💾 6.1 GB 🇬🇧", groupFrom = "Film.2024.1080p.WEB-DL.H.264-FLUX.mkv")
         assertEquals("flux", r.group)

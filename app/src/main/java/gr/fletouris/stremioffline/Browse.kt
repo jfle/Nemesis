@@ -155,13 +155,13 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         }
     }
 
-    fun stateFor(stremioId: String): JSONObject {
-        library.find(stremioId)?.let { return JSONObject().put("state", "downloaded").put("size", it.size) }
-        dl.activeFor(stremioId)?.let { j ->
+    fun stateFor(mediaId: String): JSONObject {
+        library.find(mediaId)?.let { return JSONObject().put("state", "downloaded").put("size", it.size) }
+        dl.activeFor(mediaId)?.let { j ->
             val st = when (j.status) { "paused" -> "paused"; "queued" -> "queued"; else -> "downloading" }
             return JSONObject().put("state", st).put("pct", if (j.total > 0) (j.bytes * 100 / j.total).toInt() else 0).put("jobId", j.id)
         }
-        dl.failedFor(stremioId)?.let { return JSONObject().put("state", "error").put("error", it.j.optString("error")).put("jobId", it.id) }
+        dl.failedFor(mediaId)?.let { return JSONObject().put("state", "error").put("error", it.j.optString("error")).put("jobId", it.id) }
         return JSONObject().put("state", "none")
     }
 
@@ -258,7 +258,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         return eps.drop(last + 1).firstOrNull { !it.optBoolean("upcoming") && it.getString("id") !in watched }
     }
 
-    /** Whole Stremio library with watched/unwatched counts, next episode and download state (Library tab). */
+    /** Whole account library with watched/unwatched counts, next episode and download state (Library tab). */
     private fun libraryCard(item: JSONObject, history: History): JSONObject {
         val id = item.optString("_id")
         val type = item.optString("type")
@@ -272,18 +272,18 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             .put("pct", status?.optInt("pct") ?: 0).put("download", stateFor(id))
     }
 
-    fun stremioLibraryPreview(): JSONArray {
+    fun accountLibraryPreview(): JSONArray {
         val h = history ?: return JSONArray()
-        if (cfg.stremioAuthKey == null) return JSONArray()
+        if (cfg.accountKey == null) return JSONArray()
         val items = h.snapshot().ifEmpty { h.all() }
         return JSONArray(items.values.asSequence().filter { it.optString("type") in setOf("movie", "series") }
             .filter { !it.optBoolean("removed") || h.lastWatched(it) > 0 }
             .map { libraryCard(it, h) }.sortedByDescending { it.optLong("lastWatched") }.toList())
     }
 
-    fun stremioLibrary(force: Boolean = false): JSONArray {
-        val account = cfg.stremioAuthKey ?: return JSONArray()
-        val key = "stremio-library:${OnlinePlayback.sourceKey(account)}"
+    fun accountLibrary(force: Boolean = false): JSONArray {
+        val account = cfg.accountKey ?: return JSONArray()
+        val key = "account-library:${OnlinePlayback.sourceKey(account)}"
         if (force) client.invalidate(key)
         return client.cached(key, 120_000) {
         val h = history ?: return@cached JSONArray()
@@ -445,7 +445,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val rules = cfg.streamRules
         val allowed = rules.audioLanguages.ifEmpty { AudioLanguages.allowed(cfg.audioLanguage) }
         val manifests = cfg.streamProviders
-        if (manifests.isEmpty()) throw ApiError(400, "Set up a stream provider in Settings › Account & sources › AIOStreams.")
+        if (manifests.isEmpty()) throw ApiError(400, "Set up a stream provider in Settings › Library account & NemeStreams.")
         val out = mutableListOf<JSONObject>(); val errors = JSONArray()
         val seen = HashSet<Pair<String, String>>()
         var i = 0
@@ -460,7 +460,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     val man = client.manifest(m)
                     val name = man.optString("name", U.redact(m))
                     if (man.has("_error")) throw ApiError(502, "Provider could not be reached.")
-                    if (EmbeddedStreams.isWrapper(man)) throw ApiError(400, "Use a direct stream provider in AIOStreams settings.")
+                    if (EmbeddedStreams.isWrapper(man)) throw ApiError(400, "AIOStreams-type wrappers can't be used: add the stream providers directly in NemeStreams.")
                     if (!servesStreams(man, type, sid)) null
                     else {
                         val all = client.streams(m, type, sid)
@@ -496,7 +496,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             if (r is Exception) { errors.put(r.message); continue }
             @Suppress("UNCHECKED_CAST") val t3 = r as Triple<String, String, List<JSONObject>>
             val (m, name, list) = t3
-            // Add-ons like AIOStreams return their results best-first and can send over a thousand; ranking them all
+            // Aggregator addons return their results best-first and can send over a thousand; ranking them all
             // took ~20 s on the TV boxes. Only the add-on's top results are ranked here, and the best 20 are kept.
             for (s in list.take(STREAMS_RANKED_PER_SOURCE)) {
                 val hints = s.optJSONObject("behaviorHints")

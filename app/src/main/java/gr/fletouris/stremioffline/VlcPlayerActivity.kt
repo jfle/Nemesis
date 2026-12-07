@@ -54,7 +54,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     private var playbackReady = false
     private var pendingSubtitle: Pair<java.io.File, Subtitles.OnlineTrack>? = null
     private lateinit var play: ImageButton
-    private lateinit var ui: StremioChrome
+    private lateinit var ui: PlayerOverlay
     private lateinit var progress: SeekBar
     private lateinit var elapsed: TextView
     private lateinit var chrome: LinearLayout
@@ -118,7 +118,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         val title = Core.library.title(parsed.imdbId)?.info?.optString("name").orEmpty()
         val episode = if (parsed.isEpisode) U.epCode(parsed.season!!, parsed.episode!!) else ""
         val episodeInfo = if (parsed.isEpisode) Core.library.title(parsed.imdbId)?.episodes?.get("${parsed.season}:${parsed.episode}") else null
-        ui = StremioChrome(this) { finish() }
+        ui = PlayerOverlay(this) { finish() }
         ui.mediaId = id
         ui.source = if (onlineKey == null) "downloaded" else "online"
         ui.playerKind = "vlc"

@@ -22,10 +22,10 @@ class Config(private val ctx: Context) {
     @Volatile var playerFallback = true   // retry a failed stream in the next built-in player
     @Volatile var matchFrameRate = true   // switch the TV refresh rate to the video's frame rate
     @Volatile var passthrough = false     // send Dolby/DTS untouched to a soundbar or receiver
-    @Volatile var stremioProgressSync = true
+    @Volatile var progressSync = true
     @Volatile var autoUpdate = true
     @Volatile var mpvRetired = false
-    // 4.0 — Stremio-style settings
+    // 4.0 — settings
     @Volatile var uiLanguage = "en"          // interface language: "en" or "el"
     @Volatile var uiZoom = 100               // interface zoom, percent
     @Volatile var showTitles = false         // show title under catalog items
@@ -69,15 +69,15 @@ class Config(private val ctx: Context) {
     var smartDownloads = true
     var deleteWatched = false
     @Volatile var episodeAlerts = false
-    // Stremio account (only the auth token is kept, never the password)
-    var stremioAuthKey: String? = null; private set
-    var stremioEmail: String? = null; private set
-    val sourceTimeoutMs = 45_000L   // AIOStreams searches many scrapers; cold searches can take 20 s+
+    // Library account (only the auth token is kept, never the password)
+    var accountKey: String? = null; private set
+    var accountEmail: String? = null; private set
+    val sourceTimeoutMs = 45_000L   // aggregator addons search many scrapers; cold searches can take 20 s+
     val subtitleTimeoutMs = 300_000L
 
     init { load() }
 
-    /** /storage/emulated/0/StremiOffline when "All files access" is granted, else the app's own folder. */
+    /** The shared downloads folder when "All files access" is granted, else the app's own folder. */
     fun defaultDir(): File {
         val shared = File(Environment.getExternalStorageDirectory(), "StremiOffline")
         if (hasAllFiles() && (shared.exists() || shared.mkdirs())) return shared
@@ -110,7 +110,7 @@ class Config(private val ctx: Context) {
         playerFallback = j.optBoolean("playerFallback", true)
         matchFrameRate = j.optBoolean("matchFrameRate", true)
         passthrough = j.optBoolean("passthrough", false)
-        stremioProgressSync = j.optBoolean("stremioProgressSync", true)
+        progressSync = j.optBoolean("progressSync", j.optBoolean(U.LEGACY_PROGRESS_KEY, true))
         autoUpdate = j.optBoolean("autoUpdate", true)
         updateToken = j.str("updateToken")
         uiLanguage = j.optString("uiLanguage", "en").takeIf { it in UI_LANGUAGES } ?: "en"
@@ -148,7 +148,7 @@ class Config(private val ctx: Context) {
         smartDownloads = j.optBoolean("smartDownloads", smartDownloads)
         episodeAlerts = j.optBoolean("episodeAlerts", false)
         deleteWatched = j.optBoolean("deleteWatched", deleteWatched)
-        stremioAuthKey = j.str("stremioAuthKey"); stremioEmail = j.str("stremioEmail")
+        accountKey = j.str("accountKey") ?: j.str(U.LEGACY_ACCOUNT_KEY); accountEmail = j.str("accountEmail") ?: j.str(U.LEGACY_EMAIL_KEY)
     }
 
     @Synchronized fun sharedSnapshot(): JSONObject = toJson().apply {
@@ -162,9 +162,9 @@ class Config(private val ctx: Context) {
         save()
     }
 
-    @Synchronized fun setAccount(key: String, email: String) { stremioAuthKey = key; stremioEmail = email; save() }
+    @Synchronized fun setAccount(key: String, email: String) { accountKey = key; accountEmail = email; save() }
     @Synchronized fun clearAccount() {
-        stremioAuthKey = null; stremioEmail = null; save()
+        accountKey = null; accountEmail = null; save()
     }
 
     /** Re-evaluate the folder after the user grants storage access. */
@@ -186,7 +186,7 @@ class Config(private val ctx: Context) {
         put("seekSeconds", seekSeconds)
         put("progressiveSeek", progressiveSeek)
         put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough)
-        put("stremioProgressSync", stremioProgressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired);
+        put("progressSync", progressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired);
         put("uiLanguage", uiLanguage); put("uiZoom", uiZoom); put("showTitles", showTitles); put("blurUnwatched", blurUnwatched)
         put("autoplayNext", autoplayNext); put("nextPopup", nextPopup)
         put("subSize", subSize); put("subColor", subColor); put("subBackground", subBackground); put("subOutline", subOutline); put("updateToken", updateToken ?: JSONObject.NULL)
@@ -206,17 +206,17 @@ class Config(private val ctx: Context) {
         put("appsPinSalt", appsPinSalt ?: JSONObject.NULL); put("appsPinHash", appsPinHash ?: JSONObject.NULL)
         put("quality", quality); put("v3", true)
         put("preferCompatible", preferCompatible); put("smartDownloads", smartDownloads); put("deleteWatched", deleteWatched)
-        put("stremioAuthKey", stremioAuthKey ?: JSONObject.NULL); put("stremioEmail", stremioEmail ?: JSONObject.NULL)
+        put("accountKey", accountKey ?: JSONObject.NULL); put("accountEmail", accountEmail ?: JSONObject.NULL)
     }
 
     /** What the UI may see (no auth token). */
     @Synchronized fun publicJson(): JSONObject = toJson().apply {
-        remove("stremioAuthKey"); remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
+        remove("accountKey"); remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
         remove("mqttPassword"); put("hasMqttPassword", mqttPassword != null)
         remove("myApps"); remove("myAppsHidden"); remove("appsPinSalt"); remove("appsPinHash")   // only through /api/apps
         put("hasAppsPin", appsPinHash != null)
         put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null)
-        put("hasTmdbKey", tmdbKey != null); put("signedIn", stremioAuthKey != null)
+        put("hasTmdbKey", tmdbKey != null); put("signedIn", accountKey != null)
         put("audioOptions", JSONObject(AudioLanguages.options))
         put("audioOrder", JSONArray(AudioLanguages.allowed(audioLanguage)))
     }
@@ -290,7 +290,7 @@ class Config(private val ctx: Context) {
         if (p.has("playerFallback")) playerFallback = p.optBoolean("playerFallback", playerFallback)
         if (p.has("matchFrameRate")) matchFrameRate = p.optBoolean("matchFrameRate", matchFrameRate)
         if (p.has("passthrough")) passthrough = p.optBoolean("passthrough", passthrough)
-        if (p.has("stremioProgressSync")) stremioProgressSync = p.optBoolean("stremioProgressSync", stremioProgressSync)
+        if (p.has("progressSync")) progressSync = p.optBoolean("progressSync", progressSync)
         if (p.has("autoUpdate")) autoUpdate = p.optBoolean("autoUpdate", autoUpdate)
         if (p.has("updateToken")) updateToken = p.optString("updateToken").trim().takeIf { it.isNotEmpty() && it != "null" }
         if (p.has("introSkip") && p.optString("introSkip") in setOf("auto", "button", "off")) introSkip = p.optString("introSkip")

@@ -54,7 +54,7 @@ class MpvPlayerActivity : AppCompatActivity() {
     private var selectedAddonSubtitle: File? = null
     private var selectedAddonLanguage: String? = null
     private lateinit var play: ImageButton
-    private lateinit var ui: StremioChrome
+    private lateinit var ui: PlayerOverlay
     private lateinit var progress: SeekBar
     private lateinit var elapsed: TextView
     private lateinit var chrome: LinearLayout
@@ -137,7 +137,7 @@ class MpvPlayerActivity : AppCompatActivity() {
     }
 
     private val createdAt = android.os.SystemClock.elapsedRealtime()
-    private fun timing(stage: String) = android.util.Log.i("StremiTiming", "mpv $stage ${android.os.SystemClock.elapsedRealtime() - createdAt} ms")
+    private fun timing(stage: String) = android.util.Log.i("NemesisTiming", "mpv $stage ${android.os.SystemClock.elapsedRealtime() - createdAt} ms")
 
     private fun num(name: String): Double? = try { m.getPropertyDouble(name) } catch (_: Throwable) { null }
     private fun str(name: String): String? = try { m.getPropertyString(name) } catch (_: Throwable) { null }
@@ -155,14 +155,14 @@ class MpvPlayerActivity : AppCompatActivity() {
         runCatching { m.setPropertyDouble("display-fps-override", hz.toDouble()) }
             .recoverCatching { m.setPropertyDouble("override-display-fps", hz.toDouble()) }
         runCatching { m.setPropertyString("video-sync", "display-resample") }
-        android.util.Log.i("StremiMpv", "display %.3f Hz → video-sync=%s".format(Locale.ROOT, hz, str("video-sync")))
+        android.util.Log.i("NemesisMpv", "display %.3f Hz → video-sync=%s".format(Locale.ROOT, hz, str("video-sync")))
     }
 
-    /** Smoothness counters every 20 s in the log ("StremiMpv"): dropped, late and mistimed frames, sync mode, display rate. */
+    /** Smoothness counters every 20 s in the log ("NemesisMpv"): dropped, late and mistimed frames, sync mode, display rate. */
     private var statsAt = 0L
     private fun logStats() {
         statsAt = android.os.SystemClock.elapsedRealtime()
-        android.util.Log.i("StremiMpv", "pos=${lastPosition / 1000}s drop=${str("frame-drop-count")} decdrop=${str("decoder-frame-drop-count")} " +
+        android.util.Log.i("NemesisMpv", "pos=${lastPosition / 1000}s drop=${str("frame-drop-count")} decdrop=${str("decoder-frame-drop-count")} " +
             "delayed=${str("vo-delayed-frame-count")} mistimed=${str("mistimed-frame-count")} sync=${str("video-sync")} " +
             "display-fps=${str("display-fps")} est=${str("estimated-display-fps")} vfps=${str("estimated-vf-fps")} avsync=${str("avsync")}")
     }
@@ -198,7 +198,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         val title = Core.library.title(parsed.imdbId)?.info?.optString("name").orEmpty()
         val episode = if (parsed.isEpisode) U.epCode(parsed.season!!, parsed.episode!!) else ""
         val episodeInfo = if (parsed.isEpisode) Core.library.title(parsed.imdbId)?.episodes?.get("${parsed.season}:${parsed.episode}") else null
-        ui = StremioChrome(this) { finish() }
+        ui = PlayerOverlay(this) { finish() }
         ui.mediaId = id
         ui.source = if (onlineKey == null) "downloaded" else "online"
         ui.playerKind = "mpv"
@@ -327,7 +327,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         m.setOptionString("vo", "gpu")
         m.setOptionString("gpu-context", "android")
         m.setOptionString("opengl-es", "yes")
-        // Same as Stremio's embedded mpv (mpv-android defaults): direct MediaCodec first — frames go to the GPU with
+        // mpv-android defaults: direct MediaCodec first — frames go to the GPU with
         // no copy (AImageReader) — then the copying path, then software.
         m.setOptionString("hwdec", "mediacodec,mediacodec-copy,no")
         m.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
@@ -606,7 +606,7 @@ class MpvPlayerActivity : AppCompatActivity() {
 
     private val hideChrome = Runnable { if (::chrome.isInitialized) { currentFocus?.clearFocus(); chrome.visibility = android.view.View.GONE; header.visibility = android.view.View.GONE; liftSubtitles(false) } }
 
-    /** Like Stremio, subtitles move up while the controls are on screen. */
+    /** Subtitles move up while the controls are on screen. */
     private fun liftSubtitles(up: Boolean) { if (mpvReady) runCatching { m.setPropertyString("sub-pos", if (up) "80" else "100") } }
     private lateinit var remoteSeek: RemoteSeek
 

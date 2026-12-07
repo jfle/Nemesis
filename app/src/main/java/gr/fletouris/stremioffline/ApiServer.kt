@@ -89,7 +89,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             .put("settings", c.publicJson().put("quality", c.quality).put("smartDownloads", c.smartDownloads).put("deleteWatched", c.deleteWatched)
                 .put("player", c.player).put("autoOnlineSubs", c.autoOnlineSubs).put("safeAutoStreams", c.safeAutoStreams).put("seekSeconds", c.seekSeconds).put("progressiveSeek", c.progressiveSeek).put("introSkip", c.introSkip).put("episodeAlerts", c.episodeAlerts).put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
                 .put("audioOrder", JSONArray(AudioLanguages.allowed(c.audioLanguage)))
-                .put("preferCompatible", c.preferCompatible).put("deviceCaps", runCatching { DeviceProbe.describe(DeviceProbe.caps(Core.app)) }.getOrNull() ?: JSONObject.NULL).put("localModel", Core.ai.translator.localStatus() ?: JSONObject.NULL).put("hasSources", c.streamProviders.isNotEmpty()).put("signedIn", c.stremioAuthKey != null).put("stremioEmail", c.stremioEmail ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
+                .put("preferCompatible", c.preferCompatible).put("deviceCaps", runCatching { DeviceProbe.describe(DeviceProbe.caps(Core.app)) }.getOrNull() ?: JSONObject.NULL).put("localModel", Core.ai.translator.localStatus() ?: JSONObject.NULL).put("hasSources", c.streamProviders.isNotEmpty()).put("signedIn", c.accountKey != null).put("accountEmail", c.accountEmail ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
     }
 
     private fun route(s: IHTTPSession): Response {
@@ -128,10 +128,10 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 }
                 p == "/api/library/watched-downloads" -> return json(JSONObject().put("items", Core.browse.watchedDownloads()))
                 p == "/api/discover" -> return json(JSONObject().put("rows", Core.browse.discover()))
-                p == "/api/stremio-library" -> return json(JSONObject()
-                    .put("items", if (s.parameters["preview"] != null) Core.browse.stremioLibraryPreview()
-                        else Core.browse.stremioLibrary(s.parameters["refresh"] != null))
-                    .put("signedIn", Core.cfg.stremioAuthKey != null))
+                p == "/api/account-library" -> return json(JSONObject()
+                    .put("items", if (s.parameters["preview"] != null) Core.browse.accountLibraryPreview()
+                        else Core.browse.accountLibrary(s.parameters["refresh"] != null))
+                    .put("signedIn", Core.cfg.accountKey != null))
                 p == "/api/calendar" -> return json(JSONObject().put("items", Core.browse.calendar()))
                 p == "/api/continue" -> return json(JSONObject().put("items", Core.browse.continueWatching()))
                 p == "/api/apps" -> {
@@ -184,7 +184,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 if (!Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) throw ApiError(400, "Bad id")
                 val cid = b.str("cid")
                 return if (cid != null) {
-                    val c = Core.cands.get(cid)?.takeIf { it.optString("stremioId") == id && it.optString("type") == type }
+                    val c = Core.cands.get(cid)?.takeIf { it.optString("mediaId") == id && it.optString("type") == type }
                         ?: throw ApiError(410, "Stream link expired, reopen the title")
                     if (!U.isDownloadable(c)) throw ApiError(400, "This source supports online playback only.")
                     json(JSONObject().put("ok", true).put("already", Core.dl.enqueue(c) ?: JSONObject.NULL))
@@ -232,18 +232,18 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/config-replication/pull" -> return json(ConfigReplication.pull(
                 restore = b.optBoolean("restore"), download = b.optBoolean("download")))
             "/api/update/install" -> { Updater.install(); return json(Updater.status()) }
-            "/api/stremio/login" -> {
-                val old = Core.cfg.stremioEmail
+            "/api/account/login" -> {
+                val old = Core.cfg.accountEmail
                 val result = Core.account.login(b.optString("email"), b.optString("password"))
-                if (old != Core.cfg.stremioEmail) Core.history.clear()
+                if (old != Core.cfg.accountEmail) Core.history.clear()
                 return json(result)
             }
-            "/api/stremio/logout" -> { Core.account.logout(); Core.history.clear(); return json(JSONObject().put("ok", true)) }
-            "/api/stremio/link/start" -> return json(Core.account.startLink())
-            "/api/stremio/link/status" -> {
-                val old = Core.cfg.stremioEmail
+            "/api/account/logout" -> { Core.account.logout(); Core.history.clear(); return json(JSONObject().put("ok", true)) }
+            "/api/account/link/start" -> return json(Core.account.startLink())
+            "/api/account/link/status" -> {
+                val old = Core.cfg.accountEmail
                 val result = Core.account.finishLink(b.optString("code"))
-                if (old != Core.cfg.stremioEmail) Core.history.clear()
+                if (old != Core.cfg.accountEmail) Core.history.clear()
                 return json(result)
             }
             "/api/plugins/streams/test" -> {
@@ -263,7 +263,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     }
                     val issue = when {
                         m.has("_error") -> "Provider could not be reached."
-                        EmbeddedStreams.isWrapper(m) -> "Use a direct stream provider in AIOStreams settings."
+                        EmbeddedStreams.isWrapper(m) -> "AIOStreams-type wrappers can't be used: add the stream providers directly in NemeStreams."
                         !hasStreams -> "This provider does not serve streams."
                         else -> null
                     }
@@ -273,7 +273,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 return json(JSONObject().put("results", out))
             }
             "/api/plugins/streams/import" -> {
-                val export = b.optJSONObject("config") ?: throw ApiError(400, "Choose an AIOStreams JSON export.")
+                val export = b.optJSONObject("config") ?: throw ApiError(400, "Choose an AIOStreams export file.")
                 val imported = EmbeddedStreams.fromExport(export)
                 return json(JSONObject().put("providers", JSONArray(imported.providers)).put("skipped", imported.skipped))
             }
@@ -295,7 +295,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 return json(JSONObject().put("deleted", deleted).put("skipped", ids.size - deleted))
             }
             "/api/library/delete" -> {
-                val id = b.optString("stremioId")
+                val id = b.optString("mediaId")
                 if (Core.dl.activeFor(id) != null) throw ApiError(409, "It is still downloading — cancel it first.")
                 Core.library.delete(id); return json(JSONObject().put("ok", true))
             }
@@ -339,9 +339,9 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/ai/chatgpt/status" -> return json(Core.gpt.status(b.optString("state")))
             "/api/ai/chatgpt/finish" -> return try { json(Core.gpt.finishPasted(b.optString("pasted"))) } catch (e: Exception) { json(JSONObject().put("error", e.message ?: "Sign-in failed")) }
             "/api/ai/chatgpt/signout" -> { Core.gpt.delete(b.optString("credId")); return json(JSONObject().put("ok", true)) }
-            "/api/library/ai-subs" -> { Core.ai.retryFor(b.optString("stremioId")); return json(JSONObject().put("ok", true)) }
-            "/api/library/subsync" -> { Core.dl.refreshSubs(b.optString("stremioId"), b.optBoolean("audio")); return json(JSONObject().put("ok", true)) }
-            "/api/library/subs" -> { Core.dl.refreshSubs(b.optString("stremioId"), b.optBoolean("audio")); return json(JSONObject().put("ok", true)) }
+            "/api/library/ai-subs" -> { Core.ai.retryFor(b.optString("mediaId")); return json(JSONObject().put("ok", true)) }
+            "/api/library/subsync" -> { Core.dl.refreshSubs(b.optString("mediaId"), b.optBoolean("audio")); return json(JSONObject().put("ok", true)) }
+            "/api/library/subs" -> { Core.dl.refreshSubs(b.optString("mediaId"), b.optBoolean("audio")); return json(JSONObject().put("ok", true)) }
         }
         Regex("^/api/jobs/([a-f0-9]+)/(pause|resume|cancel)$").find(p)?.let {
             when (it.groupValues[2]) { "pause" -> Core.dl.pause(it.groupValues[1]); "resume" -> Core.dl.resume(it.groupValues[1]); else -> Core.dl.cancel(it.groupValues[1]) }

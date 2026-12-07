@@ -8,11 +8,11 @@ import java.util.Base64
 import java.util.zip.Inflater
 
 /**
- * Stremio watch history (the account's "library" collection): what's been watched, what's in progress,
- * and per-episode watched flags decoded from Stremio's watched bit-field. Combined with Nemesis Player's own
+ * Account watch history (the "library" collection): what's been watched, what's in progress,
+ * and per-episode watched flags decoded from the account's watched bit-field. Combined with Nemesis Player's own
  * playback progress. Cached on disk so it also works offline.
  */
-class History(private val cfg: Config, private val account: StremioAccount, private val client: AddonClient,
+class History(private val cfg: Config, private val account: LibraryAccount, private val client: AddonClient,
               dataDir: File, private val progress: () -> Progress) {
     private val file = File(dataDir, "history.json")
     @Volatile private var items: Map<String, JSONObject> = load()
@@ -24,16 +24,16 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
         return (0 until a.length()).map { a.getJSONObject(it) }.associateBy { it.optString("_id") }
     }
 
-    /** Library items keyed by imdb id; refreshed from Stremio at most every 5 minutes. */
+    /** Library items keyed by imdb id; refreshed from the account at most every 5 minutes. */
     fun all(force: Boolean = false): Map<String, JSONObject> {
-        val key = cfg.stremioAuthKey ?: return emptyMap()
+        val key = cfg.accountKey ?: return emptyMap()
         fun due(now: Long) = force || (now - fetchedAt > 300_000 && now - attemptedAt > 15_000)
         if (due(System.currentTimeMillis())) synchronized(this) {
             if (due(System.currentTimeMillis())) {
                 attemptedAt = System.currentTimeMillis()
                 runCatching {
                     val a = account.libraryItems()
-                    if (cfg.stremioAuthKey == key) {
+                    if (cfg.accountKey == key) {
                         items = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("_id").startsWith("tt") }.associateBy { it.optString("_id") }
                         fetchedAt = System.currentTimeMillis()
                         U.writeAtomic(file, JSONArray(items.values).toString())
@@ -47,12 +47,12 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
     @Synchronized fun clear() { items = emptyMap(); fetchedAt = 0; attemptedAt = 0; file.delete() }
 
     @Synchronized fun cleanAdultHistory(): JSONObject {
-        val authKey = cfg.stremioAuthKey
+        val authKey = cfg.accountKey
         fun cloudItems(): List<JSONObject> {
             if (authKey == null) return emptyList()
-            if (cfg.stremioAuthKey != authKey) throw ApiError(409, "The Stremio account changed.")
+            if (cfg.accountKey != authKey) throw ApiError(409, "The library account changed.")
             val history = account.libraryItems()
-            if (cfg.stremioAuthKey != authKey) throw ApiError(409, "The Stremio account changed.")
+            if (cfg.accountKey != authKey) throw ApiError(409, "The library account changed.")
             return (0 until history.length()).mapNotNull(history::optJSONObject)
         }
         val playbackCounters = listOf("timeWatched", "timeOffset", "overallTimeWatched", "timesWatched", "flaggedWatched")
@@ -118,7 +118,7 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
         return if (pct > 0.02) JSONObject().put("status", "progress").put("pct", (pct * 100).toInt()) else null
     }
 
-    /** Stremio's ordering of a series' videos (season, episode, release date) – the index base of the bit-field. */
+    /** The account's ordering of a series' videos (season, episode, release date) – the index base of the bit-field. */
     private fun videoIds(videos: JSONArray): List<String> {
         data class V(val id: String, val s: Long, val e: Long, val r: Long)
         return (0 until videos.length()).map { videos.getJSONObject(it) }.map { v ->
@@ -128,7 +128,7 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
         }.sortedWith(compareBy<V>({ it.s }, { it.e }, { it.r })).map { it.id }
     }
 
-    /** Episode ids watched (Stremio bit-field + flagged + Nemesis Player finished). */
+    /** Episode ids watched (account bit-field + flagged + Nemesis Player finished). */
     fun watchedEpisodes(imdbId: String, videos: JSONArray, item: JSONObject? = all()[imdbId]): Set<String> {
         val out = HashSet<String>()
         val st = item?.optJSONObject("state")
@@ -139,7 +139,7 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
         return out
     }
 
-    /** Episode currently in progress on Stremio (id → pct). */
+    /** Episode currently in progress on the account (id → pct). */
     fun episodeInProgress(imdbId: String): Pair<String, Int>? {
         val st = state(imdbId) ?: return null
         val vid = st.str("video_id") ?: return null
@@ -148,14 +148,14 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
     }
 
     /**
-     * Stremio's resume point for a movie or episode as (position ms, last watched epoch ms), read from the cached
-     * library only (safe on the UI thread). Null when Stremio has no usable position for exactly this video.
+     * The account's resume point for a movie or episode as (position ms, last watched epoch ms), read from the cached
+     * library only (safe on the UI thread). Null when the account has no usable position for exactly this video.
      */
-    fun remoteResume(stremioId: String): Pair<Long, Long>? {
-        if (cfg.stremioAuthKey == null || !cfg.stremioProgressSync) return null
-        val p = U.parseId(stremioId)
+    fun remoteResume(mediaId: String): Pair<Long, Long>? {
+        if (cfg.accountKey == null || !cfg.progressSync) return null
+        val p = U.parseId(mediaId)
         val st = items[p.imdbId]?.optJSONObject("state") ?: return null
-        if (p.isEpisode && st.optString("video_id") != stremioId) return null
+        if (p.isEpisode && st.optString("video_id") != mediaId) return null
         val offset = st.optLong("timeOffset"); val duration = st.optLong("duration")
         if (offset < 30_000 || (duration > 0 && offset > duration * 0.92)) return null
         val at = st.str("lastWatched")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
@@ -164,7 +164,7 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
 
     /** Refreshes the cached library in the background so the next resume sees positions saved on other devices. */
     fun refreshSoon() {
-        if (cfg.stremioAuthKey == null || !cfg.stremioProgressSync) return
+        if (cfg.accountKey == null || !cfg.progressSync) return
         if (System.currentTimeMillis() - fetchedAt < 60_000) return
         Thread { runCatching { all(force = true) } }.start()
     }
@@ -177,16 +177,16 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
         ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
 
     private val dismissed by lazy { Core.app.getSharedPreferences("dismissed-titles", android.content.Context.MODE_PRIVATE) }
-    private fun dismissKey(id: String) = "${cfg.stremioEmail}:${U.parseId(id).imdbId}"
+    private fun dismissKey(id: String) = "${cfg.accountEmail}:${U.parseId(id).imdbId}"
     fun isDismissed(id: String) = dismissed.getBoolean(dismissKey(id), false)
 
-    /* ---------------- write-back to Stremio ---------------- */
+    /* ---------------- write-back to the account ---------------- */
 
     private fun iso(ms: Long) = java.time.Instant.ofEpochMilli(ms).toString()
 
-    /** Fresh copy of the item from the account (or a new "temp" item, like Stremio creates for watched-but-not-added titles). */
-    private fun itemFor(stremioId: String, titleType: String? = null): JSONObject? {
-        val p = U.parseId(stremioId)
+    /** Fresh copy of the item from the account (or a new "temp" item, as created for watched-but-not-added titles). */
+    private fun itemFor(mediaId: String, titleType: String? = null): JSONObject? {
+        val p = U.parseId(mediaId)
         val type = titleType ?: if (p.isEpisode) "series" else "movie"
         val current = account.libraryItems()
         val cur = (0 until current.length()).asSequence().map { current.getJSONObject(it) }.firstOrNull { it.optString("_id") == p.imdbId }
@@ -211,7 +211,7 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
     }
 
     @Synchronized fun editItem(id: String, type: String, action: String, season: Int = -1) {
-        if (cfg.stremioAuthKey == null) throw ApiError(401, "Sign in with Stremio first.")
+        if (cfg.accountKey == null) throw ApiError(401, "Sign in to your library account first.")
         val parsed = U.parseId(id)
         if (type !in setOf("movie", "series") || (parsed.isEpisode && type != "series")) throw ApiError(400, "Invalid title type.")
         val item = itemFor(id, type) ?: throw ApiError(404, "Title details are unavailable.")
@@ -268,51 +268,51 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
 
     @Volatile private var lastReport = 0L
 
-    /** During playback: keeps Stremio's resume point current (every 10 min) in case the app is never closed cleanly. */
-    fun reportWhilePlaying(stremioId: String, posMs: Long, durMs: Long) {
+    /** During playback: keeps the account's resume point current (every 10 min) in case the app is never closed cleanly. */
+    fun reportWhilePlaying(mediaId: String, posMs: Long, durMs: Long) {
         val now = System.currentTimeMillis()
-        if (cfg.stremioAuthKey == null || !cfg.stremioProgressSync || now - lastReport < 600_000) return
+        if (cfg.accountKey == null || !cfg.progressSync || now - lastReport < 600_000) return
         if (durMs <= 0 || posMs.toDouble() / durMs > 0.92) return
         lastReport = now
-        Thread { reportPosition(stremioId, posMs, durMs) }.start()
+        Thread { reportPosition(mediaId, posMs, durMs) }.start()
     }
 
-    /** Called when playback is closed: resume point + "last watched", so Stremio's Continue Watching matches. */
-    @Synchronized fun reportPosition(stremioId: String, posMs: Long, durMs: Long) {
-        if (cfg.stremioAuthKey == null || !cfg.stremioProgressSync || durMs <= 0 || posMs < 30_000) return
+    /** Called when playback is closed: resume point + "last watched", so Continue watching matches on every device. */
+    @Synchronized fun reportPosition(mediaId: String, posMs: Long, durMs: Long) {
+        if (cfg.accountKey == null || !cfg.progressSync || durMs <= 0 || posMs < 30_000) return
         runCatching {
-            val it = itemFor(stremioId) ?: return
+            val it = itemFor(mediaId) ?: return
             val st = it.getJSONObject("state")
-            val prevOffset = if (st.optString("video_id") == stremioId || !U.parseId(stremioId).isEpisode) st.optLong("timeOffset") else 0
+            val prevOffset = if (st.optString("video_id") == mediaId || !U.parseId(mediaId).isEpisode) st.optLong("timeOffset") else 0
             st.put("lastWatched", iso(System.currentTimeMillis())).put("timeOffset", posMs).put("duration", durMs)
                 .put("timeWatched", st.optLong("timeWatched") + maxOf(0, posMs - prevOffset))
                 .put("overallTimeWatched", st.optLong("overallTimeWatched") + maxOf(0, posMs - prevOffset))
-            if (U.parseId(stremioId).isEpisode) st.put("video_id", stremioId)
+            if (U.parseId(mediaId).isEpisode) st.put("video_id", mediaId)
             it.put("removed", it.optBoolean("removed")).put("temp", it.optBoolean("temp"))
             push(it)
             lastReport = System.currentTimeMillis()
-            dismissed.edit().remove(dismissKey(stremioId)).apply()
+            dismissed.edit().remove(dismissKey(mediaId)).apply()
         }.onFailure { android.util.Log.w("History", "position sync failed: ${it.message}") }
     }
 
-    /** Called when a movie/episode is finished (>92%): mark it watched in Stremio. */
-    @Synchronized fun markWatched(stremioId: String) {
-        if (cfg.stremioAuthKey == null) return
+    /** Called when a movie/episode is finished (>92%): mark it watched in the account. */
+    @Synchronized fun markWatched(mediaId: String) {
+        if (cfg.accountKey == null) return
         runCatching {
-            val p = U.parseId(stremioId)
-            val it = itemFor(stremioId) ?: return
+            val p = U.parseId(mediaId)
+            val it = itemFor(mediaId) ?: return
             val st = it.getJSONObject("state")
             st.put("lastWatched", iso(System.currentTimeMillis())).put("timeOffset", 0).put("timesWatched", st.optInt("timesWatched") + 1)
             if (!p.isEpisode) st.put("flaggedWatched", 1)
             else {
                 val meta = client.meta("series", p.imdbId) ?: return
                 val ids = videoIds(meta.optJSONArray("videos") ?: JSONArray())
-                val watched = (st.str("watched")?.let { decodeWatched(it, ids) } ?: emptySet()) + stremioId
+                val watched = (st.str("watched")?.let { decodeWatched(it, ids) } ?: emptySet()) + mediaId
                 encodeWatched(watched, ids)?.let { f -> st.put("watched", f) }
-                st.put("video_id", stremioId)
+                st.put("video_id", mediaId)
             }
             push(it)
-            dismissed.edit().remove(dismissKey(stremioId)).apply()
+            dismissed.edit().remove(dismissKey(mediaId)).apply()
         }.onFailure { android.util.Log.w("History", "watched sync failed: ${it.message}") }
     }
 
@@ -330,7 +330,7 @@ class History(private val cfg: Config, private val account: StremioAccount, priv
             return "${videoIds[last]}:${last + 1}:${Base64.getEncoder().encodeToString(out.toByteArray())}"
         }
 
-        /** Stremio watched field: "{anchorVideoId}:{anchorLength}:{base64(zlib(bits))}", bit i = byte i/8, bit i%8 (LSB first). */
+        /** Account watched field: "{anchorVideoId}:{anchorLength}:{base64(zlib(bits))}", bit i = byte i/8, bit i%8 (LSB first). */
         fun decodeWatched(field: String, videoIds: List<String>): Set<String> {
             val parts = field.split(':')
             if (parts.size < 3) return emptySet()

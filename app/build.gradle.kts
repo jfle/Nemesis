@@ -9,8 +9,8 @@ android {
         applicationId = "gr.fletouris.stremioffline"
         minSdk = 29
         targetSdk = 36
-        versionCode = providers.gradleProperty("stremiVersionCode").get().toInt()
-        versionName = providers.gradleProperty("stremiVersionName").get()
+        versionCode = providers.gradleProperty("nemesisVersionCode").get().toInt()
+        versionName = providers.gradleProperty("nemesisVersionName").get()
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     buildTypes {

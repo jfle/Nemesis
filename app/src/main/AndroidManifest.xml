@@ -24,7 +24,7 @@
     </queries>
 
     <application
-        android:name=".StremiApp"
+        android:name=".NemesisApp"
         android:label="Nemesis Player"
         android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"

@@ -94,16 +94,16 @@ class Library(private val cfg: Config, private val client: AddonClient) {
 
     /** Video for "tt123" or "tt123:1:2". Returns (file, size, subs). */
     data class Local(val video: File, val size: Long, val subs: List<Sub>)
-    fun find(stremioId: String): Local? {
-        val id = U.parseId(stremioId)
+    fun find(mediaId: String): Local? {
+        val id = U.parseId(mediaId)
         val (movies, series) = index()
         return if (id.isEpisode) series[id.imdbId]?.episodes?.get("${id.season}:${id.episode}")?.let { Local(it.video, it.size, it.subs) }
         else movies[id.imdbId]?.let { Local(it.video!!, it.size, it.subs) }
     }
 
     /** The stream's file name recorded when it was downloaded (release name: group, source, edition…). */
-    fun sourceFilename(stremioId: String): String? {
-        val id = U.parseId(stremioId)
+    fun sourceFilename(mediaId: String): String? {
+        val id = U.parseId(mediaId)
         val inf = title(id.imdbId)?.info ?: return null
         val o = if (id.isEpisode) inf.optJSONObject("episodes")?.optJSONObject("${id.season}:${id.episode}") else inf
         return o?.str("sourceFilename")
@@ -214,8 +214,8 @@ class Library(private val cfg: Config, private val client: AddonClient) {
         invalidate()
     }
 
-    @Synchronized fun delete(stremioId: String) {
-        val id = U.parseId(stremioId)
+    @Synchronized fun delete(mediaId: String) {
+        val id = U.parseId(mediaId)
         val (movies, series) = index()
         if (id.isEpisode) {
             val t = series[id.imdbId] ?: throw IllegalArgumentException("Not found")

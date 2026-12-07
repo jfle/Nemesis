@@ -7,7 +7,7 @@ class HistoryTest {
     private val field = "tt1:1:5:5:eJwTZwAAADAAGA==" // S1E1-3 and S1E5 watched, anchor S1E5
     private val eps = (1..10).map { "tt1:1:$it" }
 
-    @Test fun decodesStremioWatchedBitfield() {
+    @Test fun decodesWatchedBitfield() {
         assertEquals(setOf("tt1:1:1", "tt1:1:2", "tt1:1:3", "tt1:1:5"), History.decodeWatched(field, eps))
     }
 

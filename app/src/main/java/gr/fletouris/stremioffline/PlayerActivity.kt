@@ -60,7 +60,7 @@ class PlayerActivity : AppCompatActivity() {
     private var streamKey: String? = null
     private var nextId: String? = null
     private val onlinePlayback by lazy { OnlinePlayback(this, "media3") }
-    private lateinit var ui: StremioChrome
+    private lateinit var ui: PlayerOverlay
     private lateinit var play: ImageButton
     private lateinit var nextIcon: ImageButton
     private lateinit var progress: SeekBar
@@ -142,7 +142,7 @@ class PlayerActivity : AppCompatActivity() {
             useController = false
         }
         root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        ui = StremioChrome(this) { finish() }
+        ui = PlayerOverlay(this) { finish() }
         ui.setPlayer("Media3")
         titleView = ui.title
         castControls = ui.extras
@@ -434,7 +434,7 @@ class PlayerActivity : AppCompatActivity() {
                 override fun onPlaybackStateChanged(state: Int) {
                     ui.loading(state == Player.STATE_BUFFERING)
                     if (state == Player.STATE_READY && online != null && !rememberedSource && !rejectedAudio) {
-                        rememberedSource = true; android.util.Log.i("StremiTiming", "online ready ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
+                        rememberedSource = true; android.util.Log.i("NemesisTiming", "online ready ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
                         OnlinePlayback.remember(online)
                     }
                     if (state == Player.STATE_ENDED) playNext(ended = true)
@@ -718,7 +718,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun applyListened(win: AudioSpeech.Win?, m: Pair<Long, Double>?, auto: Boolean) {
-                        android.util.Log.i("StremiSync", "engine=media3 auto=$auto cues=${cues.size} heard=${win?.spans?.size} neural=${win?.neural} match=${m?.first}/${m?.second}")
+                        android.util.Log.i("NemesisSync", "engine=media3 auto=$auto cues=${cues.size} heard=${win?.spans?.size} neural=${win?.neural} match=${m?.first}/${m?.second}")
                         if (m == null) { if (!auto) Toast.makeText(this@PlayerActivity, el("Couldn't match the subtitle to the speech. Try again in a talkative scene."), Toast.LENGTH_LONG).show() }
                         else {
                             // The audio sink runs ahead of what is heard: 0.4 s was calibrated on an in-sync title with the
@@ -775,7 +775,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        super.onPause(); save(); reportToStremio()
+        super.onPause(); save(); reportToAccount()
         if (!(pipRequested || inPip || isInPictureInPictureMode)) player?.pause() // a PiP window keeps playing
     }
 
@@ -811,8 +811,8 @@ class PlayerActivity : AppCompatActivity() {
         if (inPip) { player?.pause(); finish() }
     }
 
-    /** Resume point → Stremio account (so Stremio's Continue Watching matches what you watched offline). */
-    private fun reportToStremio() {
+    /** Resume point → library account (so Continue watching matches what you watched offline). */
+    private fun reportToAccount() {
         val p = player ?: return
         if (p.duration <= 0 || !Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) return
         val cur = id; val pos = p.currentPosition; val dur = p.duration

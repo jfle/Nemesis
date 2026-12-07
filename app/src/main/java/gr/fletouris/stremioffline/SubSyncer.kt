@@ -73,7 +73,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
     }
 
     /** Runs the whole pass; returns the record written (or null if a pass for this file is already running → re-run queued). */
-    fun process(type: String, stremioId: String, video: File, filename: String?, fetch: Boolean = true,
+    fun process(type: String, mediaId: String, video: File, filename: String?, fetch: Boolean = true,
                 audio: Boolean = false, newTranslation: String? = null): JSONObject? {
         val key = video.absolutePath
         var request = Request(fetch, audio, newTranslation)
@@ -88,7 +88,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
         }
         try {
             while (true) {
-                val rec = pass(type, stremioId, video, filename, request)
+                val rec = pass(type, mediaId, video, filename, request)
                 synchronized(pending) {
                     val next = pending[key]
                     if (next == null) {
@@ -105,7 +105,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
         } finally { library.invalidate() }
     }
 
-    private fun pass(type: String, stremioId: String, video: File, filename: String?, request: Request): JSONObject {
+    private fun pass(type: String, mediaId: String, video: File, filename: String?, request: Request): JSONObject {
         val t0 = System.currentTimeMillis()
         val dir = video.parentFile!!; val base = video.nameWithoutExtension
         val recFile = File(dir, "$base.subsync.json")
@@ -119,7 +119,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
         var translating = 0
         var fetchErr: String? = null
         if (request.fetch) runCatching {
-            val r = subs.fetchFor(type, stremioId, dir, base, filename, hash, video.length(), extraSlots = 2)
+            val r = subs.fetchFor(type, mediaId, dir, base, filename, hash, video.length(), extraSlots = 2)
             refs = r.refs
             if (r.errors.isNotEmpty() && r.found == 0) fetchErr = r.errors[0]
         }.onFailure { fetchErr = it.message }

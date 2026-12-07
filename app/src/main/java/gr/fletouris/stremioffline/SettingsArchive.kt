@@ -62,12 +62,12 @@ internal object SettingsArchive {
             values.keys().forEach { key -> write(edit, key, values.getJSONArray(key)) }
             edit
         }.toList()
-        val previousAccount = Core.cfg.stremioAuthKey
+        val previousAccount = Core.cfg.accountKey
         restoredAuth.forEach { (name, value) -> U.writeAtomic(File(credentials, name), value) }
         Core.ai.store.restoreBackup(ai)
         edits.forEach { check(it.commit()) }
         Core.cfg.restoreBackup(config)
-        if (previousAccount != Core.cfg.stremioAuthKey) Core.history.clear()
+        if (previousAccount != Core.cfg.accountKey) Core.history.clear()
         Core.library.invalidate()
         EpisodeAlerts.schedule(Core.app, Core.cfg.episodeAlerts)
         HomeAssistant.refreshDiscovery()
