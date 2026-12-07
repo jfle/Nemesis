@@ -426,6 +426,16 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
     }
 
     // ------------------------------------------------------------------ translation
+    /**
+     * Small models (Krikri) often number a later batch from 1 again ("1".."20" instead of "21".."40").
+     * When none of the asked keys came back but the answer has exactly as many lines, map them back in order.
+     */
+    internal fun renumbered(res: Map<String, String>, keys: List<String>): Map<String, String> {
+        if (res.isEmpty() || res.size != keys.size || res.keys.any { it in keys }) return res
+        val ordered = res.entries.sortedWith(compareBy({ it.key.toIntOrNull() ?: Int.MAX_VALUE }, { it.key })).map { it.value }
+        return keys.zip(ordered).toMap()
+    }
+
     private fun translateLines(lines: Map<String, String>, context: List<String>, chain: List<Prov>, lang: String, extra: String,
                                used: MutableMap<String, Int>, errors: MutableList<String>, run: Diagnostics.TranslationRun): Map<String, String> {
         val system = systemPrompt(lang, extra)
@@ -441,7 +451,7 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
             var got = 0
             try {
                 if (p.local) localReady(p)?.let { why -> cool[p.id] = now + 60_000; throw AiError("Local model: $why") }
-                val res = parseModelJson(chat(p, system, user, keys, quick = p.local))
+                val res = renumbered(parseModelJson(chat(p, system, user, keys, quick = p.local)), keys)
                 val completed = res.filter { (key, text) -> key in pending && text.isNotBlank() }
                 got = completed.size
                 translated.putAll(completed)

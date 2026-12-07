@@ -78,10 +78,13 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
     @Volatile var mode = "fallback"
     @Volatile var localUrl = ""
     @Volatile var localModel = AiKinds.LOCAL_MODEL
-    @Volatile var localModelFirst = true
+    /** false = the local model (Krikri) is only a backup after the cloud providers (default since 4.8.2). */
+    @Volatile var localModelFirst = false
     @Volatile var entries: List<Entry> = emptyList()
 
-    init { load() }
+    @Volatile private var migrated = false
+
+    init { load(); if (migrated) save() }
 
     fun keyOf(e: Entry): String = unseal(e.sealedKey)
     /** Shows who is signed in for sign-in providers (set by Core). */
@@ -93,7 +96,10 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         val j = U.readJson(file) ?: return
         mode = j.optString("mode", "fallback").takeIf { it in listOf("fallback", "manual", "off") } ?: "fallback"
         localUrl = j.optString("localUrl"); localModel = j.optString("localModel").ifBlank { AiKinds.LOCAL_MODEL }
-        localModelFirst = j.optBoolean("localModelFirst", true)
+        // 4.8.2: a side-by-side test showed DeepSeek translating far better than Krikri, so existing settings
+        // switch once to cloud providers first with the local model as backup; later choices are kept.
+        if (j.has("orderV2")) localModelFirst = j.optBoolean("localModelFirst", false)
+        else { localModelFirst = false; migrated = true }
         val a = j.optJSONArray("providers") ?: JSONArray()
         entries = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull {
             val kind = it.optString("kind"); if (kind !in AiKinds.all) null
@@ -102,7 +108,7 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
     }
 
     @Synchronized internal fun backup() = JSONObject().put("mode", mode).put("localUrl", localUrl).put("localModel", localModel)
-        .put("localModelFirst", localModelFirst)
+        .put("localModelFirst", localModelFirst).put("orderV2", true)
         .put("providers", JSONArray(entries.map { JSONObject().put("id", it.id).put("kind", it.kind).put("model", it.model).put("baseUrl", it.baseUrl).put("key", it.sealedKey).put("enabled", it.enabled).put("credId", it.credId) }))
 
     @Synchronized fun save() = U.writeAtomic(file, backup().toString(2))
