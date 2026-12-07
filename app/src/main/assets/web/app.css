@@ -708,3 +708,15 @@ button.thumb{padding:0;border:0;cursor:pointer}
 .title-actions .opt[aria-busy="true"] { opacity: .6; }
 .title-actions .opt:disabled { opacity: .55; }
 .title-sheet .preview-background { aspect-ratio: auto; height: clamp(90px, 20vh, 190px); }
+/* Wide screens and TVs: details on the left, every action visible on the right. */
+@media (min-width: 900px) {
+  #sheet:has(.title-sheet) {
+    max-width: 1080px; max-height: 88vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr); align-items: start; column-gap: 8px;
+  }
+  #sheet:has(.title-sheet) .sheet-chrome { grid-column: 1 / -1; }
+  #sheet:has(.title-sheet) .title-sheet { padding-bottom: 20px; }
+  #sheet:has(.title-sheet) .title-actions { border-top: 0; margin-top: 0; padding: 0 8px 12px 0; }
+  #sheet:has(.title-sheet) .preview-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+  #sheet:has(.title-sheet) .opt { min-height: 48px; padding-block: 10px; border-radius: 10px; }
+}
