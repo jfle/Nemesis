@@ -506,7 +506,7 @@ function showStreamPicker({ heading, streams, audioPolicy, disk, choose }) {
   const resolutions = [...new Set(streams.map((stream) => stream.res).filter(Boolean))];
   const languages = [...new Set(streams.flatMap((stream) => stream.audio || []))].sort();
   sheet(`<h3>${esc(heading)}</h3>
-    <div class="sheet-copy">${storageAvailable(disk)}${audioPolicy ? `<p class="muted small">Audio preference: ${esc(audioPolicy)}. Unlabeled tracks are checked when available.</p>` : ''}</div>
+    <div class="sheet-copy">${disk ? storageAvailable(disk) : ''}${audioPolicy ? `<p class="muted small">Audio preference: ${esc(audioPolicy)}. Unlabeled tracks are checked when available.</p>` : ''}</div>
     <div class="stream-filters filter-bar">
       ${filterSelect('stream-resolution', 'Resolution', [['', 'Any'], ...resolutions.map((res) => [res, res])], '')}
       ${filterSelect('stream-audio', 'Audio', [['', 'Any match'], ...languages.map((lang) => [lang, lang]), ['unknown', 'Unlabeled']], '')}
