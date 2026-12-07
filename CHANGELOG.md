@@ -2,8 +2,9 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
-## Unreleased
+## 5.2
 
+- **Local files and libraries.** A new **Local** page plays your own videos from internal storage, USB drives, SD cards and SMB network shares (Windows PCs, NAS boxes). Add a folder as a library of movies, series or both: Nemesis scans it, recognises titles from file and folder names, and shows them with posters, a Continue watching row and Movies / Series grids. Local videos play in Media3, VLC or mpv through the app's local server, with online subtitles and watch progress synced to your library account. Fix a wrong match by searching for the right title, and browse a library's folders to play any file.
 - The catalogue and metadata section is renamed **NeMetaData** (was NeMedata).
 
 ## 5.1

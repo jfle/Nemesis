@@ -48,6 +48,23 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         return newFixedLengthResponse(Response.Status.OK, mime, FileInputStream(f), size).apply { addHeader("Accept-Ranges", "bytes"); addHeader("Cache-Control", "max-age=3600") }
     }
 
+    /** Streams a local-library file (device or network share) with byte-range support, for the players. */
+    private fun stream(src: LocalMedia.Source, session: IHTTPSession): Response {
+        val size = src.size
+        val mime = when (U.ext(src.name)) { "mp4", "m4v" -> "video/mp4"; "mkv" -> "video/x-matroska"; "webm" -> "video/webm"; "avi" -> "video/x-msvideo"; "ts", "m2ts" -> "video/mp2t"; "srt" -> "application/x-subrip"; else -> "application/octet-stream" }
+        val m = session.headers["range"]?.let { Regex("bytes=(\\d*)-(\\d*)").find(it) }
+        if (m != null) {
+            var start = m.groupValues[1].toLongOrNull() ?: 0; var end = m.groupValues[2].toLongOrNull() ?: (size - 1)
+            if (m.groupValues[1].isEmpty() && m.groupValues[2].isNotEmpty()) { start = maxOf(0, size - m.groupValues[2].toLong()); end = size - 1 }
+            end = minOf(end, size - 1)
+            if (start >= size || start > end) return newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, mime, "").apply { addHeader("Content-Range", "bytes */$size") }
+            return newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, mime, src.open(start), end - start + 1).apply {
+                addHeader("Content-Range", "bytes $start-$end/$size"); addHeader("Accept-Ranges", "bytes")
+            }
+        }
+        return newFixedLengthResponse(Response.Status.OK, mime, src.open(0), size).apply { addHeader("Accept-Ranges", "bytes") }
+    }
+
     override fun serve(session: IHTTPSession): Response = try {
         route(session)
     } catch (e: ApiError) {
@@ -140,6 +157,15 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 }
                 p == "/api/apps/installed" -> return json(JSONObject().put("apps", MyApps.installed(ctx, MyApps.unlocked(s.parameters["token"]?.firstOrNull()))))
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
+                p == "/api/local" -> return json(LocalMedia.state())
+                p == "/api/local/volumes" -> return json(JSONObject().put("volumes", LocalMedia.volumes()).put("allFiles", Core.cfg.hasAllFiles()))
+                p == "/api/local/browse-device" -> return json(LocalMedia.browseDevice(s.parameters["path"]?.firstOrNull().orEmpty()))
+                p == "/api/local/browse" -> return json(LocalMedia.browseLibrary(s.parameters["lib"]?.firstOrNull().orEmpty(), s.parameters["path"]?.firstOrNull().orEmpty()))
+            }
+            Regex("^/local/file/([0-9a-f]{10})/([A-Za-z0-9_-]+)$").find(p)?.let { m ->
+                val rel = runCatching { LocalMedia.decodeRel(m.groupValues[2]) }.getOrNull() ?: return err(400, "Bad path")
+                val src = runCatching { LocalMedia.source(m.groupValues[1], rel) }.getOrNull() ?: return err(404, "Not found")
+                return stream(src, s)
             }
             Regex("^/api/title/(movie|series)/(tt\\d+)$").find(p)?.let { return json(Core.browse.title(it.groupValues[1], it.groupValues[2])) }
             Regex("^/api/person/(\\d{1,10})$").find(p)?.let {
@@ -191,6 +217,21 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 } else json(Core.browse.downloadAuto(type, id))
             }
             "/api/ha/test" -> return json(HomeAssistant.test())
+            "/api/local/save" -> {
+                val lib = LocalMedia.save(b)
+                LocalMedia.scan(lib.id)
+                return json(JSONObject().put("library", lib.json()))
+            }
+            "/api/local/delete" -> { LocalMedia.delete(b.optString("id")); return json(JSONObject().put("ok", true)) }
+            "/api/local/scan" -> { LocalMedia.scan(b.str("id")); return json(JSONObject().put("ok", true)) }
+            "/api/local/smb" -> return json(LocalMedia.browseSmb(b))
+            "/api/local/play" -> return json(LocalMedia.play(b.optString("lib"), b.optString("rel")))
+            "/api/local/rematch" -> {
+                val imdb = b.str("imdbId")?.takeIf { Regex("^tt\\d+$").matches(it) }
+                LocalMedia.rematch(b.optString("lib"), b.optString("rel"), imdb, b.str("name"), b.str("poster"),
+                    if (b.optString("type") == "series") "series" else "movie")
+                return json(JSONObject().put("ok", true))
+            }
             "/api/apps/open" -> {
                 val pkg = b.optString("pkg")
                 val open = MyApps.unlocked(b.str("token"))

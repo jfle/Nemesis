@@ -20,8 +20,8 @@ internal object PlaybackLauncher {
         candidate?.optJSONObject("headers")?.let { json -> json.keys().asSequence().associateWith { json.optString(it) } }.orEmpty()
 
     fun candidate(id: String, key: String?): JSONObject? = key?.let(Core.cands::get)?.takeIf {
-        it.optString("mediaId") == id && it.optString("sourceManifest") in Core.cfg.streamProviders &&
-            Uri.parse(it.optString("url")).scheme?.lowercase() in setOf("http", "https")
+        it.optString("mediaId") == id && (LocalMedia.isLocal(it) || it.optString("sourceManifest") in Core.cfg.streamProviders &&
+            Uri.parse(it.optString("url")).scheme?.lowercase() in setOf("http", "https"))
     }
 
     fun open(activity: AppCompatActivity, id: String, key: String? = null) {

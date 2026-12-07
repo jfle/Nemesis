@@ -30,6 +30,7 @@ Most media apps stop working when the internet does, and treat subtitles as an a
 - **Subtitles that fit the video you have.** Nemesis picks streams *for* subtitle fit, then listens to the whole audio track after a download and re-times every subtitle to the speech: constant delays, frame-rate stretches (25↔23.976) and even TV cuts with ad breaks. A wrong subtitle is never "fixed"; it's dropped.
 - **AI translation as a backup, not a gimmick.** If no subtitle exists in your language, Nemesis translates a matching one with the provider you choose (DeepSeek, Gemini, other cloud providers or a local model on your own PC), and checks the result against the original timing.
 - **You decide what you see.** Stream rules filter by cached-only, resolution, HDR / Dolby Vision, codec, file size, audio language, release group and keywords, for online playback and downloads alike.
+- **Your own files, too.** Point Nemesis at a folder on the device, a USB drive, an SD card or a network share on your PC or NAS. It recognises your films and series, adds posters, and plays them with the same subtitles, players and watch progress as everything else.
 - **Picture tuned to the screen in front of you.** "Best for this device" reads the display and the hardware decoders, so a 1080p tablet doesn't download 4K it can't show and a 4K TV gets the best it can play.
 - **Set it up from your phone.** Scan a QR code on the TV and use every settings screen with a real keyboard. No more typing API keys with a remote.
 - **Part of your smart home.** Native Home Assistant sensors and events let you dim the lights when a film starts, pause from an automation, or see what's on every TV (see [Home Assistant](#home-assistant)).
@@ -47,6 +48,8 @@ Most media apps stop working when the internet does, and treat subtitles as an a
 | **Downloads:** your offline library, free space and Smart Downloads. | **Stream rules:** choose exactly which streams are allowed. |
 | ![Set up from phone or computer](docs/screenshots/remote-setup.jpg) | ![Home Assistant](docs/screenshots/home-assistant.jpg) |
 | **Remote setup:** scan the code and configure from your phone. | **Integrations:** Home Assistant sensors, events and remote control. |
+| ![Local files](docs/screenshots/local-files.jpg) | ![Subtitles](docs/screenshots/subtitles.jpg) |
+| **Local files:** your own films and series from the device, USB or a network share. | **Subtitles:** languages, translation and appearance for every player. |
 
 ## Features
 
@@ -64,6 +67,12 @@ Most media apps stop working when the internet does, and treat subtitles as an a
 - **Smart Downloads:** finish an episode and the next one downloads; optionally the watched one is deleted.
 - **Fast-source switching:** the quickest of the top sources is chosen up front, and a slow download switches to a faster stream automatically (finished files are never touched).
 - **Storage-aware quality:** downloads 4K only when it fits comfortably; streaming is never limited by storage.
+
+### Local files and libraries
+- **Play your own videos** from internal storage, USB drives, SD cards and **SMB network shares** (Windows PCs, NAS boxes), in any of the three players.
+- **Local libraries:** add a folder as a library of films, series or both. Nemesis scans it, recognises titles from file and folder names (`The.Matrix.1999.1080p.mkv`, `Show S01E02`, `Show/Season 1/02.mkv`), and shows them with posters, a Continue watching row and a Movies / Series grid.
+- **Same experience as streams:** online subtitles in your language, watch progress synced to your library account, and the full title page with cast and details.
+- **Fix a match** by searching for the right title, and **browse folders** to play any file, matched or not.
 
 ### Subtitles
 - **Native subtitles first** from OpenSubtitles, matched to your exact release (group, source, edition, frame rate).
@@ -111,15 +120,12 @@ Full step-by-step instructions, including installing on a TV box without a brows
 ## Requirements
 
 - Android 10 or later on an ARM device (arm64-v8a or armeabi-v7a): Android TV / Google TV boxes and sticks, Android tablets and phones.
-- Your own stream providers (manifest links). Nemesis Player does not include, host or provide any content.
+- Something to watch: your own stream providers (manifest links), your own video files, or both. Nemesis Player does not include, host or provide any content.
 - Optional: a TMDB API key (catalogues and mini-series), an AI provider key (subtitle translation), a library account (watch-history sync), Home Assistant (smart-home integration).
 
-## Roadmap
+## What's new
 
-- **Local files:** play videos from the device, a USB drive or a network share.
-- **Local libraries:** turn your own folders into browsable film and series libraries with artwork and watch progress.
-
-See [CHANGELOG.md](CHANGELOG.md) for what's new in each version.
+**5.2 adds local files and libraries:** your own videos from the device, USB drives, SD cards and network shares, with posters, subtitles and watch progress. See [CHANGELOG.md](CHANGELOG.md) for every version.
 
 ## Legal
 

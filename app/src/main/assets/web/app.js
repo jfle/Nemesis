@@ -2781,3 +2781,244 @@ function streamRulesNote(rules) {
   if (rules?.filtered) return `<p class="muted small">${rules.filtered} ${rules.filtered === 1 ? 'stream was' : 'streams were'} left out by your stream rules.</p>`;
   return '';
 }
+
+// ---------------------------------------------------------------- Local files & libraries
+// Folders on the device, USB drives / SD cards and SMB network shares. Scanned files are matched to titles, and play
+// through the local server in any of the built-in players, with online subtitles and watch progress.
+let LOCAL = null;
+const LOCAL_KINDS = () => [['mixed', t('LOCAL_KIND_MIXED')], ['movies', t('LOCAL_KIND_MOVIES')], ['series', t('LOCAL_KIND_SERIES')]];
+const b64url = (s) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function playLocal(lib, rel) {
+  if (!APP) { toast(t('LOCAL_ONLY_IN_APP')); return; }
+  try {
+    const r = await api('/api/local/play', { lib, rel });
+    closeSheet();
+    window.Android.playOnline(r.id, r.cid);
+  } catch (e) { toast(e.message); }
+}
+
+function localProgress(it) {
+  if (!it.dur || !it.pos) return 0;
+  return Math.min(100, Math.round((it.pos / it.dur) * 100));
+}
+
+route(/^\/local$/, async () => {
+  window.titleSource = 'local';
+  $('#app').innerHTML = `${pageHeader(t('LOCAL_TITLE'), { brand: true })}<div class="page"><p class="muted">${esc(t('LOADING'))}</p></div>`;
+  await drawLocal();
+  pollTimer = setInterval(async () => {
+    if (location.hash === '#/local' && LOCAL?.scanning && !$('#app').inert) await drawLocal();
+  }, 3000);
+});
+
+async function drawLocal() {
+  LOCAL = await api('/api/local');
+  if (location.hash !== '#/local') return;
+  const { libraries, titles, unmatched } = LOCAL;
+  const actions = `<button class="header-action" id="local-add" aria-label="${esc(t('LOCAL_ADD'))}" title="${esc(t('LOCAL_ADD'))}">${ICON.plus}<span>${esc(t('LOCAL_ADD'))}</span></button>`
+    + (libraries.length ? `<button class="header-action icon-only" id="local-scan" aria-label="${esc(t('LOCAL_SCAN_ALL'))}" title="${esc(t('LOCAL_SCAN_ALL'))}">${ICON.refresh}</button>` : '');
+  let html = `${pageHeader(t('LOCAL_TITLE'), { brand: true, action: actions })}<div class="page">`;
+  if (APP && !LOCAL.allFiles && libraries.some((l) => l.source === 'device')) {
+    html += `<button class="smart" style="width:100%;text-align:left;border:0" onclick="window.Android.requestStorage()">${ICON.err}<div style="flex:1"><b>${esc(t('LOCAL_NEED_FILES'))}</b><div class="muted small">${esc(t('LOCAL_NEED_FILES_DESC'))}</div></div>${ICON.chev}</button>`;
+  }
+  if (!libraries.length) {
+    html += `<div class="empty"><div class="big">${ICON.film}</div><h2>${esc(t('LOCAL_EMPTY_TITLE'))}</h2><p class="muted">${esc(t('LOCAL_EMPTY'))}</p>
+      <button class="btn blue" style="margin:20px auto 0;max-width:320px" id="local-add-empty">${ICON.plus}<span>${esc(t('LOCAL_ADD'))}</span></button></div></div>`;
+    $('#app').innerHTML = html;
+    $('#local-add').onclick = $('#local-add-empty').onclick = () => { location.hash = '#/local/edit'; };
+    return;
+  }
+  html += `<div class="chips local-libs" style="display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px">${libraries.map((l) =>
+    `<button class="chip" data-lib="${esc(l.id)}">${esc(l.name)}<span>${l.scanning ? esc(l.scanning) : t('LOCAL_N_VIDEOS', { n: l.count })}</span></button>`).join('')}</div>`;
+  const continuing = titles.flatMap((ti) => ti.items.filter((it) => { const p = localProgress(it); return p > 2 && p < 95; }).map((it) => ({ ti, it })));
+  const card = (ti, i) => {
+    const sub = ti.type === 'series' ? t('LOCAL_N_EPISODES', { n: ti.items.length }) : [ti.year, fmt(ti.size)].filter(Boolean).join(' · ');
+    const p = ti.type === 'movie' ? localProgress(ti.items[0]) : 0;
+    return `<div class="tile"><a class="poster" href="#/local" data-lt="${i}" aria-label="${esc(ti.name)}">${ti.poster ? `<img src="${esc(ti.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(ti.name)}</div>${p ? `<div class="prog" style="position:absolute;left:0;right:0;bottom:0;height:3px;background:#555"><i style="display:block;height:100%;width:${p}%;background:var(--accent)"></i></div>` : ''}</a>
+      <div class="tile-cap"><div class="lc-t">${esc(ti.name)}</div><div class="lc-s">${esc(sub)}</div></div></div>`;
+  };
+  if (continuing.length) {
+    html += `<section class="rowline"><h2>${esc(t('CONTINUE_WATCHING'))}</h2><div class="scroller">${continuing.slice(0, 20).map(({ ti, it }) =>
+      `<a class="poster cont" href="#/local" data-play-lib="${esc(it.lib)}" data-play-rel="${esc(it.rel)}" aria-label="${esc(ti.name)}">${ti.poster ? `<img src="${esc(ti.poster)}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="ph">${esc(ti.name)}</div>`}<div class="cap"><b>${esc(ti.name)}</b><span>${esc(it.season ? code(it.season, it.episode) : '')}</span></div><div class="prog"><i style="width:${localProgress(it)}%"></i></div></a>`).join('')}</div></section>`;
+  }
+  const movies = titles.map((ti, i) => [ti, i]).filter(([ti]) => ti.type === 'movie');
+  const series = titles.map((ti, i) => [ti, i]).filter(([ti]) => ti.type === 'series');
+  if (movies.length) html += `<h2 class="section-title">${esc(t('LOCAL_MOVIES'))}</h2><div class="lgrid">${movies.map(([ti, i]) => card(ti, i)).join('')}</div>`;
+  if (series.length) html += `<h2 class="section-title">${esc(t('LOCAL_SERIES'))}</h2><div class="lgrid">${series.map(([ti, i]) => card(ti, i)).join('')}</div>`;
+  if (unmatched.length) {
+    html += `<h2 class="section-title">${esc(t('LOCAL_OTHER'))}</h2><p class="muted small">${esc(t('LOCAL_OTHER_DESC'))}</p><div class="set">${unmatched.slice(0, 300).map((u, i) =>
+      `<button class="r setting-action" data-um="${i}"><span class="grow"><b>${esc(u.file)}</b><small>${esc([u.rel.includes('/') ? u.rel.slice(0, u.rel.lastIndexOf('/')) : '', fmt(u.size)].filter(Boolean).join(' · '))}</small></span>${ICON.play}</button>`).join('')}</div>`;
+  }
+  if (!titles.length && !unmatched.length) {
+    html += `<div class="empty"><div class="big">${ICON.film}</div><h2>${esc(LOCAL.scanning ? t('LOCAL_SCANNING') : t('LOCAL_NOTHING_FOUND'))}</h2><p class="muted">${esc(LOCAL.scanning ? t('LOCAL_SCANNING_DESC') : t('LOCAL_NOTHING_FOUND_DESC'))}</p></div>`;
+  }
+  html += '</div>';
+  const restore = navigation.remember($('#app'));
+  $('#app').innerHTML = html;
+  restore();
+  $('#local-add').onclick = () => { location.hash = '#/local/edit'; };
+  if ($('#local-scan')) $('#local-scan').onclick = async () => { await api('/api/local/scan', {}).catch((e) => toast(e.message)); toast(t('LOCAL_SCAN_STARTED')); drawLocal(); };
+  document.querySelectorAll('[data-lib]').forEach((b) => { b.onclick = () => libraryMenu(libraries.find((l) => l.id === b.dataset.lib)); });
+  document.querySelectorAll('[data-lt]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); localTitleSheet(titles[+a.dataset.lt]); }; });
+  document.querySelectorAll('[data-play-lib]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); playLocal(a.dataset.playLib, a.dataset.playRel); }; });
+  document.querySelectorAll('[data-um]').forEach((b) => { b.onclick = () => unmatchedSheet(unmatched[+b.dataset.um]); });
+}
+
+function localTitleSheet(ti) {
+  const head = `<h3>${esc(ti.name)}</h3><p class="muted small local-sub">${esc([ti.year, typeName(ti.type), fmt(ti.size)].filter(Boolean).join(' · '))}</p>`;
+  const rows = ti.items.map((it, i) => {
+    const p = localProgress(it);
+    const label = it.season ? `${code(it.season, it.episode)}` : (p ? t('LOCAL_RESUME') : t('PLAY'));
+    return `<button class="r setting-action" data-pi="${i}"><span class="grow"><b>${esc(label)}${p ? ` · ${t('PCT_WATCHED', { n: p })}` : ''}</b><small>${esc(it.file)} · ${esc(fmt(it.size))}</small></span>${ICON.play}</button>`;
+  }).join('');
+  sheet(`${head}<div class="set">${rows}
+    <a class="r" href="#/title/${esc(ti.type)}/${esc(ti.imdbId)}"><span class="grow"><b>${esc(t('LOCAL_TITLE_PAGE'))}</b><small>${esc(t('LOCAL_TITLE_PAGE_DESC'))}</small></span>${ICON.chev}</a>
+    <button class="r setting-action" id="lt-fix"><span class="grow"><b>${esc(t('LOCAL_FIX_MATCH'))}</b><small>${esc(t('LOCAL_FIX_MATCH_DESC'))}</small></span>${ICON.chev}</button></div>`);
+  actionSheet.querySelectorAll('[data-pi]').forEach((b) => { b.onclick = () => { const it = ti.items[+b.dataset.pi]; playLocal(it.lib, it.rel); }; });
+  $('#lt-fix').onclick = () => fixMatch(ti.items, ti.type);
+}
+
+function unmatchedSheet(u) {
+  sheet(`<h3>${esc(u.file)}</h3><p class="muted small local-sub">${esc(u.rel)} · ${esc(fmt(u.size))}</p><div class="set">
+    <button class="r setting-action" id="um-play"><span class="grow"><b>${esc(t('PLAY'))}</b></span>${ICON.play}</button>
+    <button class="r setting-action" id="um-fix"><span class="grow"><b>${esc(t('LOCAL_FIX_MATCH'))}</b><small>${esc(t('LOCAL_FIX_MATCH_DESC'))}</small></span>${ICON.chev}</button></div>`);
+  $('#um-play').onclick = () => playLocal(u.lib, u.rel);
+  $('#um-fix').onclick = () => fixMatch([u], u.type || 'movie', u.query);
+}
+
+/** Searches the catalogue and assigns the chosen title to the files (all episodes of a series at once). */
+function fixMatch(items, type, query = '') {
+  sheet(`<h3>${esc(t('LOCAL_FIX_MATCH'))}</h3><div class="set"><label class="r setting-select"><span class="grow"><b>${esc(t('NAV_SEARCH'))}</b></span>
+    <input id="fix-q" type="search" autocomplete="off" value="${esc(query)}" aria-label="${esc(t('NAV_SEARCH'))}"></label></div><div id="fix-results"></div>
+    <button class="btn grey" id="fix-clear">${esc(t('LOCAL_UNMATCH'))}</button>`);
+  const input = $('#fix-q');
+  const save = async (m) => {
+    try {
+      for (const it of items) await api('/api/local/rematch', { lib: it.lib, rel: it.rel, imdbId: m?.id || null, name: m?.name, poster: m?.poster, type: m?.type || type });
+      closeSheet(); toast(t('LOCAL_MATCH_SAVED')); drawLocal();
+    } catch (e) { toast(e.message); }
+  };
+  const run = async () => {
+    const q = input.value.trim();
+    if (!q) return;
+    $('#fix-results').innerHTML = `<p class="muted">${esc(t('LOADING'))}</p>`;
+    const { results } = await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => ({ results: [] }));
+    const box = $('#fix-results');
+    if (!box) return;
+    box.innerHTML = results.length ? `<div class="set">${results.slice(0, 12).map((m, i) =>
+      `<button class="r setting-action" data-fx="${i}"><span class="grow"><b>${esc(m.name)}</b><small>${esc([m.year, typeName(m.type)].filter(Boolean).join(' · '))}</small></span>${ICON.chev}</button>`).join('')}</div>`
+      : `<p class="muted">${esc(t('LOCAL_NO_RESULTS'))}</p>`;
+    box.querySelectorAll('[data-fx]').forEach((b) => { b.onclick = () => save(results[+b.dataset.fx]); });
+  };
+  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); run(); } };
+  $('#fix-clear').onclick = () => save(null);
+  if (query) run(); else input.focus();
+}
+
+function libraryMenu(l) {
+  const where = l.source === 'smb' ? `\\\\${l.host}\\${l.share}${l.path ? `\\${l.path.replace(/\//g, '\\')}` : ''}` : l.path;
+  sheet(`<h3>${esc(l.name)}</h3><p class="muted small local-sub">${esc(where)} · ${esc(LOCAL_KINDS().find(([k]) => k === l.kind)?.[1] || '')}</p><div class="set">
+    <a class="r" href="#/local/browse/${esc(l.id)}"><span class="grow"><b>${esc(t('LOCAL_BROWSE'))}</b><small>${esc(t('LOCAL_BROWSE_DESC'))}</small></span>${ICON.chev}</a>
+    <button class="r setting-action" id="lib-scan"><span class="grow"><b>${esc(t('LOCAL_SCAN'))}</b><small>${esc(l.scanning || (l.scannedAt ? t('LOCAL_LAST_SCAN', { date: new Date(l.scannedAt).toLocaleString() }) : ''))}</small></span>${ICON.refresh}</button>
+    <a class="r" href="#/local/edit/${esc(l.id)}"><span class="grow"><b>${esc(t('LOCAL_EDIT'))}</b></span>${ICON.chev}</a>
+    <button class="r setting-action" id="lib-remove"><span class="grow"><b>${esc(t('LOCAL_REMOVE'))}</b><small>${esc(t('LOCAL_REMOVE_DESC'))}</small></span>${ICON.trash}</button></div>`);
+  $('#lib-scan').onclick = async () => { await api('/api/local/scan', { id: l.id }).catch((e) => toast(e.message)); closeSheet(); toast(t('LOCAL_SCAN_STARTED')); drawLocal(); };
+  $('#lib-remove').onclick = async () => {
+    const b = $('#lib-remove');
+    if (!b.dataset.confirm) { b.dataset.confirm = '1'; b.querySelector('b').textContent = t('LOCAL_REMOVE_CONFIRM'); return; }
+    await api('/api/local/delete', { id: l.id }).catch((e) => toast(e.message));
+    closeSheet(); drawLocal();
+  };
+}
+
+// Folder view of a library: open folders, play any video.
+route(/^\/local\/browse\/([0-9a-f]{10})(?:\/(.*))?$/, async (lib, path = '') => {
+  window.titleSource = 'local';
+  const rel = path && path !== 'undefined' ? path : '';   // the router passes "undefined" for an unmatched group
+  const res = await api(`/api/local/browse?lib=${lib}&path=${encodeURIComponent(rel)}`);
+  const up = res.parent === null ? '#/local' : `#/local/browse/${lib}${res.parent ? `/${encodeURIComponent(res.parent)}` : ''}`;
+  const join = (name) => (rel ? `${rel}/${name}` : name);
+  $('#app').innerHTML = `${pageHeader(rel ? rel.split('/').pop() : res.lib.name, { back: up, detail: rel ? `${res.lib.name} / ${rel}` : '' })}<div class="page"><div class="set">
+    ${res.folders.map((f) => `<a class="r" href="#/local/browse/${lib}/${encodeURIComponent(join(f))}"><span class="grow"><b>${esc(f)}</b></span>${ICON.chev}</a>`).join('')}
+    ${res.videos.map((v, i) => `<button class="r setting-action" data-v="${i}"><span class="grow"><b>${esc(v.name)}</b><small>${esc(fmt(v.size))}</small></span>${ICON.play}</button>`).join('')}
+    ${!res.folders.length && !res.videos.length ? `<div class="r"><span class="grow muted">${esc(t('LOCAL_FOLDER_EMPTY'))}</span></div>` : ''}</div></div>`;
+  document.querySelectorAll('[data-v]').forEach((b) => { b.onclick = () => playLocal(lib, join(res.videos[+b.dataset.v].name)); });
+});
+
+// Add or edit a library: name, kind, and a folder on the device / a USB drive, or on a network share.
+route(/^\/local\/edit(?:\/([0-9a-f]{10}))?$/, async (id) => {
+  window.titleSource = 'local';
+  const state = LOCAL || await api('/api/local');
+  const old = id && id !== 'undefined' ? state.libraries.find((l) => l.id === id) : null;
+  const f = old ? { ...old, password: '' } : { name: '', kind: 'mixed', source: 'device', path: '', host: '', share: '', user: '', password: '', domain: '' };
+  const field = (k, label, type = 'text', hint = '') => `<label class="r setting-select"><span class="grow"><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span>
+    <input id="lf-${k}" type="${type}" autocomplete="off" value="${esc(f[k] || '')}" aria-label="${esc(label)}"></label>`;
+  const select = (k, label, options) => `<label class="r setting-select"><span class="grow"><b>${esc(label)}</b></span><select id="lf-${k}" aria-label="${esc(label)}">${options.map(([v, l]) => `<option value="${esc(v)}"${f[k] === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  const draw = () => {
+    $('#app').innerHTML = `${pageHeader(old ? t('LOCAL_EDIT') : t('LOCAL_ADD'), { back: '#/local' })}<div class="page">
+      <div class="set">${field('name', t('LOCAL_NAME'))}${select('kind', t('LOCAL_KIND'), LOCAL_KINDS())}
+        ${select('source', t('LOCAL_SOURCE'), [['device', t('LOCAL_SOURCE_DEVICE')], ['smb', t('LOCAL_SOURCE_SMB')]])}</div>
+      ${f.source === 'smb' ? `<div class="set">${field('host', t('LOCAL_SMB_HOST'), 'text', t('LOCAL_SMB_HOST_DESC'))}${field('share', t('LOCAL_SMB_SHARE'))}
+        ${field('user', t('LOCAL_SMB_USER'), 'text', t('LOCAL_SMB_USER_DESC'))}<label class="r setting-select"><span class="grow"><b>${esc(t('LOCAL_SMB_PASSWORD'))}</b>${old?.hasPassword ? `<small>${esc(t('LOCAL_SMB_PASSWORD_SAVED'))}</small>` : ''}</span>
+        <input id="lf-password" type="password" autocomplete="off" placeholder="${old?.hasPassword ? esc(t('LOCAL_SAVED')) : ''}" aria-label="${esc(t('LOCAL_SMB_PASSWORD'))}"></label>
+        ${field('domain', t('LOCAL_SMB_DOMAIN'), 'text', t('OPTIONAL'))}</div>` : ''}
+      <h2 class="section-title">${esc(t('LOCAL_FOLDER'))}</h2><p class="muted small" id="lf-where">${esc(f.source === 'smb' ? (f.share ? `\\\\${f.host}\\${f.share}\\${(f.path || '').replace(/\//g, '\\')}` : '') : f.path || t('LOCAL_CHOOSE_FOLDER'))}</p>
+      <div class="set" id="lf-browser"><div class="r"><span class="grow muted">${esc(t('LOADING'))}</span></div></div>
+      <button class="btn blue" id="lf-save">${esc(t('LOCAL_SAVE_SCAN'))}</button></div>`;
+    ['name', 'host', 'share', 'user', 'password', 'domain'].forEach((k) => { const el = $(`#lf-${k}`); if (el) el.oninput = () => { f[k] = el.value; }; });
+    $('#lf-kind').onchange = (e) => { f.kind = e.target.value; };
+    $('#lf-source').onchange = (e) => { f.source = e.target.value; f.path = ''; draw(); };
+    $('#lf-save').onclick = save;
+    browse();
+  };
+  const where = () => { $('#lf-where').textContent = f.source === 'smb' ? (f.share ? `\\\\${f.host}\\${f.share}${f.path ? `\\${f.path.replace(/\//g, '\\')}` : ''}` : t('LOCAL_SMB_PICK_SHARE')) : (f.path || t('LOCAL_CHOOSE_FOLDER')); };
+  async function browse() {
+    const box = $('#lf-browser');
+    if (!box) return;
+    const rows = (folders, onOpen, up) => `${up ? `<button class="r setting-action" data-up="1"><span class="grow"><b>..</b><small>${esc(t('LOCAL_UP'))}</small></span>${ICON.back}</button>` : ''}
+      ${folders.map((n, i) => `<button class="r setting-action" data-fo="${i}"><span class="grow"><b>${esc(n)}</b></span>${ICON.chev}</button>`).join('')}
+      ${!folders.length ? `<div class="r"><span class="grow muted">${esc(t('LOCAL_NO_FOLDERS'))}</span></div>` : ''}`;
+    try {
+      if (f.source === 'device') {
+        if (!f.path) {
+          const { volumes, allFiles } = await api('/api/local/volumes');
+          if (APP && !allFiles) { box.innerHTML = `<button class="r setting-action" onclick="window.Android.requestStorage()"><span class="grow"><b>${esc(t('LOCAL_NEED_FILES'))}</b><small>${esc(t('LOCAL_NEED_FILES_DESC'))}</small></span>${ICON.chev}</button>`; return; }
+          box.innerHTML = rows(volumes.map((v) => `${v.name}${v.removable ? ' · USB / SD' : ''}`), null, false);
+          box.querySelectorAll('[data-fo]').forEach((b) => { b.onclick = () => { f.path = volumes[+b.dataset.fo].path; where(); browse(); }; });
+          return;
+        }
+        const res = await api(`/api/local/browse-device?path=${encodeURIComponent(f.path)}`);
+        box.innerHTML = rows(res.folders, null, true) + (res.videos.length ? `<div class="r"><span class="grow muted small">${esc(t('LOCAL_N_VIDEOS', { n: res.videos.length }))}</span></div>` : '');
+        box.querySelector('[data-up]').onclick = () => { f.path = res.parent || ''; where(); browse(); };
+        box.querySelectorAll('[data-fo]').forEach((b) => { b.onclick = () => { f.path = `${res.path}/${res.folders[+b.dataset.fo]}`; where(); browse(); $('#lf-browser [data-up]')?.focus(); }; });
+      } else {
+        if (!f.host) { box.innerHTML = `<div class="r"><span class="grow muted">${esc(t('LOCAL_SMB_ENTER_HOST'))}</span></div><button class="r setting-action" id="lf-connect"><span class="grow"><b>${esc(t('LOCAL_SMB_CONNECT'))}</b></span>${ICON.chev}</button>`; $('#lf-connect').onclick = browse; return; }
+        box.innerHTML = `<div class="r"><span class="grow muted">${esc(t('LOADING'))}</span></div>`;
+        const res = await api('/api/local/smb', { id: old?.id, host: f.host, share: f.share, path: f.path, user: f.user, password: f.password, domain: f.domain });
+        if (res.shares) {
+          box.innerHTML = rows(res.shares, null, false);
+          box.querySelectorAll('[data-fo]').forEach((b) => { b.onclick = () => { f.share = res.shares[+b.dataset.fo]; f.path = ''; const s = $('#lf-share'); if (s) s.value = f.share; where(); browse(); }; });
+          return;
+        }
+        box.innerHTML = rows(res.folders, null, true);
+        box.querySelector('[data-up]').onclick = () => { if (!f.path) { f.share = ''; const s = $('#lf-share'); if (s) s.value = ''; } else f.path = res.parent || ''; where(); browse(); };
+        box.querySelectorAll('[data-fo]').forEach((b) => { b.onclick = () => { f.path = f.path ? `${f.path}/${res.folders[+b.dataset.fo]}` : res.folders[+b.dataset.fo]; where(); browse(); }; });
+      }
+    } catch (e) {
+      box.innerHTML = `<div class="r"><span class="grow" style="color:var(--error)">${esc(e.message)}</span></div><button class="r setting-action" id="lf-retry"><span class="grow"><b>${esc(t('LOCAL_SMB_CONNECT'))}</b></span>${ICON.refresh}</button>`;
+      $('#lf-retry').onclick = browse;
+    }
+  }
+  async function save() {
+    const btn = $('#lf-save');
+    btn.disabled = true;
+    try {
+      if (!f.name.trim()) f.name = f.source === 'smb' ? (f.share || f.host) : (f.path.split('/').pop() || t('LOCAL_TITLE'));
+      await api('/api/local/save', { id: old?.id, ...f });
+      toast(t('LOCAL_SAVED_SCANNING'));
+      location.hash = '#/local';
+    } catch (e) { toast(e.message); btn.disabled = false; }
+  }
+  draw();
+});

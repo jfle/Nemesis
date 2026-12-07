@@ -105,6 +105,23 @@ Connect your **library account** to sync your library, continue watching and wat
 
 ## 6. Optional extras
 
+### Local files and libraries
+
+Play your own videos from the device, a USB drive, an SD card or a shared folder on a PC or NAS.
+
+1. Open **Local** in the menu and select **Add library**.
+2. Give it a name and choose what it **contains**: movies, series, or both.
+3. Choose the **location**:
+   - **This device, USB drive or SD card:** pick the storage, then open folders until you reach the one with your videos. Nemesis needs **All files access** for this; it asks if it doesn't have it yet.
+   - **Network share (PC or NAS):** enter the computer's name or address (for example `192.168.1.35` or `NAS`), select **Connect**, and pick the shared folder and sub-folder. Enter a user name and password if the share needs them (leave them empty for guest access). The password is stored only on this device.
+4. Select **Save and scan**. Films and series appear with posters as they're recognised.
+
+Nemesis reads titles from file and folder names, so names like `The.Matrix.1999.1080p.mkv`, `Show.S01E02.mkv` or `Show/Season 1/02 - Title.mkv` work best. If a title is wrong, open it and select **Fix match**; files that couldn't be matched are listed under **Other videos** and still play. Select a library's name on the Local page to **browse its folders**, **scan again**, edit it or remove it (removing a library never deletes your files).
+
+To share a folder from Windows: right-click the folder › **Properties › Sharing › Share…**, add your user, and use your Windows user name and password in Nemesis.
+
+### More extras
+
 - **Download folder and quality:** **Settings › Downloads**. *Best for this device* is the default and picks what your screen and decoders can really show.
 - **Smart Downloads:** in the Downloads tab, switch on automatic download of the next episode (and optionally delete watched ones).
 - **My Apps:** **Settings › My Apps** adds your other Android apps to the Nemesis menu. Set a 4-digit PIN there to hide apps until the PIN is entered.

@@ -761,3 +761,4 @@ a.person:focus-visible .person-photo img { transform: scale(1.06); }
 .rule-add{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .rule-add input,.rule-add select{flex:1;min-width:170px;max-width:340px;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font:inherit}
 .rule-broken,.rule-warn{color:#ffb38a}
+#sheet .local-sub{margin:-8px 20px 12px}

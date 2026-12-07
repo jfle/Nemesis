@@ -169,7 +169,7 @@ function applyInterface(settings) {
   if (settings?.uiZoom) document.body.style.zoom = `${settings.uiZoom}%`;
   document.body.classList.toggle('show-titles', !!settings?.showTitles);
   document.body.classList.toggle('blur-unwatched', !!settings?.blurUnwatched);
-  const labels = { home: 'NAV_HOME', library: 'NAV_LIBRARY', discover: 'NAV_DISCOVER', downloads: 'NAV_DOWNLOADS', apps: 'NAV_APPS', search: 'NAV_SEARCH', settings: 'NAV_SETTINGS' };
+  const labels = { home: 'NAV_HOME', library: 'NAV_LIBRARY', discover: 'NAV_DISCOVER', downloads: 'NAV_DOWNLOADS', local: 'NAV_LOCAL', apps: 'NAV_APPS', search: 'NAV_SEARCH', settings: 'NAV_SETTINGS' };
   document.querySelectorAll('#tabs a[data-tab]').forEach((a) => { const span = a.querySelector('span'); if (span && labels[a.dataset.tab]) span.textContent = t(labels[a.dataset.tab]); });
   const menu = document.querySelector('#menu-toggle span'); if (menu) menu.textContent = t('NAV_MENU');
   const guide = document.querySelector('.nav-guide'); if (guide) guide.innerHTML = t('NAV_GUIDE');
@@ -416,3 +416,46 @@ Object.assign(I18N.el, {
   RULES_NAV: 'Κανόνες ροών', RULES_LEAVE_OUT: 'Εξαίρεση', RULES_RES_SIZE: 'Ανάλυση και μέγεθος', RULES_AUDIO: 'Ήχος',
   RULES_GROUPS: 'Ομάδες κυκλοφορίας', RULES_KEYWORDS: 'Λέξεις-κλειδιά', RULES_RANKING: 'Κατάταξη και αποτελέσματα', RULES_CONTENT: 'Περιεχόμενο καταλόγων',
 });
+
+// Local files & libraries (5.2).
+Object.assign(I18N.en, {
+  NAV_LOCAL: 'Local', LOCAL_TITLE: 'Local files', LOCAL_ADD: 'Add library', LOCAL_SCAN_ALL: 'Scan all libraries', LOCAL_SCAN: 'Scan now',
+  LOCAL_SCAN_STARTED: 'Scanning… new videos appear as they are matched.', LOCAL_N_VIDEOS: '{{n}} videos', LOCAL_N_EPISODES: '{{n}} episodes',
+  LOCAL_EMPTY_TITLE: 'Your own videos, in Nemesis', LOCAL_EMPTY: 'Add a folder on this device, a USB drive, an SD card or a network share (PC or NAS). Nemesis finds your films and series, adds posters and keeps your progress.',
+  LOCAL_MOVIES: 'Movies', LOCAL_SERIES: 'Series', LOCAL_OTHER: 'Other videos', LOCAL_OTHER_DESC: 'Videos that couldn’t be matched to a title. Play them, or fix the match.',
+  LOCAL_SCANNING: 'Scanning your library…', LOCAL_SCANNING_DESC: 'Films and series appear here as they are found.', LOCAL_NOTHING_FOUND: 'No videos found',
+  LOCAL_NOTHING_FOUND_DESC: 'Check that the folder holds video files and that the drive or computer is reachable, then scan again.',
+  LOCAL_RESUME: 'Resume', LOCAL_TITLE_PAGE: 'Title page', LOCAL_TITLE_PAGE_DESC: 'Cast, details and online streams.', LOCAL_FIX_MATCH: 'Fix match',
+  LOCAL_FIX_MATCH_DESC: 'Choose the right film or series for this file.', LOCAL_UNMATCH: 'Remove the match', LOCAL_MATCH_SAVED: 'Match saved', LOCAL_NO_RESULTS: 'Nothing found. Try another name.',
+  LOCAL_BROWSE: 'Browse folders', LOCAL_BROWSE_DESC: 'Open any folder and play any video.', LOCAL_LAST_SCAN: 'Last scanned {{date}}', LOCAL_EDIT: 'Edit library',
+  LOCAL_REMOVE: 'Remove library', LOCAL_REMOVE_DESC: 'Your files are not deleted.', LOCAL_REMOVE_CONFIRM: 'Select again to remove', LOCAL_FOLDER_EMPTY: 'This folder has no videos or folders.',
+  LOCAL_NAME: 'Name', LOCAL_KIND: 'Contains', LOCAL_KIND_MIXED: 'Movies and series', LOCAL_KIND_MOVIES: 'Movies', LOCAL_KIND_SERIES: 'Series',
+  LOCAL_SOURCE: 'Location', LOCAL_SOURCE_DEVICE: 'This device, USB drive or SD card', LOCAL_SOURCE_SMB: 'Network share (PC or NAS)',
+  LOCAL_SMB_HOST: 'Computer', LOCAL_SMB_HOST_DESC: 'Name or address, e.g. 192.168.1.35 or NAS', LOCAL_SMB_SHARE: 'Shared folder', LOCAL_SMB_USER: 'User name',
+  LOCAL_SMB_USER_DESC: 'Leave empty for guest access.', LOCAL_SMB_PASSWORD: 'Password', LOCAL_SMB_PASSWORD_SAVED: 'Saved on this device. Leave empty to keep it.', LOCAL_SAVED: 'Saved',
+  LOCAL_SMB_DOMAIN: 'Domain or workgroup', OPTIONAL: 'Optional', LOCAL_FOLDER: 'Folder', LOCAL_CHOOSE_FOLDER: 'Choose a folder below.', LOCAL_SMB_PICK_SHARE: 'Choose a shared folder below.',
+  LOCAL_SMB_ENTER_HOST: 'Enter the computer above, then connect.', LOCAL_SMB_CONNECT: 'Connect', LOCAL_UP: 'Up one folder', LOCAL_NO_FOLDERS: 'No folders here.',
+  LOCAL_SAVE_SCAN: 'Save and scan', LOCAL_SAVED_SCANNING: 'Library saved. Scanning…', LOCAL_ONLY_IN_APP: 'Local files play in the Nemesis Player app.',
+  LOCAL_NEED_FILES: 'Allow access to your files', LOCAL_NEED_FILES_DESC: 'Android’s All files access lets Nemesis read folders on this device and on USB drives.',
+});
+Object.assign(I18N.el, {
+  NAV_LOCAL: 'Τοπικά', LOCAL_TITLE: 'Τοπικά αρχεία', LOCAL_ADD: 'Προσθήκη βιβλιοθήκης', LOCAL_SCAN_ALL: 'Σάρωση όλων των βιβλιοθηκών', LOCAL_SCAN: 'Σάρωση τώρα',
+  LOCAL_SCAN_STARTED: 'Σάρωση… τα νέα βίντεο εμφανίζονται μόλις αναγνωριστούν.', LOCAL_N_VIDEOS: '{{n}} βίντεο', LOCAL_N_EPISODES: '{{n}} επεισόδια',
+  LOCAL_EMPTY_TITLE: 'Τα δικά σας βίντεο, στο Nemesis', LOCAL_EMPTY: 'Προσθέστε έναν φάκελο της συσκευής, ενός USB, μιας κάρτας SD ή ενός κοινόχρηστου φακέλου δικτύου (PC ή NAS). Το Nemesis βρίσκει ταινίες και σειρές, προσθέτει αφίσες και κρατά την πρόοδό σας.',
+  LOCAL_MOVIES: 'Ταινίες', LOCAL_SERIES: 'Σειρές', LOCAL_OTHER: 'Άλλα βίντεο', LOCAL_OTHER_DESC: 'Βίντεο που δεν αντιστοιχίστηκαν σε τίτλο. Παίξτε τα ή διορθώστε την αντιστοίχιση.',
+  LOCAL_SCANNING: 'Σάρωση της βιβλιοθήκης…', LOCAL_SCANNING_DESC: 'Οι ταινίες και οι σειρές εμφανίζονται εδώ μόλις βρεθούν.', LOCAL_NOTHING_FOUND: 'Δεν βρέθηκαν βίντεο',
+  LOCAL_NOTHING_FOUND_DESC: 'Ελέγξτε ότι ο φάκελος έχει αρχεία βίντεο και ότι ο δίσκος ή ο υπολογιστής είναι διαθέσιμος, και σαρώστε ξανά.',
+  LOCAL_RESUME: 'Συνέχεια', LOCAL_TITLE_PAGE: 'Σελίδα τίτλου', LOCAL_TITLE_PAGE_DESC: 'Ηθοποιοί, λεπτομέρειες και online ροές.', LOCAL_FIX_MATCH: 'Διόρθωση αντιστοίχισης',
+  LOCAL_FIX_MATCH_DESC: 'Επιλέξτε τη σωστή ταινία ή σειρά για αυτό το αρχείο.', LOCAL_UNMATCH: 'Αφαίρεση αντιστοίχισης', LOCAL_MATCH_SAVED: 'Η αντιστοίχιση αποθηκεύτηκε', LOCAL_NO_RESULTS: 'Δεν βρέθηκε τίποτα. Δοκιμάστε άλλο όνομα.',
+  LOCAL_BROWSE: 'Περιήγηση φακέλων', LOCAL_BROWSE_DESC: 'Ανοίξτε οποιονδήποτε φάκελο και παίξτε οποιοδήποτε βίντεο.', LOCAL_LAST_SCAN: 'Τελευταία σάρωση {{date}}', LOCAL_EDIT: 'Επεξεργασία βιβλιοθήκης',
+  LOCAL_REMOVE: 'Αφαίρεση βιβλιοθήκης', LOCAL_REMOVE_DESC: 'Τα αρχεία σας δεν διαγράφονται.', LOCAL_REMOVE_CONFIRM: 'Επιλέξτε ξανά για αφαίρεση', LOCAL_FOLDER_EMPTY: 'Ο φάκελος δεν έχει βίντεο ή φακέλους.',
+  LOCAL_NAME: 'Όνομα', LOCAL_KIND: 'Περιέχει', LOCAL_KIND_MIXED: 'Ταινίες και σειρές', LOCAL_KIND_MOVIES: 'Ταινίες', LOCAL_KIND_SERIES: 'Σειρές',
+  LOCAL_SOURCE: 'Τοποθεσία', LOCAL_SOURCE_DEVICE: 'Αυτή η συσκευή, USB ή κάρτα SD', LOCAL_SOURCE_SMB: 'Κοινόχρηστος φάκελος δικτύου (PC ή NAS)',
+  LOCAL_SMB_HOST: 'Υπολογιστής', LOCAL_SMB_HOST_DESC: 'Όνομα ή διεύθυνση, π.χ. 192.168.1.35 ή NAS', LOCAL_SMB_SHARE: 'Κοινόχρηστος φάκελος', LOCAL_SMB_USER: 'Όνομα χρήστη',
+  LOCAL_SMB_USER_DESC: 'Αφήστε κενό για πρόσβαση επισκέπτη.', LOCAL_SMB_PASSWORD: 'Κωδικός', LOCAL_SMB_PASSWORD_SAVED: 'Αποθηκευμένος σε αυτή τη συσκευή. Αφήστε κενό για να μείνει.', LOCAL_SAVED: 'Αποθηκεύτηκε',
+  LOCAL_SMB_DOMAIN: 'Τομέας ή ομάδα εργασίας', OPTIONAL: 'Προαιρετικό', LOCAL_FOLDER: 'Φάκελος', LOCAL_CHOOSE_FOLDER: 'Επιλέξτε φάκελο παρακάτω.', LOCAL_SMB_PICK_SHARE: 'Επιλέξτε κοινόχρηστο φάκελο παρακάτω.',
+  LOCAL_SMB_ENTER_HOST: 'Συμπληρώστε τον υπολογιστή και πατήστε Σύνδεση.', LOCAL_SMB_CONNECT: 'Σύνδεση', LOCAL_UP: 'Έναν φάκελο πάνω', LOCAL_NO_FOLDERS: 'Δεν υπάρχουν φάκελοι εδώ.',
+  LOCAL_SAVE_SCAN: 'Αποθήκευση και σάρωση', LOCAL_SAVED_SCANNING: 'Η βιβλιοθήκη αποθηκεύτηκε. Σάρωση…', LOCAL_ONLY_IN_APP: 'Τα τοπικά αρχεία παίζουν μέσα στην εφαρμογή Nemesis Player.',
+  LOCAL_NEED_FILES: 'Επιτρέψτε πρόσβαση στα αρχεία σας', LOCAL_NEED_FILES_DESC: 'Η Πρόσβαση σε όλα τα αρχεία του Android επιτρέπει στο Nemesis να διαβάζει φακέλους της συσκευής και USB.',
+});
+applyInterface(null); // label the new Local menu entry now that its text exists
