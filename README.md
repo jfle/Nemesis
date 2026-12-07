@@ -21,7 +21,7 @@ No Termux and no command line: install the APK and open the app.
 
 ## What's new in 5.1
 
-- The built-in stream aggregator is now called **NemeStreams** (Settings › Library account & NemeStreams).
+- The built-in stream aggregator is now called **NemeStreams**, and the catalogue and metadata section **NeMedata** (Settings › Library account & NemeStreams).
 - Neutral wording throughout the app: the account that syncs your library and watch history is the **library account**. Nothing changes in how it works, and existing sign-ins, settings and download jobs carry over.
 
 ## What's new in 5.0
@@ -72,7 +72,7 @@ Install the APK, open Nemesis Player and allow **All files access** to use the e
 In **Settings › Library account & NemeStreams**:
 
 - **NemeStreams.** Add each direct stream provider's manifest link, or import an AIOStreams export file. The importer supports resolved links, custom providers, and Torrentio or TorBox presets with API keys in the export. For other presets, configure the provider directly and paste its manifest link. Providers must supply playable HTTP streams. Wrapper addons (AIOStreams and similar) can't be added: add their providers directly. A download left incomplete before an update may need a fresh stream.
-- **Metadata.** Add your TMDB API key or read access token for TMDB charts, regional streaming-service catalogs and localized title metadata. Set a country code and metadata language. Cinemeta supplies the default catalogs and episode information.
+- **NeMedata.** Add your TMDB API key or read access token for TMDB charts, regional streaming-service catalogs and localized title metadata. Set a country code and metadata language. Cinemeta supplies the default catalogs and episode information.
 - **Greek Subtitles.** OpenSubtitles works immediately. Select a provider in **AI subtitles** to enable AI fallback for downloads and online playback. Online Greek tracks can be retimed on the device when a release-matched reference is available. Downloads also check timing against the finished video.
 
 Use **Settings › Stream rules** to choose which streams NemeStreams shows.
