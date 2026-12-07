@@ -463,6 +463,10 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->
                         (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { FrameRate.match(this@PlayerActivity, g.getTrackFormat(it).frameRate) }
+                        // Tunneled video gives no frame timestamps, so an undeclared frame rate (common in MKV) could not be
+                        // measured and the TV would stay at 50/60 Hz. Frame-rate matching wins: play this title untunneled.
+                        if (tunneled && Core.cfg.matchFrameRate && (0 until g.length).none { g.isTrackSelected(it) && g.getTrackFormat(it).frameRate > 0 })
+                            setTunneling(false, "frame rate not declared")
                     }
                     if (checkedAudio || !tracks.containsType(C.TRACK_TYPE_AUDIO)) return
                     checkedAudio = true

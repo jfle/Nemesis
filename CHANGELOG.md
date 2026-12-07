@@ -2,6 +2,12 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.3
+
+- **Media3 plays more audio formats.** Built-in FFmpeg decoders take over for audio the TV box cannot decode itself (DTS, TrueHD and others), so fewer streams need another player.
+- **Automatic switch to VLC.** When Media3 cannot decode a stream, or plays the sound but never shows a picture, the same stream continues in VLC at the same position.
+- **Tunneled playback** (Settings › Advanced, TV boxes, Media3): smoother 4K and HDR. It switches itself off for a title if the picture does not appear or the playback speed is changed.
+
 ## 5.2
 
 - **Local files and libraries.** A new **Local** page plays your own videos from internal storage, USB drives, SD cards and SMB network shares (Windows PCs, NAS boxes). Add a folder as a library of movies, series or both: Nemesis scans it, recognises titles from file and folder names, and shows them with posters, a Continue watching row and Movies / Series grids. Local videos play in Media3, VLC or mpv through the app's local server, with online subtitles and watch progress synced to your library account. Fix a wrong match by searching for the right title, and browse a library's folders to play any file.
