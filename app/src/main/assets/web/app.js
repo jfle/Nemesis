@@ -143,7 +143,7 @@ async function render() {
   document.body.classList.toggle('playing', h.startsWith('/play/'));
   const tab = h.split('/')[1];
   document.querySelectorAll('#tabs a').forEach((a) => {
-    const activeTab = tab === 'title' ? (window.titleSource || 'search')
+    const activeTab = tab === 'title' || tab === 'person' ? (window.titleSource || 'search')
       : tab === 'calendar' ? 'home' : tab === 'setup' ? 'library' : ['sources', 'about', 'ai', 'diagnostics'].includes(tab) ? 'settings' : tab === 'activity' ? 'downloads' : tab;
     a.classList.toggle('on', a.dataset.tab === activeTab);
     if (a.dataset.tab === activeTab) a.setAttribute('aria-current', 'page');
@@ -844,6 +844,10 @@ async function titleSheet(m) {
   const description = $('.preview-description', panel);
   description.hidden = !T.description;
   description.textContent = T.description || '';
+  const lead = (T.cast || []).slice(0, 4).map((p) => p.name);
+  const heads = (T.director || []).slice(0, 2).map((p) => p.name);
+  if (lead.length || heads.length) description.insertAdjacentHTML('afterend', `<p class="preview-credits small">${
+    [lead.length && `<b>${esc(t('STARRING'))}</b> ${esc(lead.join(', '))}`, heads.length && `<b>${esc(T.creators ? t('CREATORS') : t('DIRECTOR'))}</b> ${esc(heads.join(', '))}`].filter(Boolean).join(' · ')}</p>`);
   if (T.background) {
     const art = new Image();
     art.className = 'preview-background';
@@ -1128,15 +1132,46 @@ route(/^\/title\/(movie|series)\/(tt\d+)$/, async (type, id) => {
   }, 2500);
 });
 
+// A person's name: a link to their page when TMDB knows them, plain text otherwise.
+const personLink = (p) => (p.id ? `<a class="person-link" href="#/person/${encodeURIComponent(p.id)}">${esc(p.name)}</a>` : esc(p.name));
+const initials = (name) => esc(String(name || '').split(/\s+/).map((w) => w[0]).slice(0, 2).join(''));
+
 function creditsHtml(T) {
-  const names = (label, list) => (list && list.length ? `<div class="credit"><b>${label}</b><span>${list.map((p) => esc(p.name)).join(', ')}</span></div>` : '');
-  let h = names(t('DIRECTOR'), T.director) + names(t('WRITERS'), T.writers);
+  const names = (label, list) => (list && list.length ? `<div class="credit"><b>${label}</b><span>${list.map(personLink).join(', ')}</span></div>` : '');
+  let h = names(T.creators ? t('CREATORS') : t('DIRECTOR'), T.director) + names(t('WRITERS'), T.writers);
   const cast = T.cast || [];
   if (cast.length) {
-    h += `<section class="cast"><h3>${t('CAST')}</h3><div class="scroller">${cast.map((p) => `<div class="person"><div class="avatar">${esc(p.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join(''))}</div>${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<b>${esc(p.name)}</b>${p.role ? `<span>${esc(p.role)}</span>` : ''}</div>`).join('')}</div></section>`;
+    h += `<section class="cast"><h3>${t('CAST')}</h3><div class="scroller">${cast.map((p) => {
+      const inner = `<span class="person-photo"><span class="avatar">${initials(p.name)}</span>${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span><b>${esc(p.name)}</b>${p.role ? `<span>${esc(p.role)}</span>` : ''}${p.episodes ? `<small>${esc(t('N_EPISODES', { n: p.episodes }))}</small>` : ''}`;
+      return p.id ? `<a class="person" href="#/person/${encodeURIComponent(p.id)}" aria-label="${esc([p.name, p.role].filter(Boolean).join(', '))}">${inner}</a>` : `<div class="person">${inner}</div>`;
+    }).join('')}</div></section>`;
   }
   return h;
 }
+
+// ---------------------------------------------------------------- Person page (cast and crew)
+route(/^\/person\/(\d+)$/, async (id) => {
+  const back = `<button class="back" aria-label="${t('BACK')}" onclick="history.length>1?history.back():location.hash='#/home'">${ICON.back}</button>`;
+  $('#app').innerHTML = `<header class="top">${back}<div class="page-identity"><div class="page-heading"><h1>${t('LOADING')}</h1></div></div></header><div class="page person-page"></div>`;
+  const p = await api(`/api/person/${encodeURIComponent(id)}`);
+  if (location.hash !== `#/person/${id}`) return;
+  const fmtDate = (d) => { try { return new Intl.DateTimeFormat(UI_LANG === 'el' ? 'el-GR' : undefined, { year: 'numeric', month: 'long', day: 'numeric' }).format(new Date(d)); } catch { return d; } };
+  const facts = [p.knownFor && t('KNOWN_FOR_' + String(p.knownFor).toUpperCase()), p.born && `${t('BORN')} ${fmtDate(p.born)}${p.place ? ` · ${p.place}` : ''}`, p.died && `${t('DIED')} ${fmtDate(p.died)}`]
+    .filter((f) => f && !/^KNOWN_FOR_/.test(f));
+  const grid = (title, items) => (items && items.length ? `<section class="rowline"><h2>${esc(title)}</h2><div class="lgrid">${items.map(tile).join('')}</div></section>` : '');
+  $('#app').innerHTML = `<header class="top">${back}<div class="page-identity"><div class="page-heading"><h1>${esc(p.name)}</h1>${facts.length ? `<p class="page-detail">${esc(facts.join(' · '))}</p>` : ''}</div></div></header>
+    <div class="page person-page">
+      <section class="person-intro">${p.photo ? `<img class="person-portrait" src="${esc(p.photo)}" alt="" onerror="this.remove()">` : `<span class="person-portrait avatar">${initials(p.name)}</span>`}
+        ${p.bio ? `<div class="person-bio"><p id="person-bio-text">${esc(p.bio)}</p><button class="inline-action" id="person-bio-more" hidden>${t('READ_MORE')}</button></div>` : ''}</section>
+      ${grid(t('MOVIES'), p.movies)}${grid(t('SERIES'), p.series)}
+      ${!(p.movies || []).length && !(p.series || []).length ? `<p class="muted">${t('NO_TITLES')}</p>` : ''}
+    </div>`;
+  const text = $('#person-bio-text'); const more = $('#person-bio-more');
+  if (text && more && text.scrollHeight > text.clientHeight + 4) {
+    more.hidden = false;
+    more.onclick = () => { text.classList.toggle('open'); more.textContent = text.classList.contains('open') ? t('READ_LESS') : t('READ_MORE'); };
+  }
+});
 
 function drawTitle(T) {
   const scrollY = window.scrollY;

@@ -397,6 +397,77 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         }.getOrNull() ?: base
     }
 
+    /** TMDB's id for an IMDb title (cached for a day), or null without a key or a match. */
+    private fun tmdbId(type: String, imdbId: String): Int? {
+        if (cfg.tmdbKey == null || !imdbPattern.matches(imdbId)) return null
+        return runCatching {
+            client.cached("tmdb-id:$type:$imdbId", 86_400_000) {
+                tmdb("find/$imdbId", "external_source" to "imdb_id")
+                    .optJSONArray(if (type == "series") "tv_results" else "movie_results")?.optJSONObject(0)?.optInt("id")?.takeIf { it > 0 }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Full cast and crew from TMDB: up to 20 actors with the character they play and a photo, directors (for a
+     * series, its creators) and writers. Each person carries TMDB's id so the app can open their page. Null without
+     * a TMDB key; the caller then keeps Cinemeta's three names.
+     */
+    fun credits(type: String, imdbId: String): JSONObject? {
+        val id = tmdbId(type, imdbId) ?: return null
+        return runCatching {
+            client.cached("tmdb-credits:${cfg.catalogLanguage}:$type:$imdbId", 86_400_000) {
+                fun person(p: JSONObject, role: String?) = JSONObject().put("id", p.optInt("id")).put("name", p.optString("name"))
+                    .put("role", role?.takeIf(String::isNotBlank) ?: JSONObject.NULL).put("photo", image(p.str("profile_path"), "w185") ?: JSONObject.NULL)
+                val out = JSONObject()
+                if (type == "series") {
+                    val d = tmdb("tv/$id", "append_to_response" to "aggregate_credits", "language" to cfg.catalogLanguage)
+                    val credits = d.optJSONObject("aggregate_credits")
+                    out.put("cast", JSONArray(objects(credits?.optJSONArray("cast")).take(20).map { p ->
+                        val roles = objects(p.optJSONArray("roles")).sortedByDescending { it.optInt("episode_count") }
+                        person(p, roles.firstOrNull()?.str("character")).put("episodes", roles.sumOf { it.optInt("episode_count") })
+                    }))
+                    out.put("directors", JSONArray(objects(d.optJSONArray("created_by")).take(4).map { person(it, null) }))
+                    out.put("writers", JSONArray(objects(credits?.optJSONArray("crew")).filter { it.optString("department") == "Writing" }
+                        .sortedByDescending { c -> objects(c.optJSONArray("jobs")).sumOf { it.optInt("episode_count") } }
+                        .distinctBy { it.optInt("id") }.take(4).map { person(it, null) }))
+                } else {
+                    val c = tmdb("movie/$id/credits", "language" to cfg.catalogLanguage)
+                    out.put("cast", JSONArray(objects(c.optJSONArray("cast")).sortedBy { it.optInt("order") }.take(20).map { person(it, it.str("character")) }))
+                    val crew = objects(c.optJSONArray("crew"))
+                    out.put("directors", JSONArray(crew.filter { it.optString("job") == "Director" }.distinctBy { it.optInt("id") }.take(4).map { person(it, null) }))
+                    out.put("writers", JSONArray(crew.filter { it.optString("department") == "Writing" }.distinctBy { it.optInt("id") }.take(4)
+                        .map { person(it, it.str("job")) }))
+                }
+                out
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * A person's page: photo, short biography (English when there is none in the interface language), and their
+     * best-known films and series as catalog items (IMDb ids, same origin filter as Discover). Talk shows, news and
+     * appearances as themselves are left out.
+     */
+    fun person(personId: Int): JSONObject = client.cached("tmdb-person:${cfg.catalogLanguage}:$personId", 86_400_000) {
+        val p = tmdb("person/$personId", "append_to_response" to "combined_credits", "language" to cfg.catalogLanguage)
+        val bio = p.str("biography") ?: runCatching { tmdb("person/$personId", "language" to "en-US").str("biography") }.getOrNull()
+        val credits = p.optJSONObject("combined_credits")
+        val rows = objects(credits?.optJSONArray("cast")) + objects(credits?.optJSONArray("crew")).filter { it.optString("job") in setOf("Director", "Creator") }
+        fun pick(media: String): JSONArray {
+            val chosen = rows.filter { r ->
+                r.optString("media_type") == media && !Regex("(?i)^(self|himself|herself|themselves|narrator)\\b").containsMatchIn(r.optString("character")) &&
+                    (0 until (r.optJSONArray("genre_ids")?.length() ?: 0)).none { r.optJSONArray("genre_ids")!!.optInt(it) in setOf(10763, 10767) }
+            }.distinctBy { it.optInt("id") }.sortedByDescending { it.optDouble("vote_count", 0.0) * 0.01 + it.optDouble("popularity", 0.0) }
+            return JSONArray(withImdbIds(if (media == "tv") "series" else "movie", JSONArray(chosen.take(30))))
+        }
+        JSONObject().put("id", personId).put("name", p.optString("name"))
+            .put("photo", image(p.str("profile_path"), "h632") ?: JSONObject.NULL)
+            .put("bio", bio ?: JSONObject.NULL).put("born", p.str("birthday") ?: JSONObject.NULL).put("died", p.str("deathday") ?: JSONObject.NULL)
+            .put("place", p.str("place_of_birth") ?: JSONObject.NULL).put("knownFor", p.str("known_for_department") ?: JSONObject.NULL)
+            .put("movies", pick("movie")).put("series", pick("tv"))
+    }
+
     private fun image(path: String?, size: String): String? =
         path?.takeIf { it.startsWith("/") }?.let { "https://image.tmdb.org/t/p/$size$it" }
 

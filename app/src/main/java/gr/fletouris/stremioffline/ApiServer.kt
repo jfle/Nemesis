@@ -139,6 +139,10 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
             }
             Regex("^/api/title/(movie|series)/(tt\\d+)$").find(p)?.let { return json(Core.browse.title(it.groupValues[1], it.groupValues[2])) }
+            Regex("^/api/person/(\\d{1,10})$").find(p)?.let {
+                if (Core.cfg.tmdbKey == null) throw ApiError(400, "Add your TMDB API key in Account & sources to see cast pages.")
+                return json(Core.client.metadata.person(it.groupValues[1].toInt()))
+            }
             Regex("^/api/prefetch/(movie|series)/([\\w:]+)$").find(p)?.let { m -> Core.history.refreshSoon(); Thread { runCatching { Core.browse.streamsCached(m.groupValues[1], m.groupValues[2], true, true) } }.start(); return json(JSONObject()) }
         Regex("^/api/streams/(movie|series)/([\\w:]+)$").find(p)?.let { return json(Core.browse.streamsCached(it.groupValues[1], it.groupValues[2], s.parameters["online"] != null, s.parameters["fast"] != null)) }
             Regex("^/art/(tt\\d+)/(poster|background)\\.jpg$").find(p)?.let {

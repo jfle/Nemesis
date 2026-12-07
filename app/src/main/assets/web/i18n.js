@@ -394,3 +394,15 @@ Object.assign(I18N.el, {
   SHEET_DOWNLOAD_NEXT: 'Λήψη των επόμενων {{n}} που δεν προβλήθηκαν', SHEET_DOWNLOAD_ALL: 'Λήψη και των {{n}} που δεν προβλήθηκαν', SHEET_ONE_BY_ONE: 'Λήψη ένα-ένα',
   SHEET_DISMISS: 'Αφαίρεση από τη Συνέχιση παρακολούθησης', SHEET_DETAILS_DESC: 'Ηθοποιοί, συντελεστές και όλες οι επιλογές', SEARCH_RESULTS: 'Αποτελέσματα ({{n}})',
 });
+
+// Cast and crew pages.
+Object.assign(I18N.en, {
+  STARRING: 'Starring', CREATORS: 'Created by', N_EPISODES: '{{n}} episodes', BORN: 'Born', DIED: 'Died', READ_MORE: 'Read more', READ_LESS: 'Show less',
+  MOVIES: 'Movies', SERIES: 'Series', NO_TITLES: 'No other titles found.',
+  KNOWN_FOR_ACTING: 'Actor', KNOWN_FOR_DIRECTING: 'Director', KNOWN_FOR_WRITING: 'Writer', KNOWN_FOR_PRODUCTION: 'Producer',
+});
+Object.assign(I18N.el, {
+  STARRING: 'Πρωταγωνιστούν', CREATORS: 'Δημιουργία', N_EPISODES: '{{n}} επεισόδια', BORN: 'Γέννηση', DIED: 'Θάνατος', READ_MORE: 'Περισσότερα', READ_LESS: 'Λιγότερα',
+  MOVIES: 'Ταινίες', SERIES: 'Σειρές', NO_TITLES: 'Δεν βρέθηκαν άλλοι τίτλοι.',
+  KNOWN_FOR_ACTING: 'Ηθοποιός', KNOWN_FOR_DIRECTING: 'Σκηνοθέτης', KNOWN_FOR_WRITING: 'Σεναριογράφος', KNOWN_FOR_PRODUCTION: 'Παραγωγός',
+});
