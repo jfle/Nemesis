@@ -27,7 +27,7 @@ object AiKinds {
         "xaisignin" to Kind("Grok plan (sign in)", "xaisignin", "https://api.x.ai/v1", "grok-4.20-0309-non-reasoning", ""),
         "xai" to Kind("xAI (Grok)", "openai", "https://api.x.ai/v1", "grok-4.20-0309-non-reasoning", "https://console.x.ai"),
         "openrouter" to Kind("OpenRouter", "openai", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash", "https://openrouter.ai/keys"),
-        "deepseek" to Kind("DeepSeek", "openai", "https://api.deepseek.com/v1", "deepseek-chat", "https://platform.deepseek.com/api_keys"),
+        "deepseek" to Kind("DeepSeek", "openai", "https://api.deepseek.com/v1", "deepseek-flash", "https://platform.deepseek.com/api_keys"),
         "mistral" to Kind("Mistral AI", "openai", "https://api.mistral.ai/v1", "mistral-small-latest", "https://console.mistral.ai/api-keys"),
         "groq" to Kind("Groq", "openai", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "https://console.groq.com/keys"),
         "together" to Kind("Together AI", "openai", "https://api.together.xyz/v1", "meta-llama/Llama-3.3-70B-Instruct-Turbo", "https://api.together.ai/settings/api-keys"),
