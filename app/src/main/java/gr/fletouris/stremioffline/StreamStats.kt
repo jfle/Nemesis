@@ -19,7 +19,7 @@ object StreamStats {
     private fun keys(c: JSONObject): List<String> {
         val out = mutableListOf<String>()
         c.str("sourceManifest")?.let { out += "addon:" + OnlinePlayback.sourceKey(it) }
-        val rel = Release.parse(listOfNotNull(c.str("filename"), c.str("label")).joinToString(" "))
+        val rel = Release.parse(listOfNotNull(c.str("filename"), c.str("label")).joinToString(" "), groupFrom = c.str("filename"))
         rel.group?.takeIf { it.isNotBlank() }?.let { out += "group:" + it.lowercase() }
         return out
     }

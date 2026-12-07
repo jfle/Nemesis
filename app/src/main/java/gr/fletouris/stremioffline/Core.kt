@@ -30,6 +30,16 @@ object Core {
     private var server: ApiServer? = null
     @Volatile private var ready = false
 
+    /** Loads Silero VAD (pure Kotlin) and proves it runs; the energy speech detector stays in use if it can't. */
+    private fun loadSilero() {
+        runCatching {
+            val vad = SileroVad(app.assets.open("silero_vad.bin").use { it.readBytes() })
+            vad.probabilities(FloatArray(SileroVad.RATE)) // one second of silence: proves it works here
+            AudioSpeech.silero = vad
+            android.util.Log.i("StremiSync", "Silero VAD ready")
+        }.onFailure { android.util.Log.w("StremiSync", "Silero VAD unavailable: $it") }
+    }
+
     @Synchronized fun init(ctx: Context) {
         if (ready) return
         app = ctx.applicationContext
@@ -59,6 +69,8 @@ object Core {
         browse.history = history
         intros = IntroSkip(data, client, library)
         dl.onDownloaded = { id -> intros.analyze(id) }
+        // Silero VAD for timing subtitles against the speech (falls back to the energy detector when it can't load)
+        Thread { loadSilero() }.apply { name = "vad-load"; priority = Thread.MIN_PRIORITY }.start()
         ready = true
         ConfigReplication.start()
         // 3.0.1: every download is (re)synced once by the current engine — audio-based, split-aware

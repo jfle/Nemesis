@@ -19,25 +19,42 @@ import kotlin.math.min
  */
 object AudioSpeech {
     private const val HOP_MS = 20
+    private const val CACHE_VERSION = 4 // 4: Silero VAD
     private const val WINDOW_MS = 180_000L
     private val SPOTS = doubleArrayOf(0.06, 0.20, 0.34, 0.50, 0.66, 0.82)
 
-    /** Speech spans found in one decoded stretch of the audio (absolute times in ms). */
-    class Win(val start: Long, val end: Long, val spans: List<Cue>)
+    /** Speech spans found in one decoded stretch of the audio (absolute times in ms); [neural] = found by Silero VAD. */
+    class Win(val start: Long, val end: Long, val spans: List<Cue>, val neural: Boolean = false)
+
+    /**
+     * Silero VAD, loaded once from the app's assets (null until loaded, or when ONNX Runtime can't run here — the
+     * band-pass energy detector below is then used, as before).
+     */
+    @Volatile var silero: SileroVad? = null
+
+    /** Speech spans from Silero probabilities, or null when they look unusable (too few spans for a stretch of audio). */
+    internal fun neuralSpans(probs: FloatArray, originMs: Long, fromMs: Long, toMs: Long): List<Cue>? {
+        val spans = SileroVad.spans(probs, originMs).mapNotNull { c ->
+            val s = max(c.start, fromMs); val e = min(c.end, toMs)
+            if (e - s >= 120) Cue(s, e, "") else null
+        }
+        val minutes = (toMs - fromMs) / 60_000.0
+        return spans.takeIf { it.size >= 8 && it.size >= minutes * 1.5 }
+    }
 
     fun cached(video: File): List<Win>? = runCatching {
         val f = File(video.parentFile, video.nameWithoutExtension + ".speech.json")
         val j = U.readJson(f) ?: return null
-        if (j.optLong("size") != video.length() || j.optInt("v") != 3) return null
+        if (j.optLong("size") != video.length() || j.optInt("v") != CACHE_VERSION) return null
         val a = j.getJSONArray("windows")
         (0 until a.length()).map { i -> val w = a.getJSONObject(i); val sp = w.getJSONArray("spans")
-            Win(w.getLong("s"), w.getLong("e"), (0 until sp.length()).map { val p = sp.getJSONArray(it); Cue(p.getLong(0), p.getLong(1), "") }) }
+            Win(w.getLong("s"), w.getLong("e"), (0 until sp.length()).map { val p = sp.getJSONArray(it); Cue(p.getLong(0), p.getLong(1), "") }, w.optBoolean("n")) }
     }.getOrNull()
 
     private fun store(video: File, wins: List<Win>) = runCatching {
         val a = JSONArray()
-        wins.forEach { w -> val sp = JSONArray(); w.spans.forEach { sp.put(JSONArray().put(it.start).put(it.end)) }; a.put(JSONObject().put("s", w.start).put("e", w.end).put("spans", sp)) }
-        U.writeAtomic(File(video.parentFile, video.nameWithoutExtension + ".speech.json"), JSONObject().put("v", 3).put("size", video.length()).put("windows", a).toString())
+        wins.forEach { w -> val sp = JSONArray(); w.spans.forEach { sp.put(JSONArray().put(it.start).put(it.end)) }; a.put(JSONObject().put("s", w.start).put("e", w.end).put("n", w.neural).put("spans", sp)) }
+        U.writeAtomic(File(video.parentFile, video.nameWithoutExtension + ".speech.json"), JSONObject().put("v", CACHE_VERSION).put("size", video.length()).put("windows", a).toString())
     }
 
     /** Speech spans per audio window, or null when the video's audio can't be decoded on this device. */
@@ -72,10 +89,10 @@ object AudioSpeech {
             for (t in tracks) {
                 val fmt = ex.getTrackFormat(t)
                 val began = System.currentTimeMillis()
-                val spans = withDecoder(ex, t, fmt) { decodeWindow(ex, it, fromMs, fromMs + lengthMs, deadline) }
+                val win = withDecoder(ex, t, fmt) { decodeWindow(ex, it, fromMs, fromMs + lengthMs, deadline) }
                     ?: continue
-                android.util.Log.i("StremiSync", "listened track $t from ${fromMs / 1000}s for ${lengthMs / 1000}s: ${spans.size} speech spans in ${System.currentTimeMillis() - began} ms")
-                if (spans.size >= 8) return Win(fromMs, fromMs + lengthMs, spans)
+                android.util.Log.i("StremiSync", "listened track $t from ${fromMs / 1000}s for ${lengthMs / 1000}s: ${win.spans.size} speech spans (${if (win.neural) "Silero" else "energy"}) in ${System.currentTimeMillis() - began} ms")
+                if (win.spans.size >= 8) return win
             }
             return null
         } catch (e: Exception) { android.util.Log.w("StremiSync", "listen failed: $e"); return null } finally { ex.release() }
@@ -88,7 +105,7 @@ object AudioSpeech {
             if (full || durMs <= 4 * WINDOW_MS) listOf(0L to durMs)
             else SPOTS.map { val s = (durMs * it).toLong(); s to min(durMs, s + WINDOW_MS) }
         return withDecoder(ex, track, fmt) { codec ->
-            windows.map { (start, end) -> Win(start, end, decodeWindow(ex, codec, start, end)) }
+            windows.map { (start, end) -> decodeWindow(ex, codec, start, end, full = true) }
         }
     }
 
@@ -116,7 +133,8 @@ object AudioSpeech {
         }
     }
 
-    private fun decodeWindow(ex: MediaExtractor, codec: MediaCodec, startMs: Long, endMs: Long, deadline: Long = Long.MAX_VALUE): List<Cue> {
+    private fun decodeWindow(ex: MediaExtractor, codec: MediaCodec, startMs: Long, endMs: Long, deadline: Long = Long.MAX_VALUE,
+                             full: Boolean = false): Win {
         ex.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         codec.flush()
         val frames = ((endMs - startMs) / HOP_MS + 2).toInt()
@@ -126,6 +144,11 @@ object AudioSpeech {
         var inDone = false; var done = false; var idle = 0
         // band-pass 300–3400 Hz (one-pole high-pass + low-pass) so bass, explosions and hiss count less than voices
         var hpY = 0f; var xPrev = 0f; var lpY = 0f
+        // Silero VAD on the same samples (resampled to 16 kHz inside the stream); times come from the first decoded sample
+        val model = silero
+        var vad: SileroVad.Stream? = null
+        var vadOrigin = 0L; var vadFailed = model == null
+        val began = System.currentTimeMillis()
         while (!done && idle < 400 && System.currentTimeMillis() < deadline) {
             if (!inDone) {
                 val ii = codec.dequeueInputBuffer(5000)
@@ -147,6 +170,12 @@ object AudioSpeech {
                         val bytesPer = if (enc == 4) 4 else 2
                         val n = info.size / (bytesPer * channels)
                         val t0 = info.presentationTimeUs / 1000.0
+                        if (!vadFailed) runCatching {
+                            if (vad == null) { vad = model!!.stream(rate, parallel = full); vadOrigin = t0.toLong() }
+                            // a jump in the decoded timeline (rare): fill it with silence so later times stay right
+                            val expected = vadOrigin + vad!!.consumed * 1000 / SileroVad.RATE
+                            if (t0 - expected > 40) vad!!.silence((t0 - expected).toLong())
+                        }.onFailure { vadFailed = true }
                         val hpA = 1.0f - (2 * Math.PI * 300 / rate).toFloat()
                         val lpB = (2 * Math.PI * 3400 / rate).toFloat().coerceAtMost(1f)
                         for (k in 0 until n) {
@@ -158,6 +187,7 @@ object AudioSpeech {
                             val t = t0 + k * 1000.0 / rate
                             val fi = ((t - startMs) / HOP_MS).toInt()
                             if (fi in 0 until frames) { sumSq[fi] += (lpY * lpY).toDouble(); fullSq[fi] += (x * x).toDouble(); cnt[fi]++ }
+                            if (!vadFailed) try { vad!!.push(x) } catch (e: Exception) { vadFailed = true }
                         }
                     }
                     codec.releaseOutputBuffer(oi, false)
@@ -171,7 +201,11 @@ object AudioSpeech {
                 else -> idle++
             }
         }
-        return detect(sumSq, cnt, startMs, fullSq)
+        val energy = detect(sumSq, cnt, startMs, fullSq)
+        val neural = if (vadFailed) null else runCatching { neuralSpans(vad!!.finish(), vadOrigin, startMs, endMs) }
+            .onFailure { android.util.Log.w("StremiSync", "Silero VAD failed: $it") }.getOrNull()
+        android.util.Log.i("StremiSync", "speech ${startMs / 1000}-${endMs / 1000}s: energy ${energy.size}, Silero ${neural?.size ?: "-"} spans, ${System.currentTimeMillis() - began} ms")
+        return if (neural != null) Win(startMs, endMs, neural, true) else Win(startMs, endMs, energy)
     }
 
     /**

@@ -278,7 +278,7 @@ class SubSyncer(private val cfg: Config, private val subs: Subtitles, private va
     }
 
     companion object {
-        const val ENGINE = 3
+        const val ENGINE = 4 // 4: speech found with Silero VAD
         /** Short label for the UI/player: "Synced to video", "Auto-synced −2.1 s", … */
         fun badge(o: JSONObject?): String? {
             o ?: return null

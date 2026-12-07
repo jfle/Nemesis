@@ -87,6 +87,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Playing.started()
         super.onCreate(savedInstanceState)
         Core.init(this)
         id = intent.getStringExtra("id").orEmpty()
@@ -592,6 +593,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        Playing.stopped()
         subSync.close()
         onlinePlayback.close()
         handler.removeCallbacks(ticker)

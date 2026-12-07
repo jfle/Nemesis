@@ -25,21 +25,32 @@ class SpeechTap : BaseAudioProcessor() {
     private var rate = 48000; private var channels = 2; private var float = false
     private var hpY = 0f; private var xPrev = 0f; private var lpY = 0f
     private var n = 0L; private var started = false
+    // the same sound at 16 kHz mono for Silero VAD (run in result(), off the audio thread)
+    private var resampler: SileroVad.Resampler? = null
+    private var pcm = FloatArray(0); private var pcmCount = 0
+    private val rsOut = FloatArray(8)
 
     @Synchronized fun begin(ms: Long) {
         val frames = (ms / hop + 50).toInt()
         sumSq = DoubleArray(frames); cnt = IntArray(frames)
         collected = 0; aborted = false; n = 0; started = false; hpY = 0f; xPrev = 0f; lpY = 0f
+        pcm = if (AudioSpeech.silero != null) FloatArray(((ms + 2000) * SileroVad.RATE / 1000).toInt()) else FloatArray(0)
+        pcmCount = 0; resampler = null
         wanted = ms
     }
     @Synchronized fun cancel() { wanted = 0 }
     val active get() = wanted > 0 && collected < wanted
     val finished get() = wanted > 0 && collected >= wanted
 
-    /** Speech spans collected so far, or null when nothing usable was heard. */
+    /** Speech spans collected so far, or null when nothing usable was heard. Runs Silero VAD: call off the UI thread. */
     @Synchronized fun result(): AudioSpeech.Win? {
         if (collected < 20_000) return null
         val end = startMs + collected
+        val model = AudioSpeech.silero
+        if (model != null && pcmCount > SileroVad.RATE * 20) runCatching {
+            val probs = model.probabilities(pcm.copyOf(pcmCount))
+            AudioSpeech.neuralSpans(probs, startMs, startMs, end)?.let { return AudioSpeech.Win(startMs, end, it, true) }
+        }.onFailure { android.util.Log.w("StremiSync", "Silero VAD failed: $it") }
         val spans = AudioSpeech.detect(sumSq.copyOf((collected / hop).toInt() + 1), cnt.copyOf((collected / hop).toInt() + 1), startMs)
         return if (spans.size >= 8) AudioSpeech.Win(startMs, end, spans) else null
     }
@@ -77,6 +88,11 @@ class SpeechTap : BaseAudioProcessor() {
             lpY += lpB * (hpY - lpY)
             val fi = ((n + k) * 1000 / rate / hop).toInt()
             if (fi in sumSq.indices) { sumSq[fi] += (lpY * lpY).toDouble(); cnt[fi]++ }
+            if (pcm.isNotEmpty()) {
+                val rs = resampler ?: SileroVad.Resampler(rate, SileroVad.RATE).also { resampler = it }
+                val m = rs.process(x, rsOut)
+                for (j in 0 until m) if (pcmCount < pcm.size) pcm[pcmCount++] = rsOut[j]
+            }
         }
         n += frames
         collected = n * 1000 / rate

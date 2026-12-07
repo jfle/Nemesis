@@ -33,7 +33,30 @@ data class Release(
             Regex("\\bimax\\b", RegexOption.IGNORE_CASE) to "imax",
         )
 
-        fun parse(name: String?): Release {
+        /** Trackers and re-uploaders that tack their tag onto the real group ("-GalaxyRG[TGx]", "-galaxyrgtgx"). */
+        private val TRACKER_TAGS = listOf("tgx", "rarbg", "eztvre", "eztvx", "eztv", "ettv", "ethd", "rartv", "ytsmx", "ytsag", "yts")
+
+        /** Lower-case group without tracker tags, so "GalaxyRG", "galaxyrgtgx" and "GalaxyRG[TGx]" are the same group. */
+        fun normGroup(g: String?): String? {
+            var x = g?.lowercase()?.replace(Regex("\\[[^\\]]*\\]|[^a-z0-9]"), "")?.takeIf { it.length >= 2 } ?: return null
+            for (t in TRACKER_TAGS) if (x.endsWith(t) && x.length - t.length >= 2) { x = x.dropLast(t.length); break }
+            return x.takeIf { !Regex("^(dl|rip|hd|sd|cd\\d|web|eng|gr|ell|el|srt|sub)$").matches(it) }
+        }
+
+        /**
+         * A subtitle listed by OpenSubtitles: its release and file names, plus the `releaseGroup` field it reports
+         * (more reliable than reading the group out of a file name like "Show - 1x01 - Pilot").
+         */
+        fun parseSubtitle(release: String?, file: String?, group: String? = null): Release {
+            val r = parse(listOf(release.orEmpty(), file.orEmpty()).filter(String::isNotBlank).joinToString(" "), groupFrom = file)
+            return normGroup(group)?.let { r.copy(group = it) } ?: r
+        }
+
+        /**
+         * [name] is everything known about the release (file name and the add-on's description); the group is read
+         * from the end of [groupFrom] — the file name — when given, since a description rarely ends with it.
+         */
+        fun parse(name: String?, groupFrom: String? = null): Release {
             val raw = name.orEmpty()
             val n = raw.replace(Regex("\\.(srt|sub|ass|ssa|vtt|txt|mkv|mp4|avi|m4v|ts|webm)$", RegexOption.IGNORE_CASE), "").replace(Regex("[._]+"), " ")
             val l = n.lowercase()
@@ -51,15 +74,25 @@ data class Release(
             val edition = EDITIONS.firstOrNull { it.first.containsMatchIn(n) }?.second
             val res = Regex("\\b(2160|1080|720|576|480)[pi]\\b").find(l)?.groupValues?.get(1)?.let { "${it}p" }
                 ?: if (Regex("\\b4k\\b|\\buhd\\b").containsMatchIn(l)) "2160p" else null
-            val clean = raw.replace(Regex("\\.(srt|sub|ass|ssa|vtt|txt|mkv|mp4|avi|m4v)$", RegexOption.IGNORE_CASE), "").replace(Regex("\\.(hi|sdh|eng?|english|forced|el|ell|gre|greek)$", RegexOption.IGNORE_CASE), "")
-            val group = Regex("-\\s?([A-Za-z0-9]{2,20})(?:\\s?\\[[^\\]]*\\])?\\s*$").find(clean)?.groupValues?.get(1)?.lowercase()
-                ?.takeIf { !Regex("^(dl|rip|hd|sd|cd\\d|web)$").matches(it) }
+            val group = groupOf(groupFrom?.takeIf(String::isNotBlank) ?: raw)
             return Release(source, webKind, group, services, edition, res)
+        }
+
+        /** "-GROUP" at the end of a release or file name; a dash with spaces around it ("Show - Pilot") is not a group. */
+        private fun groupOf(name: String): String? {
+            var clean = name.trim().replace(Regex("\\.(srt|sub|ass|ssa|vtt|txt|mkv|mp4|avi|m4v|ts|webm)$", RegexOption.IGNORE_CASE), "")
+            repeat(2) { clean = clean.replace(Regex("[._ ](hi|sdh|cc|eng?|english|forced|el|ell|gr|gre|greek)$", RegexOption.IGNORE_CASE), "") }
+            val g = Regex("(?<=[A-Za-z0-9\\])])-([A-Za-z0-9]{2,24})(?:\\s?\\[[^\\]]*\\])?\\s*$").find(clean)?.groupValues?.get(1)
+            return normGroup(g)
         }
     }
 }
 
 object ReleaseMatch {
+    /** Same release group, allowing for a tracker tag on one side ("galaxyrg" ↔ "galaxyrgtgx" after normalising). */
+    fun sameGroup(a: String?, b: String?): Boolean =
+        a != null && b != null && (a == b || (minOf(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a))))
+
     /** How the source family lines up for timing: same master (WEB↔BluRay share timing far more often than not). */
     private fun family(s: String?) = when (s) { "remux", "bluray" -> "disc"; "web" -> "web"; else -> s }
 
@@ -70,7 +103,7 @@ object ReleaseMatch {
     fun score(stream: Release, sub: Release, subFps: Double? = null, hash: Boolean = false): Int {
         var s = 0
         if (hash) s += 100
-        if (stream.group != null && stream.group == sub.group) s += 40
+        if (sameGroup(stream.group, sub.group)) s += 40
         if (stream.source != null && sub.source != null) {
             s += when {
                 stream.source == sub.source -> 15
@@ -152,7 +185,7 @@ object StreamRank {
 
     fun score(i: Input, caps: DeviceCaps, quality: String, compatible: Boolean): Scored {
         val why = ArrayList<String>()
-        val rel = Release.parse(listOfNotNull(i.filename, i.label).joinToString(" "))
+        val rel = Release.parse(listOfNotNull(i.filename, i.label).joinToString(" "), groupFrom = i.filename)
         val target = LADDER.indexOf(if (quality == "auto") autoRes(caps, i.isMovie, i.budget) else quality).let { if (it < 0) 2 else it }
         val r = i.res?.let { LADDER.indexOf(it) } ?: -1
         var s = when { r == -1 -> 40.0; r == target -> 100.0; r > target -> 70.0 - (r - target) * 12; else -> 62.0 - (target - r) * 15 }
@@ -200,8 +233,8 @@ object StreamRank {
         return if (budget >= typical4k) best else "1080p"
     }
 
-    /** Best match of [subs] (release name, fps, hash flag) for a stream release. */
-    fun bestMatch(stream: Release, subs: List<Triple<String, Double?, Boolean>>): Int? =
-        subs.maxOfOrNull { (name, fps, hash) -> ReleaseMatch.score(stream, Release.parse(name), fps, hash) }
+    /** Best match of [subs] (subtitle release, fps, hash flag) for a stream release. */
+    fun bestMatch(stream: Release, subs: List<Triple<Release, Double?, Boolean>>): Int? =
+        subs.maxOfOrNull { (release, fps, hash) -> ReleaseMatch.score(stream, release, fps, hash) }
 }
 

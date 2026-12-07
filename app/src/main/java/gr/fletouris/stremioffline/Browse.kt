@@ -473,7 +473,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         catThread.join(if (fast && online) 1_500L else 15_000L)
         val wanted = cfg.subtitleLangs.toSet()
         fun subList(pred: (String) -> Boolean) = (catalog[0] ?: emptyList()).filter { pred(U.normLang(it.optString("lang"))) }.map {
-            Triple(listOf(it.optString("movieReleaseName"), it.optString("subtitleFileName")).filter { n -> n.isNotBlank() }.joinToString(" "),
+            Triple(Release.parseSubtitle(it.optString("movieReleaseName"), it.optString("subtitleFileName"), it.optString("releaseGroup")),
                 it.optInt("fpsMilli", 0).takeIf { f -> f > 0 }?.let { f -> f / 1000.0 }, it.optString("m") == "h")
         }
         val wantedSubs = subList { it in wanted }
@@ -506,7 +506,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 }
                 val audioRank = AudioLanguages.rank(audio, allowed)
                 val filename = hints?.str("filename")
-                val stremRel = Release.parse(listOfNotNull(filename, label).joinToString(" "))
+                val stremRel = Release.parse(listOfNotNull(filename, label).joinToString(" "), groupFrom = filename)
                 val ranked = StreamRank.score(StreamRank.Input(label, filename, tok, res, size, i,
                     wantedSubMatch = if (wantedSubs.isEmpty()) null else StreamRank.bestMatch(stremRel, wantedSubs),
                     englishSubMatch = if (englishSubs.isEmpty()) null else StreamRank.bestMatch(stremRel, englishSubs),

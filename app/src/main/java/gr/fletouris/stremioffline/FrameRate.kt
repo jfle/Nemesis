@@ -11,23 +11,25 @@ import kotlin.math.abs
  * so pans don't judder. The system restores the normal mode when the player closes.
  */
 internal object FrameRate {
-    fun match(activity: Activity, fps: Float) {
+    /** Switches the display to a refresh rate that fits [fps]; returns true when a switch was requested. */
+    fun match(activity: Activity, fps: Float): Boolean {
         android.util.Log.i("StremiFrameRate", "video reports $fps fps (matching ${if (Core.cfg.matchFrameRate) "on" else "off"})")
-        if (!Core.cfg.matchFrameRate || fps.isNaN() || fps < 10f || fps > 121f) return
-        if (activity.isFinishing || activity.isDestroyed) return
+        if (!Core.cfg.matchFrameRate || fps.isNaN() || fps < 10f || fps > 121f) return false
+        if (activity.isFinishing || activity.isDestroyed) return false
         val display = (if (Build.VERSION.SDK_INT >= 30) activity.display else null)
-            ?: @Suppress("DEPRECATION") activity.windowManager.defaultDisplay ?: return
+            ?: @Suppress("DEPRECATION") activity.windowManager.defaultDisplay ?: return false
         val current = display.mode
         val sameSize = display.supportedModes.filter {
             it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
         }
-        val best = pick(sameSize, fps) ?: return
+        val best = pick(sameSize, fps) ?: return false
         val attrs = activity.window.attributes
-        if (best.modeId == current.modeId && attrs.preferredDisplayModeId in setOf(0, best.modeId)) return
-        if (attrs.preferredDisplayModeId == best.modeId) return
+        if (best.modeId == current.modeId && attrs.preferredDisplayModeId in setOf(0, best.modeId)) return false
+        if (attrs.preferredDisplayModeId == best.modeId) return false
         attrs.preferredDisplayModeId = best.modeId
         activity.window.attributes = attrs
         android.util.Log.i("StremiFrameRate", "video %.3f fps → display mode %d (%.3f Hz)".format(fps, best.modeId, best.refreshRate))
+        return true
     }
 
     /**

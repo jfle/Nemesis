@@ -124,6 +124,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Playing.started()
         super.onCreate(savedInstanceState)
         Core.init(this)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -701,22 +702,32 @@ class PlayerActivity : AppCompatActivity() {
                     speechTap.unsupported -> { if (!auto) Toast.makeText(this@PlayerActivity, el("This audio format can't be listened to"), Toast.LENGTH_LONG).show(); listening = null }
                     speechTap.finished -> {
                         listening = null
-                        val win = speechTap.result()
-                        val m = win?.let { AudioSpeech.matchWindow(cues, it) }
-                        android.util.Log.i("StremiSync", "engine=media3 auto=$auto cues=${cues.size} heard=${win?.spans?.size} match=${m?.first}/${m?.second}")
-                        if (m == null) { if (!auto) Toast.makeText(this@PlayerActivity, el("Couldn't match the subtitle to the speech. Try again in a talkative scene."), Toast.LENGTH_LONG).show() }
-                        else {
-                            autoDone = true; val shift = -m.first + 400  // the audio sink runs ~0.4 s ahead of what is heard (calibrated on an in-sync title)
-                            if (Math.abs(shift) < 300) { subOffset = 0; Toast.makeText(this@PlayerActivity, el("Subtitles are already in time"), Toast.LENGTH_LONG).show() }
-                            else { subOffset = shift; Toast.makeText(this@PlayerActivity, el("Subtitles shifted ") + "%+.1f s".format(shift / 1000.0).replace("-", "−"), Toast.LENGTH_LONG).show() }
-                            shownKey = "-"; renderCues(); savePref()
-                        }
+                        // Silero VAD takes a moment on a TV box: work it out off the UI thread
+                        val subtitle = cues
+                        Thread {
+                            val win = speechTap.result()
+                            val m = win?.let { AudioSpeech.matchWindow(subtitle, it) }
+                            runOnUiThread { if (!isFinishing && !isDestroyed && cues === subtitle) applyListened(win, m, auto) }
+                        }.apply { name = "subtitle-listen"; priority = Thread.MIN_PRIORITY }.start()
                     }
                     else -> handler.postDelayed(this, 1000)
                 }
             }
         }
         listening = check; handler.postDelayed(check, 1000)
+    }
+
+    private fun applyListened(win: AudioSpeech.Win?, m: Pair<Long, Double>?, auto: Boolean) {
+                        android.util.Log.i("StremiSync", "engine=media3 auto=$auto cues=${cues.size} heard=${win?.spans?.size} neural=${win?.neural} match=${m?.first}/${m?.second}")
+                        if (m == null) { if (!auto) Toast.makeText(this@PlayerActivity, el("Couldn't match the subtitle to the speech. Try again in a talkative scene."), Toast.LENGTH_LONG).show() }
+                        else {
+                            // The audio sink runs ahead of what is heard: 0.4 s was calibrated on an in-sync title with the
+                            // energy detector, which itself reads speech ~0.14 s early; Silero has no such bias.
+                            autoDone = true; val shift = -m.first + (if (win?.neural == true) 260 else 400)
+                            if (Math.abs(shift) < 300) { subOffset = 0; Toast.makeText(this@PlayerActivity, el("Subtitles are already in time"), Toast.LENGTH_LONG).show() }
+                            else { subOffset = shift; Toast.makeText(this@PlayerActivity, el("Subtitles shifted ") + "%+.1f s".format(shift / 1000.0).replace("-", "−"), Toast.LENGTH_LONG).show() }
+                            shownKey = "-"; renderCues(); savePref()
+                        }
     }
 
     private fun playNext(ended: Boolean = false) {
@@ -808,5 +819,5 @@ class PlayerActivity : AppCompatActivity() {
         if (pos.toDouble() / dur > 0.92) return // finished → markWatched handles it
         Thread { runCatching { Core.history.reportPosition(cur, pos, dur) } }.start()
     }
-    override fun onDestroy() { handler.removeCallbacks(uiTick); handler.removeCallbacks(hideChrome); save(); release(); super.onDestroy() }
+    override fun onDestroy() { Playing.stopped(); handler.removeCallbacks(uiTick); handler.removeCallbacks(hideChrome); save(); release(); super.onDestroy() }
 }

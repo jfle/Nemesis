@@ -58,7 +58,8 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
             if (lang == "und") return null
             val fps = item.optInt("fpsMilli").takeIf { it > 0 }?.let { it / 1000.0 }
             val hashMatch = hashQuery && validHash != null && size > 0 && item.optString("m") == "h"
-            val score = if (streamMatch) 40 else ReleaseMatch.score(release, Release.parse(name), fps, hashMatch)
+            val subRelease = Release.parseSubtitle(item.optString("movieReleaseName"), subName, item.optString("releaseGroup"))
+            val score = if (streamMatch) 40 else ReleaseMatch.score(release, subRelease, fps, hashMatch)
             return Match(url, lang, name, fps, hashMatch, score, source)
         }
         val bundled = (0 until (attached?.length() ?: 0)).mapNotNull { attached?.optJSONObject(it) }

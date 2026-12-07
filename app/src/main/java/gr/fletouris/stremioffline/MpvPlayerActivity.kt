@@ -131,6 +131,7 @@ class MpvPlayerActivity : AppCompatActivity() {
             nextButton?.visibility = if (duration > 0 && ((duration - lastPosition) in 0..40_000 || introCtl.creditsStart().let { it > 0 && lastPosition >= it })) android.view.View.VISIBLE else android.view.View.GONE
             nextButton?.text = nextLabel(duration - lastPosition)
             if (loaded && !paused && android.os.SystemClock.elapsedRealtime() - savedAt >= 5000) save(false)
+            if (mpvReady && loaded && !paused && android.os.SystemClock.elapsedRealtime() - statsAt >= 20_000) logStats()
             handler.postDelayed(this, 500)
         }
     }
@@ -139,8 +140,35 @@ class MpvPlayerActivity : AppCompatActivity() {
     private fun timing(stage: String) = android.util.Log.i("StremiTiming", "mpv $stage ${android.os.SystemClock.elapsedRealtime() - createdAt} ms")
 
     private fun num(name: String): Double? = try { m.getPropertyDouble(name) } catch (_: Throwable) { null }
+    private fun str(name: String): String? = try { m.getPropertyString(name) } catch (_: Throwable) { null }
+
+    /**
+     * Smooth motion: with the display rate known, mpv times every frame to the display's vsync and resamples the
+     * audio by a hair (video-sync=display-resample) instead of letting the audio clock drift against the display,
+     * which repeats or skips a frame every few seconds. mpv falls back to audio sync by itself when the rates are
+     * too far apart (e.g. 23.976 fps on a 60 Hz screen with frame-rate matching off).
+     */
+    private fun syncToDisplay() {
+        if (destroyed || !mpvReady) return
+        val hz = runCatching { (if (android.os.Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay)?.mode?.refreshRate }.getOrNull() ?: return
+        if (hz < 20f) return
+        runCatching { m.setPropertyDouble("display-fps-override", hz.toDouble()) }
+            .recoverCatching { m.setPropertyDouble("override-display-fps", hz.toDouble()) }
+        runCatching { m.setPropertyString("video-sync", "display-resample") }
+        android.util.Log.i("StremiMpv", "display %.3f Hz → video-sync=%s".format(Locale.ROOT, hz, str("video-sync")))
+    }
+
+    /** Smoothness counters every 20 s in the log ("StremiMpv"): dropped, late and mistimed frames, sync mode, display rate. */
+    private var statsAt = 0L
+    private fun logStats() {
+        statsAt = android.os.SystemClock.elapsedRealtime()
+        android.util.Log.i("StremiMpv", "pos=${lastPosition / 1000}s drop=${str("frame-drop-count")} decdrop=${str("decoder-frame-drop-count")} " +
+            "delayed=${str("vo-delayed-frame-count")} mistimed=${str("mistimed-frame-count")} sync=${str("video-sync")} " +
+            "display-fps=${str("display-fps")} est=${str("estimated-display-fps")} vfps=${str("estimated-vf-fps")} avsync=${str("avsync")}")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Playing.started()
         super.onCreate(savedInstanceState)
         Core.init(this)
         id = intent.getStringExtra("id").orEmpty()
@@ -398,7 +426,9 @@ class MpvPlayerActivity : AppCompatActivity() {
         }
         local?.subs?.firstOrNull()?.file?.let(subSync::watch)
         applyPlayback()
-        (num("container-fps") ?: num("estimated-vf-fps"))?.let { FrameRate.match(this, it.toFloat()) }
+        val switching = (num("container-fps") ?: num("estimated-vf-fps"))?.let { FrameRate.match(this, it.toFloat()) } == true
+        // mpv can't see the TV's refresh rate on Android: tell it once the frame-rate switch has settled
+        handler.postDelayed({ syncToDisplay() }, if (switching) 1600 else 300); handler.postDelayed({ syncToDisplay() }, 5000)
         val audio = trackList().filter { it.type == "audio" }
         val allowed = AudioLanguages.allowed(Core.cfg.audioLanguage)
         val pick = allowed.firstNotNullOfOrNull { lang -> audio.firstOrNull { AudioLanguages.code(it.lang) == lang } }
@@ -709,6 +739,7 @@ class MpvPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        Playing.stopped()
         destroyed = true
         subSync.close()
         onlinePlayback.close()
