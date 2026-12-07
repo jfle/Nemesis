@@ -1,0 +1,55 @@
+package gr.fletouris.stremioffline
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+
+/** Uses production origin and original language. Dubbed audio and availability region are independent. */
+internal object ContentFilter {
+    private val excludedCountries = setOf(
+        "AF", "AM", "AZ", "BH", "BD", "BT", "BN", "KH", "CN", "GE", "HK", "IN", "ID", "IR", "IQ",
+        "IL", "JP", "JO", "KZ", "KW", "KG", "LA", "LB", "MO", "MY", "MV", "MN", "MM", "NP", "KP",
+        "OM", "PK", "PS", "PH", "QA", "SA", "SG", "KR", "LK", "SY", "TW", "TJ", "TH", "TL", "TR",
+        "TM", "AE", "UZ", "VN", "YE",
+    )
+    private val isoCountries = Locale.getISOCountries().toSet()
+    private val countryCodes = isoCountries.associateBy {
+        Locale.Builder().setRegion(it).build().getDisplayCountry(Locale.ENGLISH).lowercase(Locale.ROOT)
+    } + mapOf(
+        "korea" to "KR", "south korea" to "KR", "north korea" to "KP", "republic of korea" to "KR",
+        "democratic people's republic of korea" to "KP", "hong kong sar china" to "HK", "macau" to "MO",
+        "macau sar china" to "MO", "burma" to "MM", "vietnam" to "VN", "palestine" to "PS",
+        "turkiye" to "TR", "türkiye" to "TR", "soviet union" to "SU", "yugoslavia" to "YU",
+        "czechoslovakia" to "CS", "west germany" to "DE", "east germany" to "DE", "czech republic" to "CZ",
+        "uk" to "GB", "usa" to "US", "united states of america" to "US",
+    )
+    private val excludedLanguages = setOf(
+        "asm", "aze", "ben", "bod", "bur", "ceb", "dzo", "fas", "fil", "guj", "heb", "hin", "ind",
+        "jav", "jpn", "kan", "kas", "kat", "kaz", "khm", "kir", "kor", "kur", "lao", "mal", "mar", "mon",
+        "msa", "may", "mya", "nep", "ori", "pan", "per", "pus", "san", "sin", "snd", "tam", "tel",
+        "tgk", "tgl", "tha", "tib", "tur", "tuk", "uig", "urd", "uzb", "vie", "zho",
+    )
+
+    fun excluded(title: JSONObject): Boolean = title.optBoolean("adult") ||
+        countries(title).any { it in excludedCountries } ||
+        AudioLanguages.code(title.str("original_language")) in excludedLanguages ||
+        (values(title.optJSONArray("genres")) + values(title.optJSONArray("genre"))).any { genre ->
+            val name = (genre as? JSONObject)?.str("name") ?: genre as? String
+            name.equals("anime", ignoreCase = true) || name.equals("hentai", ignoreCase = true)
+        }
+
+    fun hasCountry(title: JSONObject): Boolean = countries(title).isNotEmpty()
+
+    private fun countries(title: JSONObject): Set<String> = (
+        title.optString("country").split(',', ';', '/') +
+            values(title.optJSONArray("origin_country")).filterIsInstance<String>() +
+            values(title.optJSONArray("production_countries")).filterIsInstance<JSONObject>()
+                .mapNotNull { it.str("iso_3166_1") }
+        ).mapNotNull { value ->
+        val name = value.trim()
+        countryCodes[name.lowercase(Locale.ROOT)] ?: name.uppercase(Locale.ROOT).takeIf { it in isoCountries }
+    }.toSet()
+
+    private fun values(array: JSONArray?): List<Any> =
+        (0 until (array?.length() ?: 0)).mapNotNull { array?.opt(it) }
+}

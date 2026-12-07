@@ -3,6 +3,8 @@ package gr.fletouris.stremioffline
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
+import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -12,14 +14,12 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     data class Catalog(
         val type: String, val id: String, val name: String, val options: List<String> = emptyList(),
         val required: Boolean = false, val service: String? = null, val filterLabel: String? = null,
-        val originalLanguage: String? = null,
+        val originalLanguage: String? = null, val description: String = "", val group: String = "",
     ) {
-        val usesProviderFilters: Boolean
-            get() = id == MINISERIES.id || originalLanguage != null
-
         fun json() = JSONObject().put("type", type).put("id", id).put("name", name)
             .put("options", JSONArray(options)).put("required", required)
             .put("service", service ?: JSONObject.NULL).put("filterLabel", filterLabel ?: JSONObject.NULL)
+            .put("description", description).put("group", group)
     }
 
     data class Page(val items: List<JSONObject>, val nextSkip: Int?)
@@ -40,6 +40,19 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             }
             minRating?.takeIf { it in 6..8 }?.let { add("vote_average.gte" to it.toString()) }
         }
+
+        fun matches(title: JSONObject): Boolean {
+            val year = U.yearOf(title).toIntOrNull()
+            val matchesYear = when {
+                years == "old" -> year != null && year < 1980
+                years.matches(Regex("y[0-9]{4}")) -> year == years.drop(1).toInt()
+                years in listOf("1980", "1990", "2000", "2010", "2020") ->
+                    year != null && year in years.toInt()..(years.toInt() + 9)
+                else -> true
+            }
+            val ratingFloor = minRating?.takeIf { it in 6..8 }
+            return matchesYear && (ratingFloor == null || title.optDouble("imdbRating") >= ratingFloor)
+        }
     }
 
     private data class Service(val id: String, val names: List<String>)
@@ -57,7 +70,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     )
     private val imdbPattern = Regex("tt\\d+")
     private val directTmdbPattern = Regex("tmdb:(\\d+)")
-    private val workers = Executors.newFixedThreadPool(6)
+    private val workers = Executors.newFixedThreadPool(12)
     private val miniseriesWorkers = Executors.newFixedThreadPool(8)
 
     private fun objects(value: JSONArray?): List<JSONObject> =
@@ -85,63 +98,91 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         }
     }
 
-    fun catalogs(): List<Catalog> {
-        val genres = runCatching {
+    fun rankedCatalog(type: String) = if (cfg.tmdbKey != null) {
+        Catalog(type, "tmdb.top_rated", "Top rated", description = "High audience ratings from established titles.")
+    } else {
+        RATED.copy(type = type)
+    }
+
+    fun catalogs(mediaType: String? = null): List<Catalog> {
+        val manifest = runCatching {
             client.cached("cinemeta-catalog-filters", 86_400_000) {
                 objects(client.getJson("$CINEMETA/manifest.json", 4_000).optJSONArray("catalogs"))
             }
         }.getOrDefault(emptyList()).associateBy { it.optString("type") to it.optString("id") }
-        val fallback = listOf("movie", "series").flatMap { type ->
-            listOf("top" to "Popular", "imdbRating" to "Top rated", "year" to "By year").map { (id, name) ->
-                val genre = objects(genres[type to id]?.optJSONArray("extra")).firstOrNull { it.optString("name") == "genre" }
-                val values = genre?.optJSONArray("options") ?: genres[type to id]?.optJSONArray("genres")
-                val options = (0 until (values?.length() ?: 0)).mapNotNull { values?.optString(it) }
-                    .filter { it.isNotBlank() }
-                val required = id == "year" || genre?.optBoolean("isRequired") == true
-                Catalog(type, id, name, if (options.isEmpty() && id == "year") {
-                    (java.time.Year.now().value downTo 1900).map(Int::toString)
-                } else options, required)
+        fun options(type: String, id: String): List<String> {
+            val extra = objects(manifest[type to id]?.optJSONArray("extra"))
+                .firstOrNull { it.optString("name") == "genre" }?.optJSONArray("options")
+            return (0 until (extra?.length() ?: 0)).mapNotNull { extra?.optString(it)?.takeIf(String::isNotBlank) }
+        }
+        return listOf("movie", "series").filter { mediaType == null || it == mediaType }.flatMap { type ->
+            val hasTmdb = cfg.tmdbKey != null
+            buildList {
+                add(POPULAR.copy(type = type))
+                if (hasTmdb) {
+                    add(Catalog(type, "tmdb.trending", "Trending this week", description = "Based on weekly activity on TMDB."))
+                    add(Catalog(type, "tmdb.recent", if (type == "movie") "New releases" else "New series",
+                        description = "Titles released in the past 120 days."))
+                }
+                add(rankedCatalog(type))
+                add(Catalog(type, "genre", "By genre",
+                    options(type, "top").ifEmpty { FALLBACK_GENRES }, required = true, filterLabel = "Genre"))
+                add(Catalog(type, "year", "By year",
+                    options(type, "year").ifEmpty { (LocalDate.now().year downTo 1960).map(Int::toString) },
+                    required = true, filterLabel = "Release year"))
+                if (hasTmdb) {
+                    add(Catalog(type, "tmdb.greek", "Greek", originalLanguage = "el",
+                        description = "Films and series originally made in Greek."))
+                    if (type == "series") add(MINISERIES)
+                    val region = Locale.Builder().setRegion(cfg.catalogRegion).build().getDisplayCountry(Locale.ENGLISH)
+                    for ((service, name) in availableServices(type)) {
+                        add(Catalog(type, "streaming.${service.id}", name, service = service.id,
+                            description = "Subscription availability in $region from JustWatch."))
+                    }
+                }
+                if (type == "series") {
+                    add(Catalog(type, "documentaries", "Documentaries", group = "factual"))
+                    add(Catalog(type, "reality", "Reality TV", group = "factual"))
+                    for (category in FactualCatalog.entries) {
+                        add(Catalog(type, category.id, category.label, description = category.description, group = "factual"))
+                    }
+                }
             }
         }
-        if (cfg.tmdbKey == null) return fallback
-        val native = listOf("movie", "series").flatMap { type ->
-            val platformRows = availableServices(type).map { (service, name) ->
-                Catalog(type, "streaming.${service.id}", name, service = service.id)
-            }
-            val charts = listOf(Catalog(type, "tmdb.trending", "TMDB Trending"),
-                Catalog(type, "tmdb.top", "TMDB Popular"), Catalog(type, "tmdb.top_rated", "TMDB Top Rated"))
-            platformRows + charts + listOfNotNull(Catalog(type, "tmdb.airing_today", "TMDB Airing Today").takeIf { type == "series" },
-                MINISERIES.takeIf { type == "series" })
-        }
-        return fallback + listOf(
-            Catalog("movie", "tmdb.greek", "Greek Movies", originalLanguage = "el"),
-            Catalog("series", "tmdb.greek", "Greek Series", originalLanguage = "el"),
-        ) + native
     }
 
     private fun availableServices(type: String): List<Pair<Service, String>> {
-        val region = cfg.catalogRegion
-        val available = runCatching {
-            client.cached("tmdb-services:${cacheKey()}:$type", 86_400_000) {
-                tmdb("watch/providers/${tmdbType(type)}", "watch_region" to region).optJSONArray("results")
-            }
-        }.getOrNull()
-        val names = objects(available).mapNotNull { it.str("provider_name") }
+        val names = runCatching { watchProviders(type, tmdbType(type)) }.getOrDefault(emptyList())
+            .mapNotNull { it.str("provider_name") }
         return services.mapNotNull { service ->
             val name = service.names.firstOrNull { it in names } ?: return@mapNotNull null
             service to name
         }
     }
 
+    private fun watchProviders(type: String, kind: String): List<JSONObject> =
+        client.cached("tmdb-services:${cacheKey()}:$type", 86_400_000) {
+            objects(tmdb("watch/providers/$kind", "watch_region" to cfg.catalogRegion).optJSONArray("results"))
+        }
+
     fun page(catalog: Catalog, filter: String, skip: Int, filters: DiscoverFilters = DiscoverFilters()): Page =
         client.cached("embedded-catalog:${cacheKey()}:${catalog.type}:${catalog.id}:$filter:$skip:$filters", 600_000) {
-            if (catalog.id == MINISERIES.id) miniseriesPage(filter, skip, filters)
-            else if (catalog.usesProviderFilters) fillCatalogPage(skip) { tmdbPage(catalog, it, filters) }
-            else if (catalog.id.startsWith("tmdb.") || catalog.service != null) tmdbPage(catalog, skip)
-            else {
-                val items = cinemeta(catalog.type, catalog.id, filter, skip)
-                Page(cinemetaResults(catalog.type, items),
-                    if (items.isEmpty() || skip + items.size > 10_000) null else skip + items.size)
+            val serviceId = catalog.service?.let { code ->
+                val type = tmdbType(catalog.type)
+                val entries = watchProviders(catalog.type, type)
+                services.firstOrNull { it.id == code }?.names?.firstNotNullOfOrNull { name ->
+                    entries.firstOrNull { it.optString("provider_name") == name }?.optInt("provider_id")?.takeIf { it > 0 }
+                } ?: throw ApiError(400, "This service is unavailable for the selected catalog region.")
+            }
+            val factual = FactualCatalog.entries.firstOrNull { it.id == catalog.id }
+            fillCatalogPage(skip, scanLimit = 5, target = 24) { offset ->
+                val page = when {
+                    factual != null -> factualPage(factual, offset)
+                    catalog.id == MINISERIES.id -> miniseriesPage(filter, offset, filters)
+                    catalog.id.startsWith("tmdb.") || serviceId != null -> tmdbPage(catalog, offset, filters, serviceId)
+                    else -> cinemetaPage(catalog, filter, offset, filters)
+                }
+                page.copy(items = page.items.filter(filters::matches))
             }
         }
 
@@ -198,41 +239,80 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         }
 
     private fun cinemetaResults(type: String, items: List<JSONObject>): List<JSONObject> {
-        return items
+        val candidates = items.filter { imdbPattern.matches(it.optString("id")) && !ContentFilter.excluded(it) }
+        val (known, unknown) = candidates.partition(ContentFilter::hasCountry)
+        if (unknown.isEmpty()) return known
+        val tasks = unknown.map { item ->
+            Callable {
+                val detail = cinemetaMeta(type, item.getString("id")) ?: return@Callable null
+                item.takeIf { ContentFilter.hasCountry(detail) && !ContentFilter.excluded(detail) }
+            }
+        }
+        val confirmed = workers.invokeAll(tasks, 7, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+            .toSet()
+        return candidates.filter { it in confirmed || ContentFilter.hasCountry(it) }
     }
 
-    private fun tmdbPage(catalog: Catalog, skip: Int, filters: DiscoverFilters = DiscoverFilters()): Page {
+    private fun cinemetaPage(catalog: Catalog, filter: String, skip: Int, filters: DiscoverFilters): Page {
+        val year = filters.years.takeIf { it.matches(Regex("y[0-9]{4}")) }?.drop(1)
+        val (id, option) = when {
+            catalog.id == "year" -> "year" to filter
+            catalog.id == "genre" -> "top" to filter
+            catalog.id == "documentaries" -> "top" to "Documentary"
+            catalog.id == "reality" -> "top" to "Reality-TV"
+            year != null -> "year" to year
+            else -> "top" to filter
+        }
+        val response = cinemeta(catalog.type, id, option, skip)
+        val candidates = response.filter { catalog.id != "rated" || it.optDouble("imdbRating") >= 7.5 }
+        val next = skip + CINEMETA_PAGE_SIZE
+        return Page(cinemetaResults(catalog.type, candidates), next.takeIf { response.isNotEmpty() && it <= 10_000 })
+    }
+
+    private fun factualPage(category: FactualCatalog, skip: Int): Page {
+        if (skip > 0) return Page(emptyList(), null)
+        val tasks = category.titles.map { id -> Callable { cinemetaMeta("series", id) } }
+        val items = workers.invokeAll(tasks, 12, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+        if (items.isEmpty()) throw ApiError(503, "This catalog is temporarily unavailable.")
+        return Page(items.filter { ContentFilter.hasCountry(it) && !ContentFilter.excluded(it) }, null)
+    }
+
+    private fun tmdbPage(catalog: Catalog, skip: Int, filters: DiscoverFilters, serviceId: Int?): Page {
         val type = tmdbType(catalog.type)
-        val path = when (catalog.id) {
-            "tmdb.trending" -> "trending/$type/week"
-            "tmdb.top" -> "$type/popular"
-            "tmdb.top_rated" -> "$type/top_rated"
-            "tmdb.airing_today" -> "tv/airing_today"
-            else -> "discover/$type"
-        }
-        val serviceId = catalog.service?.let { code ->
-            val service = services.firstOrNull { it.id == code } ?: throw ApiError(400, "Unknown streaming service.")
-            val available = client.cached("tmdb-services:${cacheKey()}:${catalog.type}", 86_400_000) {
-                tmdb("watch/providers/$type", "watch_region" to cfg.catalogRegion).optJSONArray("results")
-            }
-            val providers = objects(available)
-            service.names.firstNotNullOfOrNull { name ->
-                providers.firstOrNull { it.optString("provider_name") == name }?.optInt("provider_id")?.takeIf { it > 0 }
-            } ?: return Page(emptyList(), null)
-        }
         val page = skip / 20 + 1
+        val dateField = if (type == "tv") "first_air_date" else "primary_release_date"
+        val trending = catalog.id == "tmdb.trending"
+        val path = if (trending) "trending/$type/week" else "discover/$type"
+        val providerFilters = when (catalog.id) {
+            "tmdb.recent" -> filters.copy(years = "")
+            "tmdb.top_rated" -> filters.copy(minRating = maxOf(7, filters.minRating?.takeIf { it in 6..8 } ?: 0))
+            else -> filters
+        }
         val params = buildList {
             add("language" to cfg.catalogLanguage)
             add("page" to page.toString())
-            catalog.originalLanguage?.let { add("with_original_language" to it) }
-            if (catalog.usesProviderFilters) {
-                addAll(filters.tmdbParams(if (type == "tv") "first_air_date" else "primary_release_date"))
-            }
-            if (serviceId != null) {
-                add("watch_region" to cfg.catalogRegion)
-                add("with_watch_providers" to serviceId.toString())
-                add("with_watch_monetization_types" to "flatrate")
-                add("sort_by" to "popularity.desc")
+            if (!trending) {
+                add("include_adult" to "false")
+                addAll(providerFilters.tmdbParams(dateField))
+                catalog.originalLanguage?.let { add("with_original_language" to it) }
+                if (serviceId != null) {
+                    add("watch_region" to cfg.catalogRegion)
+                    add("with_watch_providers" to serviceId.toString())
+                    add("with_watch_monetization_types" to "flatrate")
+                }
+                when (catalog.id) {
+                    "tmdb.recent" -> {
+                        val today = LocalDate.now()
+                        add("$dateField.gte" to today.minusDays(120).toString())
+                        add("$dateField.lte" to today.toString())
+                        add("sort_by" to "$dateField.desc")
+                    }
+                    "tmdb.top_rated" -> {
+                        add("vote_count.gte" to if (type == "tv") "150" else "500")
+                        add("sort_by" to "vote_average.desc")
+                    }
+                    else -> add("sort_by" to "popularity.desc")
+                }
             }
         }
         val response = tmdb(path, *params.toTypedArray())
@@ -240,18 +320,25 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         return Page(items, if (page < minOf(500, response.optInt("total_pages"))) page * 20 else null)
     }
 
-    private fun withImdbIds(type: String, rows: JSONArray?, originalLanguage: String? = null): List<JSONObject> {
+    private fun withImdbIds(
+        type: String, rows: JSONArray?, originalLanguage: String? = null, episodeCap: Int? = null,
+    ): List<JSONObject> {
         val tasks = objects(rows).filter { row ->
-            originalLanguage == null || row.optString("original_language") == originalLanguage
+            !ContentFilter.excluded(row) && (originalLanguage == null || row.optString("original_language") == originalLanguage)
         }.take(20).map { row ->
             Callable {
                 val id = row.optInt("id")
                 if (id <= 0) return@Callable null
-                val imdb = client.cached("tmdb-result-imdb:$type:$id", 86_400_000) {
-                    val details = tmdb("${tmdbType(type)}/$id", "append_to_response" to "external_ids,keywords")
-                    details.optJSONObject("external_ids")?.optString("imdb_id").orEmpty()
+                val details = client.cached("tmdb-discovery-details:$type:$id", 86_400_000) {
+                    tmdb("${tmdbType(type)}/$id", "append_to_response" to "external_ids")
                 }
-                if (!imdbPattern.matches(imdb)) return@Callable null
+                val imdb = details.optJSONObject("external_ids")?.optString("imdb_id").orEmpty()
+                if (!imdbPattern.matches(imdb) || ContentFilter.excluded(details) ||
+                    (!ContentFilter.hasCountry(row) && !ContentFilter.hasCountry(details))) return@Callable null
+                val episodes = details.optInt("number_of_episodes")
+                if (episodeCap != null && (details.optInt("number_of_seasons") != 1 || episodes !in 2..episodeCap)) {
+                    return@Callable null
+                }
                 val name = if (type == "series") "name" else "title"
                 val date = if (type == "series") "first_air_date" else "release_date"
                 val title = if (originalLanguage == null) row.optString(name)
@@ -260,50 +347,23 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                     .put("releaseInfo", row.optString(date).take(4)).put("description", row.str("overview"))
                     .put("poster", image(row.str("poster_path"), "w500")).put("background", image(row.str("backdrop_path"), "w1280"))
                     .put("imdbRating", row.optDouble("vote_average").takeIf { it.isFinite() && it > 0 }
-                        ?.let { String.format(java.util.Locale.US, "%.1f", it) })
+                        ?.let { String.format(Locale.US, "%.1f", it) })
+                    .apply { if (episodeCap != null) put("episodes", episodes) }
             }
         }
-        return workers.invokeAll(tasks, 10, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+        val pool = if (episodeCap == null) workers else miniseriesWorkers
+        return pool.invokeAll(tasks, 10, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
     }
 
     private fun miniseriesPage(filter: String, skip: Int, filters: DiscoverFilters): Page {
         val cap = Regex("\\d+").find(filter)?.value?.toIntOrNull()?.coerceIn(3, 30) ?: 10
         val filtersForTmdb = filters.tmdbParams().toTypedArray()
-        return fillCatalogPage(skip) { offset ->
-            val page = offset / 20 + 1
-            val response = tmdb("discover/tv", "language" to cfg.catalogLanguage, "page" to page.toString(),
-                "with_type" to "2", "with_status" to "3", "sort_by" to "popularity.desc",
-                *filtersForTmdb)
-            val items = miniseriesRows(response.optJSONArray("results"), cap)
-            val nextSkip = if (page < minOf(500, response.optInt("total_pages"))) page * 20 else null
-            Page(items, nextSkip)
-        }
-    }
-
-    private fun miniseriesRows(rows: JSONArray?, cap: Int): List<JSONObject> {
-        val tasks = objects(rows).map { row ->
-            Callable {
-                val id = row.optInt("id")
-                if (id <= 0) return@Callable null
-                val size = client.cached("tmdb-tvsize:$id", 86_400_000) {
-                    val d = tmdb("tv/$id", "append_to_response" to "external_ids")
-                    JSONObject().put("seasons", d.optInt("number_of_seasons"))
-                        .put("episodes", d.optInt("number_of_episodes"))
-                        .put("imdb", d.optJSONObject("external_ids")?.optString("imdb_id") ?: "")
-                }
-                val episodes = size.optInt("episodes")
-                val imdb = size.optString("imdb")
-                if (size.optInt("seasons") != 1 ||
-                    episodes !in 2..cap || !imdbPattern.matches(imdb)) return@Callable null
-                JSONObject().put("type", "series").put("id", imdb).put("name", row.optString("name"))
-                    .put("releaseInfo", row.optString("first_air_date").take(4)).put("description", row.str("overview"))
-                    .put("poster", image(row.str("poster_path"), "w500")).put("background", image(row.str("backdrop_path"), "w1280"))
-                    .put("imdbRating", row.optDouble("vote_average").takeIf { it.isFinite() && it > 0 }
-                        ?.let { String.format(java.util.Locale.US, "%.1f", it) })
-                    .put("episodes", episodes)
-            }
-        }
-        return miniseriesWorkers.invokeAll(tasks, 15, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+        val page = skip / 20 + 1
+        val response = tmdb("discover/tv", "language" to cfg.catalogLanguage, "page" to page.toString(),
+            "include_adult" to "false", "with_type" to "2", "with_status" to "3", "sort_by" to "popularity.desc",
+            *filtersForTmdb)
+        val items = withImdbIds("series", response.optJSONArray("results"), episodeCap = cap)
+        return Page(items, if (page < minOf(500, response.optInt("total_pages"))) page * 20 else null)
     }
 
     fun search(type: String, query: String): List<JSONObject> {
@@ -343,19 +403,27 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     companion object {
         private const val CINEMETA = "https://v3-cinemeta.strem.io"
         private const val TMDB = "https://api.themoviedb.org/3"
+        private const val CINEMETA_PAGE_SIZE = 50
         const val DISCOVER_PAGE_TARGET = 50
         private const val CATALOG_SCAN_LIMIT = 12
 
         // Keep TMDB's unfiltered offset. Include all matches from the last page so the next request cannot skip any.
-        internal fun fillCatalogPage(skip: Int, fetch: (Int) -> Page): Page {
+        internal fun fillCatalogPage(
+            skip: Int, scanLimit: Int = CATALOG_SCAN_LIMIT, target: Int = DISCOVER_PAGE_TARGET, fetch: (Int) -> Page,
+        ): Page {
             val items = linkedMapOf<String, JSONObject>()
             var nextSkip: Int? = skip
-            repeat(CATALOG_SCAN_LIMIT) {
+            repeat(scanLimit) {
                 val offset = nextSkip ?: return Page(items.values.toList(), null)
-                val page = fetch(offset)
+                val page = try {
+                    fetch(offset)
+                } catch (error: Exception) {
+                    if (items.isEmpty() || error is InterruptedException) throw error
+                    return Page(items.values.toList(), offset)
+                }
                 for (item in page.items) items.putIfAbsent(item.getString("id"), item)
-                nextSkip = page.nextSkip
-                if (items.size >= DISCOVER_PAGE_TARGET) return Page(items.values.toList(), nextSkip)
+                nextSkip = page.nextSkip?.takeIf { it > offset }
+                if (items.size >= target) return Page(items.values.toList(), nextSkip)
             }
             return Page(items.values.toList(), nextSkip)
         }
@@ -366,8 +434,13 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         )
 
         /** Discover catalog and Home row for complete mini-series; the option is the maximum number of episodes. */
-        val MINISERIES = Catalog("series", "tmdb.miniseries", "Mini-series (complete)",
+        val MINISERIES = Catalog("series", "tmdb.miniseries", "Limited series",
             listOf("Up to 10 episodes", "Up to 6 episodes", "Up to 8 episodes", "Up to 12 episodes", "Up to 15 episodes"),
-            required = true, filterLabel = "Episodes")
+            required = true, filterLabel = "Episodes", description = "Completed, single-season series.")
+
+        val POPULAR = Catalog("movie", "top", "Popular", description = "Popular titles from Cinemeta.")
+        val RATED = Catalog("movie", "rated", "Rated 7.5+", description = "Popular titles with an IMDb rating of 7.5 or higher.")
+        private val FALLBACK_GENRES = listOf("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary",
+            "Drama", "Family", "Fantasy", "History", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller")
     }
 }
