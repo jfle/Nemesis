@@ -386,11 +386,15 @@ class PlayerActivity : AppCompatActivity() {
         val factory = object : DefaultRenderersFactory(this) {
             @Suppress("DEPRECATION")
             override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
-                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput)
+                // Passthrough off: always decode to PCM, which the subtitle-sync and intro taps need. 5.4.3: a sink built
+                // with a Context asks the TV what it can take and ignores setAudioCapabilities, so Dolby went to the TV
+                // undecoded and the taps heard nothing; without a Context the given (PCM-only) capabilities are used.
+                // On: the sink sends Dolby/DTS untouched whenever the HDMI device says it can take them.
+                (if (Core.cfg.passthrough) androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    else androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
+                        .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES))
+                    .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams).setAudioProcessors(arrayOf(speechTap, introTap))
-                    // Passthrough off: always decode to PCM (also keeps the audio tap for subtitle sync working).
-                    // On: the sink sends Dolby/DTS untouched whenever the HDMI device says it can take them.
-                    .apply { if (!Core.cfg.passthrough) setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES) }
                     .build()
         }.setEnableDecoderFallback(true)
             // Platform decoders first; FFmpeg takes over for audio the box cannot decode (DTS, TrueHD, ...).
