@@ -2,6 +2,10 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.4.1
+
+- **Built-in subtitles can be translated while streaming, as a last resort.** When no subtitle in your language exists and there is no subtitle file to translate, but the video has subtitles built in in one of your Translate from languages, Nemesis asks first: translating them means reading the video a second time over the network (extra Wi-Fi, possible buffering on a slow connection). If you agree, it reads only the next few minutes ahead of you, translates in batches and switches to your language within seconds; the built-in subtitle shows until then. Works with Media3, VLC and mpv for text subtitles in MKV videos.
+
 ## 5.4
 
 - **Discover redesigned for the remote.** One strip picks what to browse (Movies or Series, then a catalog, with streaming services and Factual TV grouped in the same strip); a second strip narrows it with **Genre, Year, Rating and Sort** buttons. Every control is a button you move through with left/right, and each filter opens a short list. No more drop-downs or a hidden Filters box.

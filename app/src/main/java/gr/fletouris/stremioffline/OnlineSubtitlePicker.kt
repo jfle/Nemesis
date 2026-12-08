@@ -5,6 +5,7 @@ import androidx.appcompat.app.AppCompatActivity
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.io.File
+import kotlin.coroutines.resume
 
 internal suspend fun awaitSubtitleDuration(duration: () -> Long, timeoutMs: Long = 5_000): Long =
     withTimeoutOrNull(timeoutMs) {
@@ -43,6 +44,11 @@ internal class OnlineSubtitlePicker(
     var playbackPosition: (() -> Long)? = null
 
     fun cancelAutomatic() { automatic?.cancel(); automatic = null }
+
+    private companion object {
+        /** Built-in subtitles are read this far ahead of the viewer, no further. */
+        const val BUILT_IN_LOOKAHEAD_MS = 150_000L
+    }
 
     /** Find a playable match in the user's language order. Manual choices always take precedence. */
     fun selectPreferred(duration: () -> Long, embeddedLanguage: String? = null, select: (File, Subtitles.OnlineTrack) -> Unit) {
@@ -98,6 +104,105 @@ internal class OnlineSubtitlePicker(
                 android.util.Log.i("NemesisSubtitles", "Automatic subtitle selected (language=${track.lang}, translated=${track.ai})")
                 return@launch
             }
+            // Last resort: nothing in your language and no subtitle file to translate, but the video has subtitles
+            // in one of your translation source languages built in. Translating them means reading the video a second
+            // time, so it only happens after you agree.
+            val builtIn = embeddedLanguage
+            if (translate && downloaded == null && builtIn != null && builtIn != target && builtIn in Core.cfg.subtitleSources &&
+                stream.optString("url").startsWith("http") && playbackPosition != null) {
+                offerBuiltInTranslation(builtIn, target, select)
+            }
+        }
+    }
+
+    private suspend fun offerBuiltInTranslation(language: String, target: String, select: (File, Subtitles.OnlineTrack) -> Unit) {
+        val from = AiKinds.languages[language] ?: language
+        val into = AiKinds.languages[target] ?: target
+        val agreed = suspendCancellableCoroutine { cont ->
+            val prompt = AlertDialog.Builder(activity)
+                .setTitle(tr("Translate the built-in subtitles?", "Μετάφραση των ενσωματωμένων υποτίτλων;"))
+                .setMessage(tr(
+                    "No $into subtitles were found. Nemesis can translate the $from subtitles built into this video while you watch.\n\n" +
+                        "To do this it reads the video a second time over the network. This uses extra Wi-Fi and can cause buffering on a slow connection.",
+                    "Δεν βρέθηκαν υπότιτλοι στη γλώσσα σας. Το Nemesis μπορεί να μεταφράζει τους ενσωματωμένους υπότιτλους ($from) όσο βλέπετε.\n\n" +
+                        "Για αυτό διαβάζει το βίντεο δεύτερη φορά από το δίκτυο. Χρησιμοποιεί επιπλέον Wi-Fi και μπορεί να προκαλέσει διακοπές σε αργή σύνδεση."))
+                .setPositiveButton(tr("Translate", "Μετάφραση")) { _, _ -> if (cont.isActive) cont.resume(true) }
+                .setNegativeButton(tr("Not now", "Όχι τώρα")) { _, _ -> if (cont.isActive) cont.resume(false) }
+                .setOnCancelListener { if (cont.isActive) cont.resume(false) }
+                .show()
+            dialog = prompt
+            cont.invokeOnCancellation { prompt.dismiss() }
+        }
+        android.util.Log.i("NemesisSubtitles", "Built-in subtitle translation ${if (agreed) "accepted" else "declined"} (language=$language)")
+        if (agreed) translateBuiltIn(language, target, select)
+    }
+
+    /**
+     * Reads the built-in [language] track ahead of playback from the stream itself (only the next few minutes, so the
+     * extra traffic stays close to the video's own rate) and translates it in batches, replacing the subtitle as each
+     * batch is ready. A seek restarts reading at the new position.
+     */
+    private suspend fun translateBuiltIn(language: String, target: String, select: (File, Subtitles.OnlineTrack) -> Unit) {
+        val url = stream.optString("url")
+        val headers = stream.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } }.orEmpty()
+        val reader = withContext(Dispatchers.IO) { runCatching { Mkv.Stream.open(HttpBytes(url, headers), language) }.getOrNull() }
+        if (reader == null) {
+            android.widget.Toast.makeText(activity, tr("These built-in subtitles can't be translated (only text subtitles in MKV videos can).",
+                "Αυτοί οι ενσωματωμένοι υπότιτλοι δεν μπορούν να μεταφραστούν (μόνο υπότιτλοι κειμένου σε βίντεο MKV)."), android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        val position = { playbackPosition?.invoke() ?: 0L }
+        val reference = Subtitles.Match("builtin:${reader.track.number}", language, reader.track.name ?: "Built-in", null, false, 0, "Built-in subtitles")
+        val track = Subtitles.OnlineTrack(reference.copy(lang = target), "AI translation", 4, reference, ai = true)
+        val done = java.util.TreeMap<Long, Cue>()
+        val previews = ArrayDeque<File>()
+        val pending = mutableListOf<Cue>()
+        var published = false
+        try {
+            var windowStart = position()
+            var scanned = windowStart
+            var ended = false
+            withContext(Dispatchers.IO) { reader.seek(windowStart) }
+            while (currentCoroutineContext().isActive) {
+                val now = position()
+                if (now < windowStart - 5_000 || now > scanned + 60_000) {
+                    // The viewer jumped: read from the new position.
+                    pending.clear(); windowStart = now; scanned = now; ended = false
+                    withContext(Dispatchers.IO) { reader.seek(now) }
+                }
+                val span = if (pending.isEmpty()) 0L else pending.last().start - pending.first().start
+                if (pending.isNotEmpty() && (span >= (if (published) 90_000 else 20_000) || ended || scanned > now + BUILT_IN_LOOKAHEAD_MS)) {
+                    val batch = pending.sortedBy { it.start }.let { list ->
+                        list.mapIndexed { i, c -> if (c.end > c.start) c else c.copy(end = minOf(list.getOrNull(i + 1)?.start ?: (c.start + 3_000), c.start + 5_000).coerceAtLeast(c.start + 700)) }
+                    }
+                    pending.clear()
+                    val translated = runInterruptible(Dispatchers.IO) { Core.ai.translateOnline(batch, target) }
+                    translated.forEach { done[it.start] = it }
+                    val file = withContext(Dispatchers.IO) { Core.subs.writeOnlineTrack(done.values.toList(), target, cache) }
+                    select(file, track.copy(translationUpdate = published))
+                    published = true
+                    lastTranslation = track
+                    previews.addLast(file)
+                    while (previews.size > 3) previews.removeFirst().delete()
+                    android.util.Log.i("NemesisSubtitles", "Built-in translation: ${done.size} cues, read ${reader.transferred / 1_048_576} MB")
+                    continue
+                }
+                if (ended) break
+                if (scanned > now + BUILT_IN_LOOKAHEAD_MS) { delay(2_000); continue }
+                val next = withContext(Dispatchers.IO) { reader.next() }
+                if (next == null) { ended = true; continue }
+                scanned = next.second
+                pending += next.first.filter { it.start >= windowStart - 10_000 && it.start !in done }
+            }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            android.util.Log.w("NemesisSubtitles", "Built-in subtitle translation stopped (${error.javaClass.simpleName}: ${error.message})")
+            android.widget.Toast.makeText(activity,
+                if (published) tr("Translation stopped. The translated part is still available.", "Η μετάφραση σταμάτησε. Το μεταφρασμένο μέρος παραμένει διαθέσιμο.")
+                else tr("The built-in subtitles couldn't be translated.", "Οι ενσωματωμένοι υπότιτλοι δεν μεταφράστηκαν."),
+                android.widget.Toast.LENGTH_LONG).show()
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { runCatching { reader.close() } }
         }
     }
 

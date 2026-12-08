@@ -151,10 +151,62 @@ class MkvTextTrack(val number: Int, val codec: String, val lang: String, val nam
 }
 class MkvInfo(val durationMs: Long, val fps: Double?, val textTracks: List<MkvTextTrack>)
 
+/** Random-access bytes: a local file, or a video on a web server read with range requests. */
+internal interface Bytes : Closeable {
+    val len: Long
+    fun read(pos: Long, buf: ByteArray, off: Int, n: Int): Int
+}
+
+private class FileBytes(f: File) : Bytes {
+    private val raf = RandomAccessFile(f, "r")
+    override val len = raf.length()
+    override fun read(pos: Long, buf: ByteArray, off: Int, n: Int): Int { raf.seek(pos); return raf.read(buf, off, n) }
+    override fun close() = raf.close()
+}
+
+/**
+ * A video on a web server, read forward through one open response: a short jump ahead is read through, anything else
+ * opens a new range request. Used to read built-in subtitles while the video streams.
+ */
+internal class HttpBytes(private val url: String, private val headers: Map<String, String>) : Bytes {
+    private val client = PlayerHttp.client.newBuilder().readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
+    private var body: okhttp3.ResponseBody? = null
+    private var stream: java.io.InputStream? = null
+    private var streamPos = 0L
+    override val len: Long = open(0).also { if (it <= 0) throw IOException("The server did not report the video size.") }
+    var transferred = 0L; private set
+
+    /** Opens a response at [pos]; returns the total size from Content-Range. */
+    private fun open(pos: Long): Long {
+        close()
+        val request = okhttp3.Request.Builder().url(url).header("Range", "bytes=$pos-").header("User-Agent", Core.client.ua)
+        headers.forEach { (k, v) -> if (!k.equals("range", true)) request.header(k, v) }
+        val response = client.newCall(request.build()).execute()
+        if (response.code != 206 && !(response.code == 200 && pos == 0L)) { response.close(); throw IOException("HTTP ${response.code}") }
+        body = response.body; stream = response.body?.byteStream(); streamPos = pos
+        val range = response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+        return range ?: response.body?.contentLength()?.takeIf { it > 0 }?.plus(pos) ?: -1
+    }
+
+    override fun read(pos: Long, buf: ByteArray, off: Int, n: Int): Int {
+        if (stream == null || pos < streamPos || pos - streamPos > 8L * 1024 * 1024) open(pos)
+        val input = stream!!
+        while (streamPos < pos) {
+            val skipped = input.skip(pos - streamPos)
+            if (skipped <= 0) { if (input.read() < 0) throw EOFException(); streamPos++; transferred++ } else { streamPos += skipped; transferred += skipped }
+        }
+        val read = input.read(buf, off, n)
+        if (read > 0) { streamPos += read; transferred += read }
+        return read
+    }
+
+    override fun close() { runCatching { body?.close() }; body = null; stream = null }
+}
+
 /** Adaptive buffered reader: big reads while streaming forward, small reads after a long jump. */
-private class Src(f: File) : Closeable {
-    val raf = RandomAccessFile(f, "r")
-    val len = raf.length()
+private class Src(private val raf: Bytes) : Closeable {
+    constructor(f: File) : this(FileBytes(f))
+    val len = raf.len
     private val buf = ByteArray(1 shl 16)
     private var bufPos = -1L
     private var bufLen = 0
@@ -165,8 +217,7 @@ private class Src(f: File) : Closeable {
         if (pos >= len) throw EOFException()
         val sequential = pos == bufPos + bufLen
         val want = if (sequential) buf.size else 4096
-        raf.seek(pos)
-        val n = raf.read(buf, 0, min(want.toLong(), len - pos).toInt())
+        val n = raf.read(pos, buf, 0, min(want.toLong(), len - pos).toInt())
         if (n <= 0) throw EOFException()
         bufPos = pos; bufLen = n; bytesRead += n
     }
@@ -298,12 +349,13 @@ object Mkv {
         return MkvInfo((dur * scale / 1e6).roundToLong(), fps, tracks.values.toList())
     }
 
-    private fun cluster(s: Src, end: Long, scale: Long, tracks: Map<Int, MkvTextTrack>) {
+    /** Reads one cluster's text blocks into [tracks]; returns the cluster timecode (in timecode-scale units). */
+    private fun cluster(s: Src, end: Long, scale: Long, tracks: Map<Int, MkvTextTrack>): Long {
         var ctc = 0L
         while (s.pos < end) {
             val elStart = s.pos
             val id = s.id(); val sz = s.size()
-            if (id in LEVEL1) { s.pos = elStart; return }
+            if (id in LEVEL1) { s.pos = elStart; return ctc }
             if (sz < 0) throw IOException("unknown-size child")
             val dEnd = s.pos + sz
             when (id) {
@@ -320,6 +372,7 @@ object Mkv {
             }
             s.pos = dEnd
         }
+        return ctc
     }
 
     private fun block(s: Src, end: Long, ctc: Long, dur: Long?, scale: Long, tracks: Map<Int, MkvTextTrack>) {
@@ -335,6 +388,151 @@ object Mkv {
         val start = ((ctc + rel) * scale / 1_000_000.0).roundToLong()
         val e = if (dur != null) start + (dur * scale / 1_000_000.0).roundToLong() else start
         t.cues += Cue(start, e, txt.trim())
+    }
+
+    private const val SEEKHEAD = 0x114D9B74L; private const val SEEK = 0x4DBBL; private const val SEEKID = 0x53ABL
+    private const val SEEKPOSITION = 0x53ACL; private const val CUES = 0x1C53BB6BL; private const val CUEPOINT = 0xBBL
+    private const val CUETIME = 0xB3L; private const val CUETRACKPOSITIONS = 0xB7L; private const val CUECLUSTERPOSITION = 0xF1L
+
+    /**
+     * Reads one text track of a Matroska video cluster by cluster, from any point: the header and the keyframe index
+     * (Cues) say where each part of the video starts, so reading can begin at the viewer's position. Used to translate
+     * built-in subtitles of a streaming video, which are spread through the whole file between the video frames.
+     */
+    class Stream private constructor(private val s: Src, private val bytes: Bytes, val track: MkvTextTrack, private val scale: Long,
+                                     private val firstCluster: Long, private val index: List<Pair<Long, Long>>) : Closeable {
+        private var ended = false
+        /** Downloaded so far, in bytes (web videos). */
+        val transferred get() = (bytes as? HttpBytes)?.transferred ?: 0L
+
+        /** Starts reading at the last part of the video that begins at or before [ms]. */
+        fun seek(ms: Long) {
+            s.pos = index.lastOrNull { it.first <= ms }?.second ?: firstCluster
+            ended = false
+        }
+
+        /** The next cluster's cues and its start time in ms, or null at the end of the video. */
+        fun next(): Pair<List<Cue>, Long>? {
+            while (!ended && s.pos < s.len) {
+                val elStart = s.pos
+                val id = try { s.id() } catch (_: EOFException) { ended = true; return null }
+                val sz = s.size()
+                if (id == CLUSTER) {
+                    val end = if (sz < 0) s.len else min(s.len, s.pos + sz)
+                    val collector = MkvTextTrack(track.number, track.codec, track.lang, track.name, track.forced)
+                    val ctc = try { cluster(s, end, scale, mapOf(track.number to collector)) } catch (_: EOFException) { ended = true; 0L }
+                    if (sz >= 0) s.pos = end
+                    else if (s.pos == elStart) { ended = true; return null }
+                    return collector.cues.toList() to (ctc * scale / 1_000_000.0).roundToLong()
+                }
+                if (sz < 0) { ended = true; return null }
+                s.pos += sz
+            }
+            ended = true
+            return null
+        }
+
+        override fun close() = s.close()
+
+        companion object {
+            /** Opens [bytes] and picks the first full (not forced) text track in [language]; null when there is none. */
+            fun open(bytes: Bytes, language: String): Stream? {
+                val s = Src(bytes)
+                try {
+                    if (s.id() != EBML) return null.also { s.close() }
+                    s.pos += s.size()
+                    var segStart = -1L; var segEnd = s.len
+                    while (s.pos < s.len) {
+                        val id = s.id(); val sz = s.size()
+                        if (id == SEGMENT) { segStart = s.pos; if (sz >= 0) segEnd = min(s.len, s.pos + sz); break }
+                        if (sz < 0) break
+                        s.pos += sz
+                    }
+                    if (segStart < 0) return null.also { s.close() }
+                    var scale = 1_000_000L; var cuesAt = -1L; var firstCluster = -1L
+                    val tracks = ArrayList<MkvTextTrack>()
+                    while (s.pos < segEnd && firstCluster < 0) {
+                        val elStart = s.pos
+                        val id = s.id(); val sz = s.size()
+                        val end = if (sz < 0) segEnd else s.pos + sz
+                        when (id) {
+                            CLUSTER -> { firstCluster = elStart; break }
+                            SEEKHEAD -> while (s.pos < end) {
+                                val c = s.id(); val cs = s.size()
+                                if (c != SEEK) { s.pos += cs; continue }
+                                val e = s.pos + cs; var target = 0L; var at = -1L
+                                while (s.pos < e) {
+                                    val t = s.id(); val ts = s.size()
+                                    when (t) { SEEKID -> target = s.uint(ts); SEEKPOSITION -> at = s.uint(ts); else -> s.pos += ts }
+                                }
+                                if (target == CUES && at >= 0) cuesAt = segStart + at
+                            }
+                            INFO -> while (s.pos < end) {
+                                val c = s.id(); val cs = s.size()
+                                if (c == TIMECODESCALE) scale = s.uint(cs) else s.pos += cs
+                            }
+                            TRACKS -> while (s.pos < end) {
+                                val c = s.id(); val cs = s.size()
+                                if (c != TRACKENTRY) { s.pos += cs; continue }
+                                val e = s.pos + cs
+                                var num = 0; var type = 0; var codec = ""; var lang = "eng"; var bcp: String? = null
+                                var name: String? = null; var forced = false
+                                while (s.pos < e) {
+                                    val t = s.id(); val ts = s.size()
+                                    when (t) {
+                                        TRACKNUMBER -> num = s.uint(ts).toInt(); TRACKTYPE -> type = s.uint(ts).toInt()
+                                        CODECID -> codec = s.str(ts); LANGUAGE -> lang = s.str(ts); LANGUAGE_BCP47 -> bcp = s.str(ts)
+                                        NAME -> name = s.str(ts); FLAGFORCED -> forced = s.uint(ts) != 0L
+                                        else -> s.pos += ts
+                                    }
+                                }
+                                s.pos = e
+                                if (type == 0x11 && codec in TEXT_CODECS) tracks += MkvTextTrack(num, codec, bcp ?: lang, name, forced)
+                            }
+                        }
+                        if (sz < 0) break
+                        s.pos = end
+                    }
+                    val track = tracks.firstOrNull {
+                        !it.forced && U.normLang(it.lang.substringBefore('-')) == language &&
+                            !Regex("(?i)forced|signs|songs").containsMatchIn(it.name.orEmpty())
+                    } ?: return null.also { s.close() }
+                    if (firstCluster < 0) return null.also { s.close() }
+                    val index = ArrayList<Pair<Long, Long>>()
+                    if (cuesAt in 0 until s.len) runCatching {
+                        s.pos = cuesAt
+                        if (s.id() == CUES) {
+                            val cs = s.size(); val end = if (cs < 0) s.len else min(s.len, s.pos + cs)
+                            while (s.pos < end) {
+                                val c = s.id(); val ps = s.size()
+                                if (c != CUEPOINT) { s.pos += ps; continue }
+                                val e = s.pos + ps; var time = -1L; var cluster = -1L
+                                while (s.pos < e) {
+                                    val t = s.id(); val ts = s.size()
+                                    when (t) {
+                                        CUETIME -> time = s.uint(ts)
+                                        CUETRACKPOSITIONS -> {
+                                            val pe = s.pos + ts
+                                            while (s.pos < pe) {
+                                                val q = s.id(); val qs = s.size()
+                                                if (q == CUECLUSTERPOSITION && cluster < 0) cluster = s.uint(qs) else s.pos += qs
+                                            }
+                                        }
+                                        else -> s.pos += ts
+                                    }
+                                }
+                                if (time >= 0 && cluster >= 0) index += (time * scale / 1_000_000.0).roundToLong() to segStart + cluster
+                            }
+                        }
+                    }
+                    index.sortBy { it.first }
+                    s.pos = firstCluster
+                    return Stream(s, bytes, track, scale, firstCluster, index.distinctBy { it.second })
+                } catch (e: IOException) {
+                    s.close(); return null
+                }
+            }
+        }
     }
 
     /** Best reference track: longest non-forced text track, English first, never the wanted language. */
