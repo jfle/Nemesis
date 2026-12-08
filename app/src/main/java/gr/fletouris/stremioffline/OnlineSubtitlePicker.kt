@@ -130,6 +130,8 @@ internal class OnlineSubtitlePicker(
                 .setNegativeButton(tr("Not now", "Όχι τώρα")) { _, _ -> if (cont.isActive) cont.resume(false) }
                 .setOnCancelListener { if (cont.isActive) cont.resume(false) }
                 .show()
+            // One press of OK agrees; Back or "Not now" declines.
+            prompt.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
             dialog = prompt
             cont.invokeOnCancellation { prompt.dismiss() }
         }
@@ -171,7 +173,11 @@ internal class OnlineSubtitlePicker(
                     withContext(Dispatchers.IO) { reader.seek(now) }
                 }
                 val span = if (pending.isEmpty()) 0L else pending.last().start - pending.first().start
-                if (pending.isNotEmpty() && (span >= (if (published) 90_000 else 20_000) || ended || scanned > now + BUILT_IN_LOOKAHEAD_MS)) {
+                // Translate in full batches (each request repeats the instructions); a smaller one only when its
+                // first line is due within a minute.
+                val dueSoon = pending.isNotEmpty() && pending.minOf { it.start } < now + 60_000
+                if (pending.isNotEmpty() && (span >= (if (published) 90_000 else 20_000) || ended ||
+                        (scanned > now + BUILT_IN_LOOKAHEAD_MS && dueSoon))) {
                     val batch = pending.sortedBy { it.start }.let { list ->
                         list.mapIndexed { i, c -> if (c.end > c.start) c else c.copy(end = minOf(list.getOrNull(i + 1)?.start ?: (c.start + 3_000), c.start + 5_000).coerceAtLeast(c.start + 700)) }
                     }
