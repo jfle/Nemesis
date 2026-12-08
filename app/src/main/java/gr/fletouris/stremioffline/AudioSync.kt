@@ -129,7 +129,9 @@ internal class StreamSubSync(
         if (auto && !canAuto()) { if (tries < 3) handler.postDelayed(automatic, 15_000); return }
         listener.refusal(auto)?.let { refused ->
             gaveUp = true
-            if (!auto) refused.message?.let(::toast)
+            refused.message?.let(::toast)
+            Core.diagnostics.sync(engine, if (auto) "automatic check skipped" else "manual check refused",
+                mapOf("reason" to (refused.message ?: "this stream can't be listened to")))
             return
         }
         busy = true
@@ -203,6 +205,8 @@ internal class StreamSubSync(
          */
         const val AUTO_CHUNKS = 8
         const val START_DELAY_MS = 3_000L
+        /** VLC and mpv re-read the stream to listen; the automatic check does so only up to this bitrate. */
+        const val AUTO_MAX_MBPS = 12.0
         private const val MAX_HEARD = 8
 
         /**
@@ -225,9 +229,18 @@ internal class StreamSubSync(
             override fun source(): String? = sourceOf(id, key)
             override fun refusal(auto: Boolean): SyncUnavailable? {
                 val online = PlaybackLauncher.candidate(id, key) ?: return null
-                val size = online.optLong("videoSize"); val dur = duration()
+                // Listening reads the stream a second time, so its bitrate decides: the file size from the add-on,
+                // else the size in the stream's label ("2.97 GiB").
+                val size = online.optLong("videoSize").takeIf { it > 0 }
+                    ?: online.optJSONObject("behaviorHints")?.optLong("videoSize")?.takeIf { it > 0 }
+                    ?: U.parseSize(U.labelOf(online)) ?: 0L
+                val dur = duration()
                 val mbps = if (size > 0 && dur > 0) size * 8.0 / (dur / 1000.0) / 1e6 else -1.0
-                if (auto && (mbps !in 0.1..8.0 || !U.isDownloadable(online))) return SyncUnavailable(null)
+                if (auto && (!U.isDownloadable(online) || mbps < 0)) return SyncUnavailable(null) // unknown bitrate: manual only
+                // 5.4.3: automatic up to 12 Mbit/s (was 8, which left out most 1080p web releases, silently).
+                if (auto && mbps > AUTO_MAX_MBPS) return SyncUnavailable(
+                    if (Core.cfg.uiLanguage == "el") "Ο αυτόματος συγχρονισμός υποτίτλων δεν γίνεται σε τόσο μεγάλη ροή (%.0f Mbit/s). Χρησιμοποιήστε τον συγχρονισμό με τον ήχο από το μενού υποτίτλων.".format(Locale.ROOT, mbps)
+                    else "Automatic subtitle timing is off for this large stream (%.0f Mbit/s). Use Sync with the sound in the subtitle menu.".format(Locale.ROOT, mbps))
                 return when {
                     mbps > 16 -> SyncUnavailable("This stream is too large (%.0f Mbit/s) to listen to alongside playback. Use Subtitle timing.".format(Locale.ROOT, mbps))
                     else -> null

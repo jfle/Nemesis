@@ -2,6 +2,10 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.4.3
+
+- **Automatic subtitle timing on more streams (VLC and mpv).** The automatic check listens to streams up to 12 Mbit/s (was 8, which silently left out most 1080p web releases, e.g. a 3 GB 44-minute episode). Above that, a message says so and points to Sync with the sound; the Subtitle sync log records every skipped check and why.
+
 ## 5.4.2
 
 - **Meteor's 🌩️ links count as cached again.** 5.4.1 treated them as not cached, so "cached only" hid valid streams (Clarkson's Farm showed only blocked links). A check confirmed AllDebrid serves Meteor's 🌩️ files at once; Meteor returns uncached results as browser links, which are never used. Discover's ⚡ Instant check follows the same rule.
