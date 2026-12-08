@@ -139,13 +139,20 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))
                 p == "/api/discover/page" -> {
                     fun param(key: String) = s.parameters[key]?.firstOrNull().orEmpty()
-                    val filters = EmbeddedMetadata.DiscoverFilters(param("years"), param("minRating").toIntOrNull())
+                    val filters = EmbeddedMetadata.DiscoverFilters(param("years"), param("minRating").toIntOrNull(),
+                        param("genre").take(40), param("sort").take(10))
                     return json(Core.browse.discoverPage(
                         param("type"), param("catalog"), param("filter"), param("skip").toIntOrNull() ?: 0, filters,
                     ))
                 }
                 p == "/api/library/watched-downloads" -> return json(JSONObject().put("items", Core.browse.watchedDownloads()))
                 p == "/api/discover" -> return json(JSONObject().put("rows", Core.browse.discover()))
+                p == "/api/discover/availability" -> {
+                    val type = s.parameters["type"]?.firstOrNull().takeIf { it == "movie" || it == "series" } ?: "movie"
+                    val ids = s.parameters["ids"]?.firstOrNull().orEmpty().split(',')
+                        .filter { Regex("tt\\d{1,10}").matches(it) }.distinct().take(24)
+                    return json(Core.browse.instantAvailability(type, ids))
+                }
                 p == "/api/account-library" -> return json(JSONObject()
                     .put("items", if (s.parameters["preview"] != null) Core.browse.accountLibraryPreview()
                         else Core.browse.accountLibrary(s.parameters["refresh"] != null))

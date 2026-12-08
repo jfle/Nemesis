@@ -43,7 +43,7 @@ Most media apps stop working when the internet does, and treat subtitles as an a
 | ![Quick actions](docs/screenshots/quick-actions.jpg) | ![Title page](docs/screenshots/title-page.jpg) |
 | **Quick actions:** continue, pick an episode, download the next unwatched, all from Home. | **Title pages:** cast, ratings, per-episode streams, watched marks and download buttons. |
 | ![Library](docs/screenshots/library.jpg) | ![Discover](docs/screenshots/discover.jpg) |
-| **Library:** continue watching, saved titles, filters and sorting. | **Discover:** popular, trending, new releases, genres, years and streaming services. |
+| **Library:** continue watching, saved titles, filters and sorting. | **Discover:** catalogs and streaming services, with genre, year, rating and sort filters and an Instant only switch for cached debrid links. |
 | ![Downloads](docs/screenshots/downloads.jpg) | ![Stream rules](docs/screenshots/stream-rules.jpg) |
 | **Downloads:** your offline library, free space and Smart Downloads. | **Stream rules:** choose exactly which streams are allowed. |
 | ![Set up from phone or computer](docs/screenshots/remote-setup.jpg) | ![Home Assistant](docs/screenshots/home-assistant.jpg) |

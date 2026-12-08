@@ -15,16 +15,29 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         val type: String, val id: String, val name: String, val options: List<String> = emptyList(),
         val required: Boolean = false, val service: String? = null, val filterLabel: String? = null,
         val originalLanguage: String? = null, val description: String = "", val group: String = "",
+        /** Genres this catalog can be narrowed to; empty when it has no genre filter. */
+        val genres: List<String> = emptyList(),
+        /** The catalog's source can sort (TMDB discover); otherwise the app sorts the titles it has loaded. */
+        val serverSort: Boolean = false,
+        /** Year and decade filters apply. */
+        val years: Boolean = true,
+        /** Niche catalogs whose titles are often not cached by debrid services: show only instant titles by default. */
+        val instantDefault: Boolean = false,
     ) {
         fun json() = JSONObject().put("type", type).put("id", id).put("name", name)
             .put("options", JSONArray(options)).put("required", required)
             .put("service", service ?: JSONObject.NULL).put("filterLabel", filterLabel ?: JSONObject.NULL)
             .put("description", description).put("group", group)
+            .put("genres", JSONArray(genres)).put("serverSort", serverSort).put("years", years)
+            .put("instantDefault", instantDefault)
     }
 
     data class Page(val items: List<JSONObject>, val nextSkip: Int?)
 
-    data class DiscoverFilters(val years: String = "", val minRating: Int? = null) {
+    /** Discover filters: [years] y2025 / 2020 (decade) / old, [minRating] 6..8, [genre] a catalog genre, [sort] rating/newest/oldest. */
+    data class DiscoverFilters(
+        val years: String = "", val minRating: Int? = null, val genre: String = "", val sort: String = "",
+    ) {
         fun tmdbParams(dateField: String = "first_air_date"): List<Pair<String, String>> = buildList {
             when {
                 years == "old" -> add("$dateField.lte" to "1979-12-31")
@@ -117,34 +130,39 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         }
         return listOf("movie", "series").filter { mediaType == null || it == mediaType }.flatMap { type ->
             val hasTmdb = cfg.tmdbKey != null
+            val cinemetaGenres = options(type, "top").ifEmpty { FALLBACK_GENRES }
+            val tmdbGenres = tmdbGenres(type).keys.toList()
             buildList {
-                add(POPULAR.copy(type = type))
+                add(POPULAR.copy(type = type, genres = cinemetaGenres))
                 if (hasTmdb) {
                     add(Catalog(type, "tmdb.trending", "Trending this week", description = "Based on weekly activity on TMDB."))
                     add(Catalog(type, "tmdb.recent", if (type == "movie") "New releases" else "New series",
-                        description = "Titles released in the past 120 days."))
+                        description = "Titles released in the past 120 days.", genres = tmdbGenres, serverSort = true,
+                        years = false))
+                    add(rankedCatalog(type).copy(genres = tmdbGenres, serverSort = true))
+                } else {
+                    add(rankedCatalog(type).copy(genres = cinemetaGenres))
                 }
-                add(rankedCatalog(type))
-                add(Catalog(type, "genre", "By genre",
-                    options(type, "top").ifEmpty { FALLBACK_GENRES }, required = true, filterLabel = "Genre"))
-                add(Catalog(type, "year", "By year",
-                    options(type, "year").ifEmpty { (LocalDate.now().year downTo 1960).map(Int::toString) },
-                    required = true, filterLabel = "Release year"))
                 if (hasTmdb) {
                     add(Catalog(type, "tmdb.greek", "Greek", originalLanguage = "el",
-                        description = "Films and series originally made in Greek."))
-                    if (type == "series") add(MINISERIES)
+                        description = "Films and series originally made in Greek.", genres = tmdbGenres, serverSort = true,
+                        instantDefault = true))
+                    if (type == "series") add(MINISERIES.copy(genres = tmdbGenres, serverSort = true))
                     val region = Locale.Builder().setRegion(cfg.catalogRegion).build().getDisplayCountry(Locale.ENGLISH)
                     for ((service, name) in availableServices(type)) {
                         add(Catalog(type, "streaming.${service.id}", name, service = service.id,
-                            description = "Subscription availability in $region from JustWatch."))
+                            description = "Subscription availability in $region from JustWatch.", genres = tmdbGenres,
+                            serverSort = true))
                     }
                 }
                 if (type == "series") {
-                    add(Catalog(type, "documentaries", "Documentaries", group = "factual"))
-                    add(Catalog(type, "reality", "Reality TV", group = "factual"))
+                    add(Catalog(type, "documentaries", "Documentaries", group = "factual",
+                        description = "Popular documentary series.", instantDefault = true))
+                    add(Catalog(type, "reality", "Reality TV", group = "factual",
+                        description = "Popular reality series.", instantDefault = true))
                     for (category in FactualCatalog.entries) {
-                        add(Catalog(type, category.id, category.label, description = category.description, group = "factual"))
+                        add(Catalog(type, category.id, category.label, description = category.description, group = "factual",
+                            instantDefault = true))
                     }
                 }
             }
@@ -255,11 +273,11 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
 
     private fun cinemetaPage(catalog: Catalog, filter: String, skip: Int, filters: DiscoverFilters): Page {
         val year = filters.years.takeIf { it.matches(Regex("y[0-9]{4}")) }?.drop(1)
+        val genre = filters.genre.takeIf { it in catalog.genres }.orEmpty()
         val (id, option) = when {
-            catalog.id == "year" -> "year" to filter
-            catalog.id == "genre" -> "top" to filter
             catalog.id == "documentaries" -> "top" to "Documentary"
             catalog.id == "reality" -> "top" to "Reality-TV"
+            genre.isNotEmpty() -> "top" to genre
             year != null -> "year" to year
             else -> "top" to filter
         }
@@ -269,12 +287,35 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         return Page(cinemetaResults(catalog.type, candidates), next.takeIf { response.isNotEmpty() && it <= 10_000 })
     }
 
+    /** The editorial picks first, then (with a TMDB key) the most popular series tagged with the theme's keywords. */
     private fun factualPage(category: FactualCatalog, skip: Int): Page {
-        if (skip > 0) return Page(emptyList(), null)
-        val tasks = category.titles.map { id -> Callable { cinemetaMeta("series", id) } }
-        val items = workers.invokeAll(tasks, 12, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
-        if (items.isEmpty()) throw ApiError(503, "This catalog is temporarily unavailable.")
-        return Page(items.filter { ContentFilter.hasCountry(it) && !ContentFilter.excluded(it) }, null)
+        val page = skip / 20
+        val curated = if (page > 0) emptyList() else {
+            val tasks = category.titles.map { id -> Callable { cinemetaMeta("series", id) } }
+            workers.invokeAll(tasks, 12, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+                .filter { ContentFilter.hasCountry(it) && !ContentFilter.excluded(it) }
+        }
+        val tagged = if (cfg.tmdbKey == null || category.keywords.isEmpty()) null
+            else runCatching { taggedSeries(category, page + 1) }.getOrNull()
+        if (curated.isEmpty() && tagged == null && page == 0) throw ApiError(503, "This catalog is temporarily unavailable.")
+        return Page(curated + tagged?.items.orEmpty(), tagged?.nextSkip)
+    }
+
+    private fun keywordIds(words: List<String>): List<Int> = client.cached("tmdb-keywords:${words.joinToString("|")}", 7 * 86_400_000L) {
+        words.mapNotNull { word ->
+            val rows = runCatching { objects(tmdb("search/keyword", "query" to word).optJSONArray("results")) }.getOrDefault(emptyList())
+            (rows.firstOrNull { it.optString("name").equals(word, ignoreCase = true) } ?: rows.firstOrNull())
+                ?.optInt("id")?.takeIf { it > 0 }
+        }.distinct()
+    }
+
+    private fun taggedSeries(category: FactualCatalog, page: Int): Page? {
+        val ids = keywordIds(category.keywords).takeIf { it.isNotEmpty() } ?: return null
+        val response = tmdb("discover/tv", "language" to cfg.catalogLanguage, "page" to page.toString(),
+            "include_adult" to "false", "with_keywords" to ids.joinToString("|"), "with_genres" to "99|10764",
+            "sort_by" to "popularity.desc", "vote_count.gte" to "3")
+        val items = withImdbIds("series", response.optJSONArray("results"))
+        return Page(items, if (page < minOf(50, response.optInt("total_pages"))) page * 20 else null)
     }
 
     private fun tmdbPage(catalog: Catalog, skip: Int, filters: DiscoverFilters, serviceId: Int?): Page {
@@ -288,36 +329,60 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             "tmdb.top_rated" -> filters.copy(minRating = maxOf(7, filters.minRating?.takeIf { it in 6..8 } ?: 0))
             else -> filters
         }
-        val params = buildList {
-            add("language" to cfg.catalogLanguage)
-            add("page" to page.toString())
-            if (!trending) {
-                add("include_adult" to "false")
-                addAll(providerFilters.tmdbParams(dateField))
-                catalog.originalLanguage?.let { add("with_original_language" to it) }
-                if (serviceId != null) {
-                    add("watch_region" to cfg.catalogRegion)
-                    add("with_watch_providers" to serviceId.toString())
-                    add("with_watch_monetization_types" to "flatrate")
-                }
-                when (catalog.id) {
-                    "tmdb.recent" -> {
-                        val today = LocalDate.now()
-                        add("$dateField.gte" to today.minusDays(120).toString())
-                        add("$dateField.lte" to today.toString())
-                        add("sort_by" to "$dateField.desc")
-                    }
-                    "tmdb.top_rated" -> {
-                        add("vote_count.gte" to if (type == "tv") "150" else "500")
-                        add("sort_by" to "vote_average.desc")
-                    }
-                    else -> add("sort_by" to "popularity.desc")
-                }
+        val params = linkedMapOf("language" to cfg.catalogLanguage, "page" to page.toString())
+        if (!trending) {
+            params["include_adult"] = "false"
+            params.putAll(providerFilters.tmdbParams(dateField))
+            catalog.originalLanguage?.let { params["with_original_language"] = it }
+            if (serviceId != null) {
+                params["watch_region"] = cfg.catalogRegion
+                params["with_watch_providers"] = serviceId.toString()
+                params["with_watch_monetization_types"] = "flatrate"
             }
+            if (catalog.id == "tmdb.recent") {
+                val today = LocalDate.now()
+                params["$dateField.gte"] = today.minusDays(120).toString()
+                params["$dateField.lte"] = today.toString()
+            }
+            val fallback = when (catalog.id) { "tmdb.recent" -> "newest"; "tmdb.top_rated" -> "rating"; else -> "" }
+            val recent = catalog.id == "tmdb.recent"
+            applyTmdbFilters(params, type, filters.genre, filters.sort.ifEmpty { fallback },
+                minVotesForRating = if (recent) 20 else null, newestFloor = if (recent) 3 else 10,
+                rated = providerFilters.minRating != null)
         }
-        val response = tmdb(path, *params.toTypedArray())
+        val response = tmdb(path, *params.toList().toTypedArray())
         val items = withImdbIds(catalog.type, response.optJSONArray("results"), catalog.originalLanguage)
         return Page(items, if (page < minOf(500, response.optInt("total_pages"))) page * 20 else null)
+    }
+
+    /**
+     * Genre, sort order and the vote floors that keep a sort meaningful: "Highest rated" needs enough votes to leave out
+     * titles rated 10 by three people, and a minimum rating gets a smaller floor for the same reason.
+     */
+    private fun applyTmdbFilters(
+        params: MutableMap<String, String>, kind: String, genre: String, sort: String,
+        minVotesForRating: Int? = null, newestFloor: Int = 10, rated: Boolean = false,
+    ) {
+        val dateField = if (kind == "tv") "first_air_date" else "primary_release_date"
+        tmdbGenres(if (kind == "tv") "series" else "movie")[genre]?.let { params["with_genres"] = it.toString() }
+        var votes = if (rated) (if (kind == "tv") 30 else 50) else 0
+        when (sort) {
+            "rating" -> {
+                params["sort_by"] = "vote_average.desc"
+                votes = maxOf(votes, minVotesForRating ?: if (kind == "tv") 150 else 500)
+            }
+            "newest" -> {
+                // Newest first would otherwise be led by titles nobody has rated yet.
+                params["sort_by"] = "$dateField.desc"
+                votes = maxOf(votes, newestFloor)
+                if (params["$dateField.lte"] == null || params["$dateField.lte"]!! > LocalDate.now().toString()) {
+                    params["$dateField.lte"] = LocalDate.now().toString()
+                }
+            }
+            "oldest" -> { params["sort_by"] = "$dateField.asc"; votes = maxOf(votes, 20) }
+            else -> params["sort_by"] = "popularity.desc"
+        }
+        if (votes > 0) params["vote_count.gte"] = votes.toString()
     }
 
     private fun withImdbIds(
@@ -357,11 +422,12 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
 
     private fun miniseriesPage(filter: String, skip: Int, filters: DiscoverFilters): Page {
         val cap = Regex("\\d+").find(filter)?.value?.toIntOrNull()?.coerceIn(3, 30) ?: 10
-        val filtersForTmdb = filters.tmdbParams().toTypedArray()
         val page = skip / 20 + 1
-        val response = tmdb("discover/tv", "language" to cfg.catalogLanguage, "page" to page.toString(),
-            "include_adult" to "false", "with_type" to "2", "with_status" to "3", "sort_by" to "popularity.desc",
-            *filtersForTmdb)
+        val params = linkedMapOf("language" to cfg.catalogLanguage, "page" to page.toString(),
+            "include_adult" to "false", "with_type" to "2", "with_status" to "3")
+        params.putAll(filters.tmdbParams())
+        applyTmdbFilters(params, "tv", filters.genre, filters.sort, rated = filters.minRating != null)
+        val response = tmdb("discover/tv", *params.toList().toTypedArray())
         val items = withImdbIds("series", response.optJSONArray("results"), episodeCap = cap)
         return Page(items, if (page < minOf(500, response.optInt("total_pages"))) page * 20 else null)
     }
@@ -511,6 +577,17 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
 
         val POPULAR = Catalog("movie", "top", "Popular", description = "Popular titles from Cinemeta.")
         val RATED = Catalog("movie", "rated", "Rated 7.5+", description = "Popular titles with an IMDb rating of 7.5 or higher.")
+        /** TMDB genre ids under the Cinemeta genre names used across Discover. */
+        private val TMDB_MOVIE_GENRES = linkedMapOf("Action" to 28, "Adventure" to 12, "Animation" to 16,
+            "Comedy" to 35, "Crime" to 80, "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Fantasy" to 14,
+            "History" to 36, "Horror" to 27, "Music" to 10402, "Mystery" to 9648, "Romance" to 10749, "Sci-Fi" to 878,
+            "Thriller" to 53, "War" to 10752, "Western" to 37)
+        private val TMDB_TV_GENRES = linkedMapOf("Action & Adventure" to 10759, "Animation" to 16,
+            "Comedy" to 35, "Crime" to 80, "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Kids" to 10762,
+            "Mystery" to 9648, "Reality-TV" to 10764, "Sci-Fi & Fantasy" to 10765, "Soap" to 10766,
+            "War & Politics" to 10768, "Western" to 37)
+        internal fun tmdbGenres(type: String): Map<String, Int> = if (type == "series") TMDB_TV_GENRES else TMDB_MOVIE_GENRES
+
         private val FALLBACK_GENRES = listOf("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary",
             "Drama", "Family", "Fantasy", "History", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller")
     }

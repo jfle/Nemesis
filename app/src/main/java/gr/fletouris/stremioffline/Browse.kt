@@ -78,6 +78,96 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         }
     }
 
+    // ------------------------------------------------------------ Instant availability
+    // Discover titles are checked against your stream providers: "instant" means at least one provider returns a
+    // direct link that it marks as cached by your debrid service (⚡, [RD+] …). A provider that does not mark cache
+    // state at all counts its direct links as instant. Verdicts are kept on the device: instant for 3 days,
+    // not instant for 12 hours, so a title that gets cached later shows up again.
+    private val instantFile by lazy { java.io.File(Core.app.filesDir, "instant-availability.json") }
+    private val instantVerdicts by lazy {
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Boolean>>().also { map ->
+            runCatching {
+                val j = JSONObject(instantFile.readText())
+                for (k in j.keys()) j.optJSONArray(k)?.let { map[k] = it.getLong(0) to it.getBoolean(1) }
+            }
+        }
+    }
+    private val instantPool = java.util.concurrent.Executors.newFixedThreadPool(4)
+
+    fun instantAvailability(type: String, ids: List<String>): JSONObject {
+        val providers = cfg.streamProviders
+        val out = JSONObject()
+        if (providers.isEmpty()) return out.put("providers", false).put("items", JSONObject())
+        val scope = "v2-" + providers.map(OnlinePlayback::sourceKey).sorted().joinToString("|").hashCode().toString(16)
+        val now = System.currentTimeMillis()
+        fun key(id: String) = "$scope:$type:$id"
+        fun fresh(id: String) = instantVerdicts[key(id)]?.takeIf { (at, ok) -> now - at < if (ok) 3 * 86_400_000L else 43_200_000L }
+        val todo = ids.filter { fresh(it) == null }
+        if (todo.isNotEmpty()) {
+            val tasks = todo.map { id -> java.util.concurrent.Callable { id to probeInstant(type, id, providers) } }
+            instantPool.invokeAll(tasks, 25, java.util.concurrent.TimeUnit.SECONDS).forEach { f ->
+                runCatching { f.get() }.getOrNull()?.let { (id, ok) -> if (ok != null) instantVerdicts[key(id)] = now to ok }
+            }
+            saveInstant()
+        }
+        val items = JSONObject()
+        for (id in ids) items.put(id, fresh(id)?.second ?: JSONObject.NULL)
+        return out.put("providers", true).put("items", items)
+    }
+
+    /**
+     * true: a cached link exists; false: providers answered without one; null: no provider could be asked.
+     * A series counts as instant when its first episode or the first episode of its latest released season is: long
+     * running shows often have only their recent seasons cached.
+     */
+    private fun probeInstant(type: String, id: String, providers: List<String>): Boolean? {
+        if (type != "series") return probeInstantId(type, id, providers)
+        val first = probeInstantId(type, "$id:1:1", providers)
+        if (first == true) return true
+        val latest = runCatching {
+            val videos = client.meta("series", id)?.optJSONArray("videos") ?: JSONArray()
+            val now = System.currentTimeMillis()
+            (0 until videos.length()).mapNotNull { videos.optJSONObject(it) }.filter { v ->
+                v.optInt("season", 0) > 1 && v.str("released")?.let { r ->
+                    runCatching { java.time.Instant.parse(r).toEpochMilli() < now }.getOrDefault(false)
+                } == true
+            }.minWithOrNull(compareByDescending<JSONObject> { it.optInt("season") }
+                .thenBy { if (it.has("episode")) it.optInt("episode") else it.optInt("number") })
+        }.getOrNull() ?: return first
+        val episode = if (latest.has("episode")) latest.optInt("episode") else latest.optInt("number")
+        if (episode < 1) return first
+        return probeInstantId(type, "$id:${latest.optInt("season")}:$episode", providers) ?: first
+    }
+
+    private fun probeInstantId(type: String, sid: String, providers: List<String>): Boolean? {
+        var answered = false
+        for (m in providers) {
+            val man = client.manifest(m)
+            if (man.has("_error") || EmbeddedStreams.isWrapper(man) || !servesStreams(man, type, sid)) continue
+            val list = runCatching {
+                val a = client.getJson("${client.base(m)}/stream/$type/$sid.json", 15_000).optJSONArray("streams") ?: JSONArray()
+                (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+            }.getOrNull() ?: continue
+            answered = true
+            val direct = list.filter {
+                Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(it.optString("url")) && !EmbeddedStreams.isLegacyUrl(it.optString("url"))
+            }
+            if (direct.any { CACHED_STREAM.containsMatchIn(U.labelOf(it)) }) return true
+            if (direct.isNotEmpty() && direct.none { UNCACHED_STREAM.containsMatchIn(U.labelOf(it)) }) return true
+        }
+        return if (answered) false else null
+    }
+
+    @Synchronized private fun saveInstant() = runCatching {
+        val cutoff = System.currentTimeMillis() - 3 * 86_400_000L
+        val keep = instantVerdicts.entries.filter { it.value.first > cutoff }.sortedByDescending { it.value.first }.take(4000)
+        val j = JSONObject()
+        for ((k, v) in keep) j.put(k, JSONArray().put(v.first).put(v.second))
+        val tmp = java.io.File(instantFile.path + ".tmp")
+        tmp.writeText(j.toString())
+        tmp.renameTo(instantFile)
+    }
+
     // Upcoming episodes from saved series, with metadata fetched in parallel.
     fun calendar(): JSONArray {
         val followed = history?.all()?.values.orEmpty().filter { !it.optBoolean("removed") && it.optString("type") == "series" }
@@ -659,7 +749,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
 
     companion object {
         private val IMDB_TITLE = Regex("tt\\d+")
-        private val CACHED_STREAM = Regex("""⚡|\[(?:RD|AD|PM|TB|DL)\+\]""", RegexOption.IGNORE_CASE)
+        private val CACHED_STREAM = Regex("""⚡|🌩|\[(?:RD|AD|PM|TB|DL|ED|OC|PK|DB|EN)\+\]|\binstant\b""", RegexOption.IGNORE_CASE)
+        private val UNCACHED_STREAM = Regex("""⬇|⏳|\[(?:RD|AD|PM|TB|DL|ED|OC|PK|DB|EN)\s*download\]|\buncached\b""", RegexOption.IGNORE_CASE)
         /** Results ranked per add-on, and streams kept after ranking (choose-a-stream list and automatic picks). */
         const val STREAMS_RANKED_PER_SOURCE = 80
         const val STREAMS_KEPT = 20

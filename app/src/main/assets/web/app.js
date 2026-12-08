@@ -591,7 +591,22 @@ async function playOnline(type, id, pick = false) {
 }
 
 // ---------------------------------------------------------------- Discover
-const DISCOVER = { type: 'movie', catalog: 'top', filter: '', sort: '', decade: '', minRating: '' };
+// Two strips, one job each: the first picks what to browse (movies or series, then a catalog), the second narrows it
+// (genre, year, rating, sort, instant only). Every control is a plain button in a horizontal strip, so the remote moves
+// left/right through a strip and up/down between strips without opening anything; a filter opens a short list in the
+// sheet. Only the filters the chosen catalog supports are shown, as in Stremio's Discover.
+// Instant: titles are checked against your stream providers for a link cached by your debrid service. Niche catalogs
+// (Greek, factual TV) show only instant titles by default; elsewhere the posters are marked.
+const DISCOVER = { type: 'movie', catalog: 'top', filter: '', genre: '', years: '', minRating: '', sort: '', instant: null };
+const DISCOVER_RATINGS = [['', 'Any'], ['6', '6+'], ['7', '7+'], ['8', '8+']];
+const DISCOVER_SORTS = [['', 'Popular'], ['rating', 'Highest rated'], ['newest', 'Newest'], ['oldest', 'Oldest']];
+const discoverYears = () => [['', 'Any'], ...Array.from({ length: 5 }, (_, i) => {
+  const year = new Date().getFullYear() - i;
+  return ['y' + year, String(year)];
+}), ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '1990s'], ['1980', '1980s'], ['old', 'Before 1980']];
+const INSTANT = new Map(); // "type:id" → true | false | 'unknown', for this app session (the device keeps verdicts for days)
+const instantKey = (m) => `${m.type}:${m.id}`;
+
 route(/^\/discover$/, async () => {
   window.titleSource = 'discover';
   $('#app').innerHTML = `${pageHeader('Discover', { brand: true })}<div class="page"><div id="discover-filters"></div><div id="discover-results" aria-live="polite"><p class="muted">Loading catalogs…</p></div></div>`;
@@ -611,134 +626,208 @@ route(/^\/discover$/, async () => {
     return;
   }
   if (!catalogs.some(entry => entry.type === DISCOVER.type)) DISCOVER.type = catalogs[0].type;
-  let request = 0;
-  let results = [];
-  let offset = 0;
-  function drawFilters() {
-    const filtersExpanded = $('.catalog-advanced', controls)?.open ?? false;
+  let request = 0;      // changes whenever the catalog or a server-side filter changes
+  let results = [];     // titles loaded so far, in catalog order
+  let offset = 0;       // next page, or null at the end
+  let loading = false;
+  let checking = 0;     // request whose instant check is running
+  let providers = true; // false when no stream provider is set up
+  let autoLoads = 0;    // pages fetched automatically to fill an instant-only grid
+
+  const current = () => catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog);
+  const instantOn = () => DISCOVER.instant ?? Boolean(current()?.instantDefault);
+  const optionLabel = (options, value) => (options.find(([key]) => key === value) || options[0])[1];
+
+  function normalize() {
     const available = catalogs.filter(entry => entry.type === DISCOVER.type);
     const catalog = available.find(entry => entry.id === DISCOVER.catalog) || available[0];
     DISCOVER.catalog = catalog.id;
     if (!catalog.options.includes(DISCOVER.filter)) DISCOVER.filter = catalog.required ? catalog.options[0] || '' : '';
-    const showYears = !['year', 'tmdb.recent'].includes(catalog.id);
-    if (!showYears) DISCOVER.decade = '';
-    const services = available.filter(entry => entry.service);
-    const factual = available.filter(entry => entry.group === 'factual');
-    const catalogButtons = (entries) => entries.map(entry => `<button type="button" data-discover-catalog="${esc(entry.id)}"
-      aria-pressed="${entry.id === catalog.id}">${esc(entry.name)}</button>`).join('');
-    const years = [['', 'Any year'], ...Array.from({ length: 5 }, (_, i) => {
-      const year = new Date().getFullYear() - i;
-      return ['y' + year, String(year)];
-    }), ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '1990s'], ['1980', '1980s'], ['old', 'Before 1980']];
-    const filterLabel = () => {
-      const count = [DISCOVER.decade, DISCOVER.minRating, DISCOVER.sort].filter(Boolean).length;
-      return count ? ` (${count})` : '';
+    if (!(catalog.genres || []).includes(DISCOVER.genre)) DISCOVER.genre = '';
+    if (catalog.years === false) DISCOVER.years = '';
+    return { available, catalog };
+  }
+
+  function filterDefs(catalog) {
+    const defs = [];
+    if (catalog.options.length) {
+      defs.push({ key: 'filter', title: catalog.filterLabel || 'Category', options: catalog.options.map(option => [option, option]), fixed: true });
+    }
+    if (catalog.genres?.length) defs.push({ key: 'genre', title: 'Genre', options: [['', 'All'], ...catalog.genres.map(genre => [genre, genre])] });
+    if (catalog.years !== false) defs.push({ key: 'years', title: 'Year', options: discoverYears() });
+    defs.push({ key: 'minRating', title: 'Rating', options: DISCOVER_RATINGS });
+    defs.push({ key: 'sort', title: 'Sort', options: DISCOVER_SORTS });
+    return defs;
+  }
+  const activeFilters = (catalog) => filterDefs(catalog).filter(def => !def.fixed && DISCOVER[def.key] !== '');
+
+  function drawFilters() {
+    const { available, catalog } = normalize();
+    const groups = [
+      ['', available.filter(entry => !entry.service && !entry.group)],
+      ['Services', available.filter(entry => entry.service)],
+      ['Factual TV', available.filter(entry => entry.group === 'factual')],
+    ].filter(([, list]) => list.length);
+    const catalogChip = (entry) => `<button type="button" class="chip" data-discover-catalog="${esc(entry.id)}"
+      aria-pressed="${entry.id === catalog.id}">${esc(entry.name)}</button>`;
+    const pill = (def) => {
+      const on = !def.fixed && DISCOVER[def.key] !== '';
+      return `<button type="button" class="chip filter-pill${on ? ' on' : ''}" data-filter="${def.key}" aria-haspopup="dialog"><span class="pill-k">${esc(def.title)}</span><b>${esc(optionLabel(def.options, DISCOVER[def.key]))}</b><span class="pill-caret" aria-hidden="true">▾</span></button>`;
     };
-    const hasTmdb = available.some(entry => entry.id === 'tmdb.trending');
-    controls.innerHTML = `<section class="catalog-menu" aria-label="Catalog menu">
-      <div class="catalog-menu-top">
+    const instant = instantOn();
+    controls.innerHTML = `<section class="discover-bar" aria-label="Catalogs and filters">
+      <div class="discover-line">
         <div class="catalog-media" role="group" aria-label="Media type">
           ${[['movie', 'Movies'], ['series', 'Series']].filter(([type]) => catalogs.some(entry => entry.type === type))
             .map(([type, label]) => `<button type="button" data-discover-type="${type}" aria-pressed="${type === DISCOVER.type}">${label}</button>`).join('')}
         </div>
-        ${services.length ? filterSelect('discover-service', 'Streaming service',
-          [['', 'Choose a service'], ...services.map(entry => [entry.id, entry.name])], catalog.service ? catalog.id : '') : ''}
+        <div class="chips catalog-strip" role="group" aria-label="Catalog">
+          ${groups.map(([name, list]) => `${name ? `<span class="chip-group" aria-hidden="true">${esc(name)}</span>` : ''}${list.map(catalogChip).join('')}`).join('')}
+        </div>
       </div>
-      <div class="catalog-links" role="group" aria-label="Browse catalogs">
-        ${catalogButtons(available.filter(entry => !entry.service && !entry.group))}
+      <div class="chips filter-strip" role="group" aria-label="Filters">
+        ${filterDefs(catalog).map(pill).join('')}
+        <button type="button" class="chip instant-pill${instant ? ' on' : ''}" data-instant aria-pressed="${instant}"><span aria-hidden="true">⚡</span> Instant only</button>
+        ${activeFilters(catalog).length ? '<button type="button" class="chip clear-pill" data-clear>Clear filters</button>' : ''}
       </div>
-      ${factual.length ? `<div class="catalog-factual" role="group" aria-labelledby="catalog-factual-title">
-        <h2 id="catalog-factual-title">Factual TV</h2>
-        <div class="catalog-links">${catalogButtons(factual)}</div>
-      </div>` : ''}
-      <div class="catalog-filters">
-        ${catalog.options.length ? filterSelect('discover-filter', catalog.filterLabel || 'Category',
-          catalog.options.map(option => [option, option]), DISCOVER.filter) : ''}
-        <details class="catalog-advanced"${filtersExpanded ? ' open' : ''}>
-          <summary>Filters<span id="discover-active-filters">${filterLabel()}</span></summary>
-          <div class="catalog-advanced-fields">
-            ${showYears ? filterSelect('discover-decade', 'Years', years, DISCOVER.decade) : ''}
-            ${filterSelect('discover-rating', 'Minimum rating', [['', 'Any rating'], ['6', '6+'], ['7', '7+'], ['8', '8+']], DISCOVER.minRating)}
-            ${filterSelect('discover-sort', 'Sort loaded titles', [['', 'Catalog order'], ['new', 'Newest first'], ['old', 'Oldest first'], ['rating', 'Highest rating']], DISCOVER.sort)}
-          </div>
-        </details>
-      </div>
-      ${hasTmdb ? '' : '<p class="catalog-setup">Add TMDB in <a href="#/sources">Account &amp; sources</a> for more catalogs.</p>'}
+      ${available.some(entry => entry.id === 'tmdb.trending') ? '' : '<p class="catalog-setup">Add TMDB in <a href="#/sources">Account &amp; sources</a> for more catalogs, genres and sorting.</p>'}
     </section>`;
-    const servicePlaceholder = $('#discover-service option[value=""]', controls);
-    if (servicePlaceholder) servicePlaceholder.disabled = true;
-    controls.onclick = (event) => {
-      const button = event.target.closest('[data-discover-type], [data-discover-catalog]');
-      if (!button || button.getAttribute('aria-pressed') === 'true') return;
-      const { discoverType, discoverCatalog } = button.dataset;
-      if (discoverType) DISCOVER.type = discoverType;
-      else {
-        DISCOVER.catalog = discoverCatalog;
-        DISCOVER.filter = '';
-      }
-      drawFilters();
-      const selector = discoverType ? `[data-discover-type="${discoverType}"]` :
-        `[data-discover-catalog="${CSS.escape(discoverCatalog)}"]`;
-      controls.querySelector(selector)?.focus();
-      loadPage(true);
-    };
-    controls.onchange = (event) => {
-      const id = event.target.id;
-      const key = { 'discover-decade': 'decade', 'discover-rating': 'minRating', 'discover-sort': 'sort',
-        'discover-service': 'catalog', 'discover-filter': 'filter' }[id];
-      if (!key || (key === 'catalog' && !event.target.value)) return;
-      DISCOVER[key] = event.target.value;
-      if (key === 'catalog') {
-        DISCOVER.filter = '';
-        drawFilters();
-        $('#discover-service', controls)?.focus();
-      } else {
-        $('#discover-active-filters', controls).textContent = filterLabel();
-      }
-      if (key === 'sort') {
-        if (!box.querySelector('[aria-busy="true"]')) drawResults();
-      } else loadPage(true);
-    };
   }
+
+  // Redraw the strips, keep focus on the same control, then reload or just redraw the grid.
+  function refresh(focusSelector, reload = true) {
+    drawFilters();
+    const target = controls.querySelector(focusSelector);
+    if (target) {
+      target.focus({ preventScroll: true });
+      // Scroll once translated labels have their final width, so the chosen chip is fully in view.
+      requestAnimationFrame(() => { if (document.activeElement === target) navigation.focus(target); });
+    }
+    if (reload) loadPage(true); else drawResults();
+  }
+
+  function openFilter(key) {
+    const def = filterDefs(current()).find(entry => entry.key === key);
+    if (!def) return;
+    sheetClosed = null;
+    sheet(`<h3>${esc(def.title)}</h3><div class="filter-options">${def.options.map(([value, name]) => {
+      const chosen = value === DISCOVER[key];
+      return `<button class="opt" data-value="${esc(value)}" aria-pressed="${chosen}">${chosen ? ICON.ok : '<span class="opt-gap"></span>'}<span>${esc(name)}</span></button>`;
+    }).join('')}</div>`);
+    const chosen = $('#sheet .opt[aria-pressed="true"]') || $('#sheet .opt');
+    if (chosen) navigation.focus(chosen);
+    document.querySelectorAll('#sheet .filter-options .opt').forEach(option => {
+      option.onclick = () => {
+        const value = option.dataset.value;
+        closeSheet();
+        const selector = `[data-filter="${key}"]`;
+        if (value === DISCOVER[key]) { const pill = controls.querySelector(selector); if (pill) navigation.focus(pill); return; }
+        DISCOVER[key] = value;
+        // The app sorts what it has loaded when the catalog's source cannot sort.
+        refresh(selector, !(key === 'sort' && !current().serverSort));
+      };
+    });
+  }
+
+  controls.onclick = (event) => {
+    const button = event.target.closest('button');
+    if (!button || !controls.contains(button)) return;
+    const { discoverType, discoverCatalog, filter } = button.dataset;
+    if (discoverType || discoverCatalog) {
+      if (button.getAttribute('aria-pressed') === 'true') return;
+      if (discoverType) DISCOVER.type = discoverType;
+      else { DISCOVER.catalog = discoverCatalog; DISCOVER.filter = ''; }
+      DISCOVER.instant = null; // each catalog starts with its own default
+      refresh(discoverType ? `[data-discover-type="${discoverType}"]` : `[data-discover-catalog="${CSS.escape(discoverCatalog)}"]`);
+    } else if (filter) {
+      openFilter(filter);
+    } else if ('instant' in button.dataset) {
+      DISCOVER.instant = !instantOn();
+      autoLoads = 0;
+      refresh('[data-instant]', false);
+      checkInstant(request);
+    } else if ('clear' in button.dataset) {
+      const serverSide = DISCOVER.genre || DISCOVER.years || DISCOVER.minRating || (DISCOVER.sort && current().serverSort);
+      Object.assign(DISCOVER, { genre: '', years: '', minRating: '', sort: '' });
+      refresh('[data-filter]', Boolean(serverSide));
+    }
+  };
+
   function shownResults() {
     let list = results.slice();
-    const year = (item) => parseInt(item.year, 10) || 0;
-    const sorts = { new: (a, b) => year(b) - year(a), old: (a, b) => (year(a) || 9999) - (year(b) || 9999), rating: (a, b) => (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0) };
-    if (sorts[DISCOVER.sort]) list.sort(sorts[DISCOVER.sort]);
+    const catalog = current();
+    if (DISCOVER.sort && !catalog.serverSort) {
+      const year = (item) => parseInt(item.year, 10) || 0;
+      const sorts = {
+        newest: (a, b) => year(b) - year(a),
+        oldest: (a, b) => (year(a) || 9999) - (year(b) || 9999),
+        rating: (a, b) => (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0),
+      };
+      if (sorts[DISCOVER.sort]) list.sort(sorts[DISCOVER.sort]);
+    }
+    if (instantOn() && providers) list = list.filter(item => INSTANT.get(instantKey(item)) === true);
     return list;
   }
-  function drawResults(focusFrom = null) {
-    const shown = shownResults();
-    const catalogName = catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog)?.name || 'Titles';
-    box.innerHTML = shown.length
-      ? `<h2 class="results-title">${esc(catalogName)}</h2><div class="lgrid discover-grid">${shown.map(tile).join('')}</div>`
-      : '<div class="empty"><h2>No titles found</h2><p class="muted">Try a different catalog or filter.</p></div>';
-    const description = catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog)?.description;
-    if (shown.length && description) $('.results-title', box).insertAdjacentHTML('afterend',
-      `<p class="catalog-description muted">${esc(description)}</p>`);
-    if (offset !== null) {
-      if (!shown.length) $('.empty p', box).textContent = 'There are more titles to check. Use Load more to continue.';
-      box.insertAdjacentHTML('beforeend', '<button class="btn grey" id="more-discover">Load more</button>');
-      $('#more-discover', box).onclick = () => loadPage(false);
-    }
-    if (focusFrom !== null && document.activeElement === document.body) box.querySelectorAll('.poster')[focusFrom]?.focus();
+
+  function discoverTile(m) {
+    const verdict = INSTANT.get(instantKey(m));
+    const mark = verdict === true ? '<span class="instant-badge" aria-label="Instant link">⚡</span>'
+      : verdict === false ? '<span class="instant-badge none">Not cached</span>' : '';
+    return tile(m).replace('</a>', `${mark}</a>`);
   }
-  async function loadPage(reset) {
-    const current = ++request;
-    if (reset) { results = []; offset = 0; }
-    const button = $('#more-discover', box);
-    if (button) button.disabled = true;
+
+  function drawResults(focusFrom = null) {
+    const restore = navigation.remember(box);
+    const catalog = current();
+    const shown = shownResults();
+    const instant = instantOn() && providers;
+    const pending = results.filter(item => !INSTANT.has(instantKey(item))).length;
+    // Each piece is its own element so the interface language can translate it.
+    const narrowed = activeFilters(catalog).map(def =>
+      `<span>${esc(def.title)}</span>: <span>${esc(optionLabel(def.options, DISCOVER[def.key]))}</span>`);
+    const fixed = catalog.options.length ? [`<span>${esc(DISCOVER.filter)}</span>`] : [];
+    const line = [catalog.description && `<span>${esc(catalog.description)}</span>`, ...fixed, ...narrowed].filter(Boolean).join(' · ');
+    let status = '';
+    if (instant && results.length) {
+      status = pending ? `Checking for instant links… ${results.length - pending} of ${results.length}`
+        : `${shown.length} of ${results.length} titles have an instant link`;
+    } else if (!providers && DISCOVER.instant !== false && instantOn()) {
+      status = 'Add a stream provider in Settings to check which titles have instant links.';
+    }
+    let grid;
+    if (shown.length) grid = `<div class="lgrid discover-grid">${shown.map(discoverTile).join('')}</div>`;
+    else if (instant && (pending || loading)) grid = '';
+    else if (instant && results.length) grid = `<div class="empty"><h2>No instant titles yet</h2><p class="muted">None of the titles checked so far is cached by your debrid service. ${offset !== null ? 'Load more to check further, or turn' : 'Turn'} off Instant only to see them all.</p></div>`;
+    else grid = '<div class="empty"><h2>No titles found</h2><p class="muted">Try a different catalog or clear the filters.</p></div>';
+    box.innerHTML = `<div class="results-head"><h2 class="results-title">${esc(catalog.name)}</h2>
+      ${line ? `<p class="catalog-description muted">${line}</p>` : ''}
+      ${status ? `<p class="instant-status" role="status">${esc(status)}</p>` : ''}</div>${grid}
+      ${offset !== null ? `<button class="btn grey" id="more-discover"${loading ? ' aria-busy="true"' : ''}>${loading ? 'Loading…' : 'Load more'}</button>` : ''}`;
+    $('#more-discover', box)?.addEventListener('click', () => loadPage(false));
+    if (focusFrom !== null) box.querySelectorAll('.poster')[focusFrom]?.focus();
+    else restore();
+  }
+
+  async function loadPage(reset, automatic = false) {
+    if (reset) { request++; results = []; offset = 0; autoLoads = 0; loading = false; }
+    if (loading || offset === null) return;
+    const token = request;
+    const fromButton = document.activeElement?.id === 'more-discover';
+    const shownBefore = shownResults().length;
+    loading = true;
     if (reset) box.innerHTML = '<p class="muted" aria-busy="true">Loading titles…</p>';
-    const before = results.length;
+    else if (!automatic) { autoLoads = 0; drawResults(); }
+    const catalog = current();
     const params = new URLSearchParams({ type: DISCOVER.type, catalog: DISCOVER.catalog, filter: DISCOVER.filter,
-      years: DISCOVER.decade, minRating: DISCOVER.minRating });
+      genre: DISCOVER.genre, years: DISCOVER.years, minRating: DISCOVER.minRating, sort: catalog.serverSort ? DISCOVER.sort : '' });
     const ids = new Set(results.map((item) => item.id));
+    const before = results.length;
     try {
-      for (let loaded = 0; loaded < 2 && offset !== null; loaded++) {
+      for (let fetched = 0; fetched < 2 && offset !== null; fetched++) {
         const previous = offset;
         params.set('skip', String(previous));
         const data = await api(`/api/discover/page?${params}`);
-        if (current !== request || !box.isConnected) return;
+        if (token !== request || !box.isConnected) return;
         for (const item of data.items) {
           if (ids.has(item.id)) continue;
           ids.add(item.id);
@@ -747,17 +836,54 @@ route(/^\/discover$/, async () => {
         offset = data.nextSkip > previous ? data.nextSkip : null;
         if (results.length > before) break;
       }
-      drawResults(!reset && results.length > before && !DISCOVER.sort ? before : null);
+      loading = false;
+      const grew = shownResults().length > shownBefore;
+      drawResults(fromButton && grew && !(DISCOVER.sort && !catalog.serverSort) ? shownBefore : null);
+      checkInstant(token);
     } catch (error) {
-      if (current !== request || !box.isConnected) return;
-      if (results.length > before) { drawResults(); toast(error.message); }
-      else if (button) { button.disabled = false; toast(error.message); }
+      if (token !== request || !box.isConnected) return;
+      loading = false;
+      if (results.length) { drawResults(); toast(error.message); }
       else {
         box.innerHTML = `<p class="form-error">${esc(error.message)}</p><button class="btn grey" id="retry-discover">Try again</button>`;
         $('#retry-discover', box).onclick = () => loadPage(true);
       }
     }
   }
+
+  // Ask the device which loaded titles have an instant link, 8 at a time, redrawing as answers arrive.
+  async function checkInstant(token) {
+    if (checking === token) return;
+    checking = token;
+    try {
+      while (token === request && box.isConnected) {
+        const batch = results.filter(item => !INSTANT.has(instantKey(item))).slice(0, 8);
+        if (!batch.length) break;
+        let data;
+        try {
+          data = await api(`/api/discover/availability?type=${encodeURIComponent(DISCOVER.type)}&ids=${batch.map(item => item.id).join(',')}`);
+        } catch (_) { break; }
+        if (token !== request || !box.isConnected) return;
+        providers = data.providers !== false;
+        if (!providers) { drawResults(); break; }
+        for (const item of batch) {
+          const verdict = data.items?.[item.id];
+          INSTANT.set(instantKey(item), verdict === true ? true : verdict === false ? false : 'unknown');
+        }
+        drawResults();
+      }
+      // Instant only: keep the grid useful by checking a few more pages on its own.
+      if (token === request && box.isConnected && instantOn() && providers && !loading && offset !== null &&
+          shownResults().length < 12 && autoLoads < 4) {
+        autoLoads++;
+        if (checking === token) checking = 0;
+        loadPage(false, true);
+      }
+    } finally {
+      if (checking === token) checking = 0;
+    }
+  }
+
   drawFilters();
   await loadPage(true);
 });

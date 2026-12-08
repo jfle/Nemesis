@@ -2,6 +2,13 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.4
+
+- **Discover redesigned for the remote.** One strip picks what to browse (Movies or Series, then a catalog, with streaming services and Factual TV grouped in the same strip); a second strip narrows it with **Genre, Year, Rating and Sort** buttons. Every control is a button you move through with left/right, and each filter opens a short list. No more drop-downs or a hidden Filters box.
+- **Genre and sorting on every catalog that supports them**: Popular, Top rated, New releases, Greek, Limited series and each streaming service. Sorting by rating needs enough votes, so titles rated 10 by a handful of people stay out.
+- **Instant only.** Discover checks your stream providers and marks titles that have a link cached by your debrid service (⚡) or none (Not cached). Greek and Factual TV catalogs show only instant titles by default; the ⚡ Instant only button switches it for any catalog. Results are remembered on the device for days.
+- **Factual TV catalogs grow** (with a TMDB key): Science & nature, Cars & restoration and Auctions & collectibles add popular reality and documentary series tagged with their theme after the editorial picks.
+
 ## 5.3.2
 
 - **Faster subtitle sync.** The automatic check starts about 3 seconds after a subtitle loads (was 20 s), keeps listening without pausing, and accepts a clear result sooner. Typically 1-2 minutes on a first watch.
