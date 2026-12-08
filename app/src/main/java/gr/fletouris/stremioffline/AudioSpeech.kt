@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.nio.ByteOrder
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -39,7 +40,7 @@ object AudioSpeech {
             if (e - s >= 120) Cue(s, e, "") else null
         }
         val minutes = (toMs - fromMs) / 60_000.0
-        return spans.takeIf { it.size >= 8 && it.size >= minutes * 1.5 }
+        return spans.takeIf { it.size >= MIN_SPANS && it.size >= minutes * 1.5 }
     }
 
     fun cached(video: File): List<Win>? = runCatching {
@@ -92,7 +93,7 @@ object AudioSpeech {
                 val win = withDecoder(ex, t, fmt) { decodeWindow(ex, it, fromMs, fromMs + lengthMs, deadline) }
                     ?: continue
                 android.util.Log.i("NemesisSync", "listened track $t from ${fromMs / 1000}s for ${lengthMs / 1000}s: ${win.spans.size} speech spans (${if (win.neural) "Silero" else "energy"}) in ${System.currentTimeMillis() - began} ms")
-                if (win.spans.size >= 8) return win
+                if (win.spans.size >= MIN_SPANS) return win
             }
             return null
         } catch (e: Exception) { android.util.Log.w("NemesisSync", "listen failed: $e"); return null } finally { ex.release() }
@@ -281,10 +282,55 @@ object AudioSpeech {
         return if (va <= 1e-9 || vb <= 1e-9) 0.0 else (sab - sa * sb / n) / Math.sqrt(va * vb)
     }
 
-    /** One listened-to stretch against a subtitle: (ms the subtitle runs ahead of the speech, quality 0–1), or null when unclear. */
-    fun matchWindow(cues: List<Cue>, win: Win): Pair<Long, Double>? {
-        val f = fits(cues, listOf(win)).firstOrNull() ?: return null
-        return if (f.r >= 0.28 && f.r - f.rMed >= 0.15) f.offset to f.r else null
+    /** Fewest speech spans a listened stretch needs to count as evidence. */
+    const val MIN_SPANS = 6
+
+    /**
+     * The verdict on several listened stretches against one subtitle: [offset] = ms the subtitle runs ahead of the
+     * speech (the shift to apply is −offset), [r] = averaged correlation at that lag, [margin] = how far it stands
+     * above the best lag more than 2 s away, [agree] = stretches whose own best lag is within 0.5 s of it.
+     */
+    class Match(val offset: Long, val r: Double, val margin: Double, val agree: Int, val windows: Int, val accepted: Boolean) {
+        override fun toString() = "offset=$offset r=%.2f margin=%.2f agree=$agree/$windows accepted=$accepted".format(java.util.Locale.ROOT, r, margin)
+    }
+
+    /**
+     * Times a subtitle against everything heard so far (5.3.1). Every stretch gives a correlation curve over ±200 s
+     * and the curves are averaged, so only a lag that fits all of them stands out.
+     *
+     * Why: a single 45 s stretch (≈10 speech spans) is not enough evidence for a ±200 s search. On Tulsa King
+     * S04E08 (seven English subtitles, true shift +5.6 s, checked against the whole episode) single 45 s stretches
+     * produced a wrong shift in 29% of attempts — up to 177 s off, and the +2.6 s the Living Room box applied.
+     * Averaging 60 s stretches with this gate gave 0 wrong shifts in 441 attempts (92% decided within 4 stretches)
+     * and accepted none of 128 attempts with another episode's subtitles.
+     *
+     * Accepted only with ≥ 2 stretches that each peak within 0.5 s of the common lag, r ≥ 0.30, and a margin of
+     * ≥ 0.10 over the best lag more than 2 s away. Null when there is not enough to weigh yet.
+     */
+    fun matchWindows(cues: List<Cue>, wins: List<Win>): Match? {
+        val use = wins.filter { it.spans.size >= MIN_SPANS }
+        if (cues.size < 20 || use.size < 2) return null
+        val lo = (use.minOf { it.start } - SEARCH - 5000).coerceAtLeast(-SEARCH)
+        val hi = max(cues.maxOf { it.end }, use.maxOf { it.end }) + SEARCH
+        val sub = mask(cues, lo, hi, STEP)
+        val kMax = (SEARCH / STEP).toInt()
+        val curves = use.map { w ->
+            val a = mask(w.spans, w.start, w.end, STEP); val base = ((w.start - lo) / STEP).toInt()
+            DoubleArray(2 * kMax + 1) { corr(a, sub, base, it - kMax) }
+        }
+        val avg = DoubleArray(2 * kMax + 1) { i -> curves.sumOf { it[i] } / curves.size }
+        val bi = avg.indices.maxBy { avg[it] }
+        var second = -1.0
+        for (i in avg.indices) if (abs(i - bi) > 20 && avg[i] > second) second = avg[i]
+        val agree = curves.count { c -> abs(c.indices.maxBy { c[it] } - bi) <= 5 }
+        val margin = avg[bi] - second
+        val accepted = agree >= 2 && avg[bi] >= 0.30 && margin >= 0.10
+        // refine at 20 ms around the winner, over all stretches together
+        val sub20 = mask(cues, lo, hi, 20)
+        val a20 = use.map { mask(it.spans, it.start, it.end, 20) to ((it.start - lo) / 20).toInt() }
+        val k0 = (bi - kMax) * 5
+        val bestK = (k0 - 6..k0 + 6).maxBy { k -> a20.sumOf { (a, base) -> corr(a, sub20, base, k) } }
+        return Match(bestK * 20L, avg[bi], margin, agree, use.size, accepted)
     }
 
     private class Fit(val centre: Long, val offset: Long, val r: Double, val r0: Double, val rMed: Double)

@@ -87,6 +87,9 @@ class PlayerActivity : AppCompatActivity() {
     private var subOffset = 0L                      // ms; + = subtitles later
     private var cues: List<Cue> = emptyList()
     private val speechTap = SpeechTap()
+    /** Speech heard during this playback (5.3.1): it belongs to the video, so every subtitle is weighed against all of it. */
+    private val heard = ArrayList<AudioSpeech.Win>()
+    private var listenChunks = 0
     private val introTap = IntroTap()
     private var listening: Runnable? = null
     private var autoDone = false
@@ -400,6 +403,7 @@ class PlayerActivity : AppCompatActivity() {
             playbackSpeeds[preferenceIndex("speed", 1, playbackSpeeds.size)] == 1f
         selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(tunneled))
         android.util.Log.i("NemesisPlayer", "Media3 start: tunneling=$tunneled ffmpeg=on")
+        synchronized(heard) { heard.clear() }
         val builder = ExoPlayer.Builder(this, factory).setTrackSelector(selector)
             .setSeekBackIncrementMs(SeekControls.stepMs).setSeekForwardIncrementMs(SeekControls.stepMs)
             .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 120_000, 1_000, 2_500).setBackBuffer(60_000, true).build())
@@ -583,10 +587,11 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
         if (addonSubtitle != file && !track.translationUpdate) subOffset = 0
+        val update = track.translationUpdate && addonSubtitle != null && subChoice == "addon"
         addonSubtitle = file
         addonSubtitleLanguage = track.lang
         addonSubtitleLabel = "${AudioLanguages.display(track.lang)} · ${track.source}"
-        applyChoice("addon")
+        applyChoice("addon", update)
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -645,16 +650,20 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyChoice(choice: String?) {
+    /** [update]: the same add-on subtitle grew (an AI translation filling in) — keep its timing and any running check. */
+    private fun applyChoice(choice: String?, update: Boolean = false) {
         if (choice != "addon") onlineSubtitles?.cancelAutomatic()
-        listening?.let { handler.removeCallbacks(it) }
-        listening = null
+        if (choice == null || choice == "off" || choice == "builtin") {
+            listening?.let { handler.removeCallbacks(it) }
+            listening = null
+            speechTap.cancel()
+        }
         val builtin = choice == "builtin"
         subChoice = choice
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !builtin).build() }
         if (!builtin) view.subtitleView?.setCues(emptyList())
         loadCues(); renderCues(); savePref()
-        watchSubtitleSound()
+        if (!update) watchSubtitleSound()
     }
 
     private fun watchSubtitleSound() {
@@ -664,7 +673,8 @@ class PlayerActivity : AppCompatActivity() {
         if (subOffset != 0L || cues.size < 20) return
         val status = subChoice?.let { syncRec?.optJSONObject(it)?.optString("status") }
         if (status !in setOf("embedded", "ok", "synced", "split")) {
-            handler.postDelayed(autoSyncRun, 20_000)
+            // speech heard for an earlier subtitle times this one at once
+            handler.postDelayed(autoSyncRun, if (synchronized(heard) { heard.size } >= 2) 1_000 else 20_000)
         }
     }
 
@@ -752,27 +762,68 @@ class PlayerActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    /** Manual "sync with the audio": listen to about 90 s of what is playing, compare the speech with the subtitle, set the delay. */
+    /**
+     * "Sync with the audio" (manual) and the automatic check: hear 60 s stretches of what is playing, one after
+     * another, and weigh the subtitle against everything heard (see [AudioSpeech.matchWindows]) until the verdict
+     * is clear or [StreamSubSync.MAX_CHUNKS] stretches were heard.
+     */
     private fun listenAndSync(auto: Boolean = false) {
         val p = player ?: return
         if (cues.size < 20 || subChoice == "off" || subChoice == "builtin") { if (!auto) Toast.makeText(this, el("Choose a subtitle file first"), Toast.LENGTH_LONG).show(); return }
         if (!p.isPlaying) { if (!auto) Toast.makeText(this, el("Start playing first, in a part with dialogue"), Toast.LENGTH_LONG).show(); return }
-        speechTap.begin(90_000)
-        if (!auto) Toast.makeText(this, el("Listening for about 90 s — keep watching, don't skip"), Toast.LENGTH_LONG).show()
         listening?.let { handler.removeCallbacks(it) }
+        listenChunks = 0
+        if (!auto) Toast.makeText(this, el("Listening for up to 4 minutes — keep watching, don't skip"), Toast.LENGTH_LONG).show()
+        val token = Runnable {}
+        listening = token
+        weighHeard(auto, token)
+    }
+
+    /** Weighs the current subtitle against all speech heard (off the UI thread); listens to another stretch if unclear. */
+    private fun weighHeard(auto: Boolean, token: Runnable) {
+        val subtitle = cues
+        val wins = synchronized(heard) { heard.toList() }
+        Thread {
+            val m = AudioSpeech.matchWindows(subtitle, wins)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || listening !== token) return@runOnUiThread
+                if (m != null) android.util.Log.i("NemesisSync", "engine=media3 auto=$auto cues=${subtitle.size} heard=${wins.size} (${wins.sumOf { it.spans.size }} spans) $m")
+                when {
+                    m?.accepted == true && cues === subtitle -> { listening = null; applyListened(m, wins, auto) }
+                    m?.accepted == true -> weighHeard(auto, token) // the subtitle changed meanwhile: weigh the new one
+                    listenChunks >= StreamSubSync.MAX_CHUNKS -> {
+                        listening = null
+                        if (!auto) Toast.makeText(this@PlayerActivity, el("Couldn't match the subtitle to the speech. Try again in a talkative scene."), Toast.LENGTH_LONG).show()
+                    }
+                    else -> listenStretch(auto)
+                }
+            }
+        }.apply { name = "subtitle-weigh"; priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    private fun listenStretch(auto: Boolean) {
+        listenChunks++
+        speechTap.begin(StreamSubSync.CHUNK_MS)
         val check = object : Runnable {
             override fun run() {
+                if (listening !== this) return
                 when {
                     speechTap.aborted -> { if (!auto) Toast.makeText(this@PlayerActivity, el("Sync cancelled (you skipped). Try again."), Toast.LENGTH_LONG).show(); listening = null }
                     speechTap.unsupported -> { if (!auto) Toast.makeText(this@PlayerActivity, el("This audio format can't be listened to"), Toast.LENGTH_LONG).show(); listening = null }
                     speechTap.finished -> {
-                        listening = null
                         // Silero VAD takes a moment on a TV box: work it out off the UI thread
-                        val subtitle = cues
+                        val token = this
                         Thread {
                             val win = speechTap.result()
-                            val m = win?.let { AudioSpeech.matchWindow(subtitle, it) }
-                            runOnUiThread { if (!isFinishing && !isDestroyed && cues === subtitle) applyListened(win, m, auto) }
+                            runOnUiThread {
+                                if (isFinishing || isDestroyed || listening !== token) return@runOnUiThread
+                                if (win != null) synchronized(heard) {
+                                    heard.removeAll { it.start < win.end && win.start < it.end }
+                                    heard += win
+                                    while (heard.size > 8) heard.removeAt(0)
+                                }
+                                weighHeard(auto, token)
+                            }
                         }.apply { name = "subtitle-listen"; priority = Thread.MIN_PRIORITY }.start()
                     }
                     else -> handler.postDelayed(this, 1000)
@@ -782,17 +833,15 @@ class PlayerActivity : AppCompatActivity() {
         listening = check; handler.postDelayed(check, 1000)
     }
 
-    private fun applyListened(win: AudioSpeech.Win?, m: Pair<Long, Double>?, auto: Boolean) {
-                        android.util.Log.i("NemesisSync", "engine=media3 auto=$auto cues=${cues.size} heard=${win?.spans?.size} neural=${win?.neural} match=${m?.first}/${m?.second}")
-                        if (m == null) { if (!auto) Toast.makeText(this@PlayerActivity, el("Couldn't match the subtitle to the speech. Try again in a talkative scene."), Toast.LENGTH_LONG).show() }
-                        else {
-                            // The audio sink runs ahead of what is heard: 0.4 s was calibrated on an in-sync title with the
-                            // energy detector, which itself reads speech ~0.14 s early; Silero has no such bias.
-                            autoDone = true; val shift = -m.first + (if (win?.neural == true) 260 else 400)
-                            if (Math.abs(shift) < 300) { subOffset = 0; Toast.makeText(this@PlayerActivity, el("Subtitles are already in time"), Toast.LENGTH_LONG).show() }
-                            else { subOffset = shift; Toast.makeText(this@PlayerActivity, el("Subtitles shifted ") + "%+.1f s".format(shift / 1000.0).replace("-", "−"), Toast.LENGTH_LONG).show() }
-                            shownKey = "-"; renderCues(); savePref()
-                        }
+    private fun applyListened(m: AudioSpeech.Match, wins: List<AudioSpeech.Win>, auto: Boolean) {
+        // The audio sink runs ahead of what is heard: 0.4 s was calibrated on an in-sync title with the energy
+        // detector, which itself reads speech ~0.14 s early; Silero has no such bias.
+        val neural = wins.count { it.neural } * 2 >= wins.size
+        autoDone = true
+        val shift = -m.offset + (if (neural) 260 else 400)
+        if (Math.abs(shift) < 300) { subOffset = 0; if (!auto) Toast.makeText(this@PlayerActivity, el("Subtitles are already in time"), Toast.LENGTH_LONG).show() }
+        else { subOffset = shift; Toast.makeText(this@PlayerActivity, el("Subtitles shifted ") + "%+.1f s".format(shift / 1000.0).replace("-", "−"), Toast.LENGTH_LONG).show() }
+        shownKey = "-"; renderCues(); savePref()
     }
 
     private fun playNext(ended: Boolean = false) {

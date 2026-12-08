@@ -37,7 +37,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     private var key: String? = null
     private val onlinePlayback by lazy { OnlinePlayback(this, "vlc") }
     private val subSync by lazy {
-        StreamSubSync(this, StreamSubSync.extractorListener(id, key) { duration }, 45_000, { lastPosition }, { playbackReady && player?.isPlaying == true && duration > 0 && subDelayMs == 0L }) { shift ->
+        StreamSubSync(this, StreamSubSync.extractorListener(id, key) { duration }, { lastPosition }, { playbackReady && player?.isPlaying == true && duration > 0 && subDelayMs == 0L }) { shift ->
             subDelayMs = shift
             player?.setSpuDelay(shift * 1000)
         }
@@ -433,11 +433,11 @@ class VlcPlayerActivity : AppCompatActivity() {
             return
         }
         val previous = current.spuTrack
-        attachSubtitleFile(current, file, track.lang, manual && !track.translationUpdate)
+        attachSubtitleFile(current, file, track.lang, manual && !track.translationUpdate, update = track.translationUpdate)
         if (track.translationUpdate && selectedAddonSubtitle == file && previous >= 0) supersededSubtitleIds.add(previous)
     }
 
-    private fun attachSubtitleFile(current: MediaPlayer, file: File, lang: String, manual: Boolean) {
+    private fun attachSubtitleFile(current: MediaPlayer, file: File, lang: String, manual: Boolean, update: Boolean = false) {
         val known = attachedSubtitles[file]
         val before = current.spuTrack
         val loaded = if (known == null) current.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(file), true)
@@ -448,7 +448,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             attachedLanguages[file] = lang
             selectedAddonSubtitle = file
             selectedAddonLanguage = lang
-            subSync.watch(file)
+            subSync.watch(file, update)
             if (manual) Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
         } else if (manual) {
             Toast.makeText(this, el("VLC couldn’t load that subtitle."), Toast.LENGTH_LONG).show()

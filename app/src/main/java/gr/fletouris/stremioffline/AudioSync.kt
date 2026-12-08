@@ -19,33 +19,47 @@ internal interface SpeechListener {
 }
 
 /**
- * Automatic subtitle timing for VLC and mpv (Media3 has its own audio tap). The speech heard is matched against the
- * add-on subtitle and [apply] receives the total subtitle delay in ms (positive = show later).
+ * Automatic subtitle timing for VLC and mpv (Media3 has its own audio tap). Speech is heard in [CHUNK_MS] stretches
+ * and weighed against the add-on subtitle with [AudioSpeech.matchWindows]; [apply] receives the total subtitle delay
+ * in ms (positive = show later).
+ *
+ * 5.3.1: what is heard belongs to the video, not to a subtitle, so it is kept for the whole playback: choosing
+ * another subtitle is timed at once from it, an AI translation that fills in batch by batch no longer restarts the
+ * check (each batch used to throw the running check away), and a new subtitle starts from no delay instead of
+ * inheriting the previous one's.
  */
 internal class StreamSubSync(
     private val activity: Activity,
     private val listener: SpeechListener,
-    private val lengthMs: Long,
     private val position: () -> Long,
     private val canAuto: () -> Boolean,
     private val apply: (Long) -> Unit,
 ) {
     private val handler = Handler(Looper.getMainLooper())
-    private var file: File? = null
+    @Volatile private var file: File? = null
     private var tries = 0
     private var busy = false
     private var revision = 0
     @Volatile private var closed = false
     private var gaveUp = false
+    private var decided = false
+    private val heard = ArrayList<AudioSpeech.Win>()
     private val automatic = Runnable { attempt(auto = true) }
 
-    /** An add-on subtitle was attached: check its timing by itself once playback has settled. */
-    fun watch(subtitle: File) {
+    /**
+     * An add-on subtitle was attached. [update]: the same subtitle grew (an AI translation filling in) — the timing
+     * and any running check carry on and read the newest file when they decide.
+     */
+    fun watch(subtitle: File, update: Boolean = false) {
         if (file == subtitle) return
+        val had = file
+        file = subtitle
+        if (update && had != null) return
         revision++
-        file = subtitle; tries = 0; gaveUp = false
+        tries = 0; gaveUp = false; decided = false
+        apply(0) // the previous subtitle's delay does not belong to this one
         handler.removeCallbacks(automatic)
-        handler.postDelayed(automatic, 20_000)
+        handler.postDelayed(automatic, if (heardCount() >= 2) 1_000 else 20_000)
     }
 
     fun clear() {
@@ -61,10 +75,27 @@ internal class StreamSubSync(
 
     val isClosed get() = closed
 
+    private fun heardCount() = synchronized(heard) { heard.size }
+
+    private fun remember(win: AudioSpeech.Win) = synchronized(heard) {
+        heard.removeAll { it.start < win.end && win.start < it.end }
+        heard += win
+        while (heard.size > MAX_HEARD) heard.removeAt(0)
+    }
+
+    /** Weighs the newest version of the subtitle against everything heard so far. */
+    private fun weigh(subtitle: File?): AudioSpeech.Match? {
+        val f = subtitle ?: return null
+        val cues = runCatching { SubText.parse(f.readText()) }.getOrDefault(emptyList())
+        val wins = synchronized(heard) { heard.toList() }
+        return AudioSpeech.matchWindows(cues, wins)?.also {
+            android.util.Log.i("NemesisSync", "cues=${cues.size} heard=${wins.size} (${wins.sumOf { w -> w.spans.size }} spans) $it")
+        }
+    }
+
     private fun attempt(auto: Boolean) {
-        if (closed || (auto && gaveUp)) return
-        val subtitle = file
-        if (subtitle == null) { if (!auto) toast("Choose a subtitle file first"); return }
+        if (closed || (auto && (gaveUp || decided))) return
+        if (file == null) { if (!auto) toast("Choose a subtitle file first"); return }
         if (busy) {
             if (auto) handler.postDelayed(automatic, 15_000) else toast("Already listening…")
             return
@@ -76,27 +107,37 @@ internal class StreamSubSync(
             return
         }
         busy = true
-        val selected = revision
-        if (auto) tries++ else toast("Listening for about ${lengthMs / 1000} s — keep watching, don't skip")
+        if (auto) tries++ else toast("Listening for up to 4 minutes — keep watching")
         val from = position().coerceAtLeast(0)
         Thread {
-            val cues = runCatching { SubText.parse(subtitle.readText()) }.getOrDefault(emptyList())
             var unavailable: SyncUnavailable? = null
-            val win = if (cues.size < 20) null else try { listener.listen(from, lengthMs, auto) } catch (e: SyncUnavailable) { unavailable = e; null } catch (_: Exception) { null }
-            val match = win?.let { AudioSpeech.matchWindow(cues, it) }
+            var match = weigh(file) // what was heard earlier may already settle it
+            var chunks = 0
+            while (match?.accepted != true && chunks < MAX_CHUNKS && !closed) {
+                // decoded separately and faster than real time, so the stretches can run ahead of playback
+                val win = try { listener.listen(from + chunks * CHUNK_MS, CHUNK_MS, auto) }
+                    catch (e: SyncUnavailable) { unavailable = e; null } catch (_: Exception) { null }
+                if (unavailable != null) break
+                chunks++
+                if (win != null) { remember(win); match = weigh(file) }
+            }
+            val decidedFor = revision
             val err = unavailable
-            android.util.Log.i("NemesisSync", "auto=$auto cues=${cues.size} heard=${win?.spans?.size} match=${match?.first}/${match?.second} unavailable=${err?.message}")
+            val m = match
             activity.runOnUiThread {
                 busy = false
-                if (closed || selected != revision || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (closed || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                // another subtitle was chosen meanwhile: it is weighed on its own (watch() scheduled that)
+                if (decidedFor != revision) return@runOnUiThread
                 when {
-                    cues.size < 20 -> if (!auto) toast("This subtitle is too short to time")
                     err != null -> { gaveUp = true; if (!auto) err.message?.let(::toast) }
-                    match == null -> if (!auto) toast("Couldn't match the subtitle to the speech. Try again in a talkative scene.")
-                        else if (tries < 3) handler.postDelayed(automatic, 90_000)
+                    m == null || !m.accepted ->
+                        if (!auto) toast("Couldn't match the subtitle to the speech. Try again in a talkative scene.")
+                        else if (tries < 3) handler.postDelayed(automatic, 60_000)
                     else -> {
-                        val shift = -match.first
-                        if (abs(shift) < 300) { if (!auto) toast("Subtitles are already in time") }
+                        decided = true
+                        val shift = -m.offset
+                        if (abs(shift) < 300) { apply(0); if (!auto) toast("Subtitles are already in time") }
                         else {
                             apply(shift)
                             toast("Subtitles shifted " + String.format(Locale.ROOT, "%+.1f s", shift / 1000.0).replace("-", "−"))
@@ -111,6 +152,10 @@ internal class StreamSubSync(
 
     companion object {
         const val MENU_LABEL = "Sync subtitles with video"
+        /** One listened stretch, and how many one check may listen to before it gives up for now. */
+        const val CHUNK_MS = 60_000L
+        const val MAX_CHUNKS = 4
+        private const val MAX_HEARD = 8
 
         /**
          * VLC and mpv: decode the same file or stream separately (neither hands over its decoded sound; the FFmpeg in
@@ -136,7 +181,7 @@ internal class StreamSubSync(
             return if (online != null) {
                 val headers = PlaybackLauncher.headers(online).toMutableMap()
                 if (headers.keys.none { it.equals("user-agent", true) }) headers["User-Agent"] = Core.client.ua
-                AudioSpeech.listen(online.getString("url"), headers, from, length, System.currentTimeMillis() + 60_000)
+                AudioSpeech.listen(online.getString("url"), headers, from, length, System.currentTimeMillis() + 120_000)
             } else {
                 val video = Core.library.find(id)?.video ?: throw SyncUnavailable("This video isn't available to listen to.")
                 AudioSpeech.listen(video.absolutePath, emptyMap(), from, length)

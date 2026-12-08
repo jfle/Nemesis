@@ -433,6 +433,8 @@ private val EL_PLAYER = mapOf(
     "This video is unavailable." to "Το βίντεο δεν είναι διαθέσιμο.", "No playable audio tracks found" to "Δεν βρέθηκαν κομμάτια ήχου",
     "Choose a subtitle file first" to "Επιλέξτε πρώτα αρχείο υποτίτλων", "Start playing first, in a part with dialogue" to "Ξεκινήστε την αναπαραγωγή σε σημείο με διάλογο",
     "Listening for about 90 s — keep watching, don't skip" to "Ακρόαση για περίπου 90 δ — συνεχίστε, μην προχωράτε",
+    "Listening for up to 4 minutes — keep watching, don't skip" to "Ακρόαση έως 4 λεπτά — συνεχίστε, μην προχωράτε",
+    "Listening for up to 4 minutes — keep watching" to "Ακρόαση έως 4 λεπτά — συνεχίστε την προβολή",
     "Subtitles are already in time" to "Οι υπότιτλοι είναι ήδη συγχρονισμένοι", "Skip intro" to "Παράλειψη εισαγωγής", "Skip recap" to "Παράλειψη ανακεφαλαίωσης",
     "Skip credits" to "Παράλειψη τίτλων τέλους", "Next episode" to "Επόμενο επεισόδιο", "Play on TV" to "Αναπαραγωγή στην TV",
     "mpv couldn't play this video" to "Το mpv δεν μπόρεσε να παίξει το βίντεο", "VLC couldn't play this video" to "Το VLC δεν μπόρεσε να παίξει το βίντεο",

@@ -40,7 +40,7 @@ class MpvPlayerActivity : AppCompatActivity() {
     private var key: String? = null
     private val onlinePlayback by lazy { OnlinePlayback(this, "mpv") }
     private val subSync by lazy {
-        StreamSubSync(this, StreamSubSync.extractorListener(id, key) { duration }, 45_000, { lastPosition }, { loaded && !paused && duration > 0 && subDelayMs == 0L }) { shift ->
+        StreamSubSync(this, StreamSubSync.extractorListener(id, key) { duration }, { lastPosition }, { loaded && !paused && duration > 0 && subDelayMs == 0L }) { shift ->
             subDelayMs = shift
             if (mpvReady && !destroyed) m.setPropertyDouble("sub-delay", shift / 1000.0)
         }
@@ -600,7 +600,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         superseded?.let { m.command(arrayOf("sub-remove", it.id.toString())) }
         selectedAddonSubtitle = file
         selectedAddonLanguage = track.lang
-        subSync.watch(file)
+        subSync.watch(file, update = track.translationUpdate)
         if (manual && !track.translationUpdate) Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
     }
 

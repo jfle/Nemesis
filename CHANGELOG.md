@@ -2,6 +2,11 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.3.1
+
+- **Automatic subtitle sync fixed.** Subtitles are timed against several minute-long stretches of the soundtrack together and shifted only when they clearly agree; the old single 45-second check could apply a wrong delay of seconds or minutes.
+- An AI translation filling in no longer restarts the timing check, and a newly chosen subtitle starts from no delay and is timed at once from what was already heard.
+
 ## 5.3
 
 - **Media3 plays more audio formats.** Built-in FFmpeg decoders take over for audio the TV box cannot decode itself (DTS, TrueHD and others), so fewer streams need another player.
