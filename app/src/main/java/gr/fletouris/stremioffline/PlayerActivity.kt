@@ -848,9 +848,14 @@ class PlayerActivity : AppCompatActivity() {
                             }
                         }.apply { name = "subtitle-listen"; priority = Thread.MIN_PRIORITY }.start()
                     }
-                    else -> handler.postDelayed(this, 1000)
+                    else -> {
+                        waited++
+                        if (waited % 20 == 0) android.util.Log.i("NemesisSync", "media3 listening: heard ${speechTap.heardMs} ms after ${waited} s, audio buffers ${speechTap.inputs}")
+                        handler.postDelayed(this, 1000)
+                    }
                 }
             }
+            private var waited = 0
         }
         listening = check; handler.postDelayed(check, 1000)
     }

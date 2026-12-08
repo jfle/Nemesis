@@ -41,6 +41,9 @@ class SpeechTap : BaseAudioProcessor() {
     @Synchronized fun cancel() { wanted = 0 }
     val active get() = wanted > 0 && collected < wanted
     val finished get() = wanted > 0 && collected >= wanted
+    /** Sound heard in the current stretch, in ms (diagnostics). */
+    val heardMs get() = collected
+    @Volatile var inputs = 0L; private set
 
     /** Speech spans collected so far, or null when nothing usable was heard. Runs Silero VAD: call off the UI thread. */
     @Synchronized fun result(): AudioSpeech.Win? {
@@ -60,6 +63,7 @@ class SpeechTap : BaseAudioProcessor() {
             unsupported = true; throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
         unsupported = false
+        android.util.Log.i("NemesisSync", "speech tap configured: $inputAudioFormat")
         rate = inputAudioFormat.sampleRate; channels = maxOf(1, inputAudioFormat.channelCount); float = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         return inputAudioFormat
     }
@@ -69,6 +73,7 @@ class SpeechTap : BaseAudioProcessor() {
     override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
         if (size == 0) return
+        inputs++
         if (active) analyse(inputBuffer.duplicate().order(ByteOrder.nativeOrder()))
         replaceOutputBuffer(size).put(inputBuffer).flip()
     }
