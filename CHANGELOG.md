@@ -2,6 +2,11 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.4.6
+
+- **Translate from any subtitle you choose.** In the player, Subtitles › Find subtitles › Translate a source subtitle now lists every subtitle found, in any language (up to 4 per language), with your Translate from languages first. Automatic translation still uses only your Translate from languages.
+- **Translate the subtitles inside the video, whenever you want.** While streaming, Find subtitles has a new **Translate the subtitles inside the video** option. It lists the video's built-in text subtitle tracks (any language, forced ones too) and translates the one you pick while you watch, without the confirmation pop-up. Works for text subtitles in MKV videos. The automatic last-resort offer is unchanged.
+
 ## 5.4.5
 
 - **Watch status is back on posters and in the title sheet.** Discover, Home and Search posters show a green tick for a movie or series you have watched, and an eye with a progress bar for one in progress (movie % or episodes watched). Opening a title from any of them shows the status under its details (Watched, 45% watched, 12 watched / 20). Marking watched or unwatched updates the posters at once.

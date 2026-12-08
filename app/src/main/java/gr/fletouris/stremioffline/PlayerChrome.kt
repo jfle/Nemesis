@@ -421,7 +421,7 @@ private val EL_PLAYER = mapOf(
     "Find subtitles" to "Εύρεση υποτίτλων", "Translate a source subtitle" to "Μετάφραση υποτίτλου πηγής",
     "AI translation" to "Μετάφραση AI", "Use saved translation" to "Χρήση αποθηκευμένης μετάφρασης", "Translate again" to "Επανάληψη μετάφρασης",
     "File match" to "Αντιστοιχεί στο αρχείο", "Refresh" to "Ανανέωση", "Subtitle unavailable" to "Ο υπότιτλος δεν είναι διαθέσιμος",
-    "Choose another" to "Επιλογή άλλου", "Back" to "Πίσω", "Subtitles inside the video" to "Ενσωματωμένοι υπότιτλοι",
+    "Choose another" to "Επιλογή άλλου", "Back" to "Πίσω", "Subtitles inside the video" to "Ενσωματωμένοι υπότιτλοι", "Track" to "Κομμάτι", "Forced" to "Αναγκαστικοί",
     "Sync subtitles with video" to "Συγχρονισμός υποτίτλων με το βίντεο",
     "Sync automatically" to "Αυτόματος συγχρονισμός", "Adjust delay manually" to "Χειροκίνητη ρύθμιση καθυστέρησης",
     "Opening titles" to "Τίτλοι αρχής", "Opening titles detected" to "Εντοπίστηκαν τίτλοι αρχής",

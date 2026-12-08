@@ -436,7 +436,22 @@ object Mkv {
 
         companion object {
             /** Opens [bytes] and picks the first full (not forced) text track in [language]; null when there is none. */
-            fun open(bytes: Bytes, language: String): Stream? {
+            fun open(bytes: Bytes, language: String): Stream? = open(bytes) { tracks ->
+                tracks.firstOrNull {
+                    !it.forced && U.normLang(it.lang.substringBefore('-')) == language &&
+                        !Regex("(?i)forced|signs|songs").containsMatchIn(it.name.orEmpty())
+                }
+            }
+
+            /** The text subtitle tracks in the video's header (no cues read); empty when it isn't an MKV or has none. */
+            fun textTracks(bytes: Bytes): List<MkvTextTrack> {
+                var found: List<MkvTextTrack> = emptyList()
+                open(bytes) { tracks -> found = tracks.toList(); null }
+                return found
+            }
+
+            /** Opens [bytes] and reads the track [pick] chooses from the header's text tracks; null when it picks none. */
+            fun open(bytes: Bytes, pick: (List<MkvTextTrack>) -> MkvTextTrack?): Stream? {
                 val s = Src(bytes)
                 try {
                     if (s.id() != EBML) return null.also { s.close() }
@@ -493,10 +508,7 @@ object Mkv {
                         if (sz < 0) break
                         s.pos = end
                     }
-                    val track = tracks.firstOrNull {
-                        !it.forced && U.normLang(it.lang.substringBefore('-')) == language &&
-                            !Regex("(?i)forced|signs|songs").containsMatchIn(it.name.orEmpty())
-                    } ?: return null.also { s.close() }
+                    val track = pick(tracks) ?: return null.also { s.close() }
                     if (firstCluster < 0) return null.also { s.close() }
                     val index = ArrayList<Pair<Long, Long>>()
                     if (cuesAt in 0 until s.len) runCatching {

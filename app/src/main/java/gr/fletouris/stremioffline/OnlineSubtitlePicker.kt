@@ -144,10 +144,65 @@ internal class OnlineSubtitlePicker(
      * extra traffic stays close to the video's own rate) and translates it in batches, replacing the subtitle as each
      * batch is ready. A seek restarts reading at the new position.
      */
-    private suspend fun translateBuiltIn(language: String, target: String, select: (File, Subtitles.OnlineTrack) -> Unit) {
-        val url = stream.optString("url")
+    private fun streamBytes(): HttpBytes {
         val headers = stream.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } }.orEmpty()
-        val reader = withContext(Dispatchers.IO) { runCatching { Mkv.Stream.open(HttpBytes(url, headers), language) }.getOrNull() }
+        return HttpBytes(stream.optString("url"), headers)
+    }
+
+    /** True while streaming in a built-in player with an AI provider set up: built-in subtitles can be translated. */
+    private fun canTranslateBuiltIn() = downloaded == null && playbackPosition != null && stream.optString("url").startsWith("http") &&
+        Core.ai.store.mode != "off" && Core.ai.store.hasAnyProvider()
+
+    private fun trackLabel(t: MkvTextTrack): String {
+        val code = U.normLang(t.lang.substringBefore('-'))
+        return listOfNotNull(subtitleLanguage(code), t.name?.takeIf { it.isNotBlank() }, if (t.forced) el("Forced") else null,
+            "${el("Track")} ${t.number}").joinToString(" · ")
+    }
+
+    /**
+     * You chose to translate the subtitles inside the video yourself: lists the video's text subtitle tracks (any
+     * language, forced ones too), and translates the one you pick while you watch. No confirmation: you asked for it.
+     */
+    private fun chooseBuiltIn(select: (File, Subtitles.OnlineTrack) -> Unit) {
+        cancelAutomatic()
+        val loading = busy(tr("Reading the subtitles inside the video…", "Ανάγνωση των ενσωματωμένων υποτίτλων…"))
+        val job = scope.launch {
+            val tracks = withContext(Dispatchers.IO) { runCatching { streamBytes().use { Mkv.Stream.textTracks(it) } }.getOrDefault(emptyList()) }
+            if (!isActive || dialog !== loading) return@launch
+            loading.dismiss()
+            if (tracks.isEmpty()) {
+                dialog = AlertDialog.Builder(activity).setTitle(el("Subtitles inside the video"))
+                    .setMessage(tr("This video has no built-in text subtitles that can be translated (only text subtitles in MKV videos can).",
+                        "Αυτό το βίντεο δεν έχει ενσωματωμένους υπότιτλους κειμένου που μπορούν να μεταφραστούν (μόνο υπότιτλοι κειμένου σε βίντεο MKV)."))
+                    .setNegativeButton(el("Close"), null).show()
+                return@launch
+            }
+            val target = Core.ai.targetLang()
+            val ordered = tracks.sortedWith(compareBy<MkvTextTrack> { it.forced }.thenBy {
+                Core.cfg.subtitleSources.indexOf(U.normLang(it.lang.substringBefore('-'))).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE
+            })
+            dialog = AlertDialog.Builder(activity).setTitle(tr("Translate to ${subtitleLanguage(target)} from", "Μετάφραση σε ${subtitleLanguage(target)} από"))
+                .setItems(ordered.map(::trackLabel).toTypedArray()) { _, index ->
+                    val chosen = ordered[index]
+                    val language = U.normLang(chosen.lang.substringBefore('-'))
+                    android.util.Log.i("NemesisSubtitles", "Built-in subtitle translation chosen manually (language=$language, track=${chosen.number})")
+                    android.widget.Toast.makeText(activity, tr("Translating subtitles…", "Μετάφραση υποτίτλων…"), android.widget.Toast.LENGTH_SHORT).show()
+                    automatic = scope.launch {
+                        translateBuiltIn(language, target, select) { bytes -> Mkv.Stream.open(bytes) { list -> list.firstOrNull { it.number == chosen.number } } }
+                    }
+                }
+                .setNegativeButton(el("Close"), null).show()
+        }
+        automatic = job
+        loading.setOnCancelListener { job.cancel() }
+        loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { job.cancel(); loading.dismiss() }
+    }
+
+    private suspend fun translateBuiltIn(
+        language: String, target: String, select: (File, Subtitles.OnlineTrack) -> Unit,
+        opener: (Bytes) -> Mkv.Stream? = { Mkv.Stream.open(it, language) },
+    ) {
+        val reader = withContext(Dispatchers.IO) { runCatching { opener(streamBytes()) }.getOrNull() }
         if (reader == null) {
             android.widget.Toast.makeText(activity, tr("These built-in subtitles can't be translated (only text subtitles in MKV videos can).",
                 "Αυτοί οι ενσωματωμένοι υπότιτλοι δεν μπορούν να μεταφραστούν (μόνο υπότιτλοι κειμένου σε βίντεο MKV)."), android.widget.Toast.LENGTH_LONG).show()
@@ -218,13 +273,16 @@ internal class OnlineSubtitlePicker(
     }
 
     fun show(refresh: Boolean = false, select: (File, Subtitles.OnlineTrack) -> Unit) {
-        if (!refresh) result?.takeIf { it.tracks.isNotEmpty() || it.translations.isNotEmpty() }?.let { showChoices(it, select); return }
+        if (!refresh) result?.takeIf { it.tracks.isNotEmpty() || it.manualTranslations.isNotEmpty() || canTranslateBuiltIn() }?.let { showChoices(it, select); return }
         val loading = busy("Looking for subtitles…")
         val job = scope.launch {
             val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream, downloaded, refresh) } }.getOrNull()
             if (!isActive || dialog !== loading) return@launch
             loading.dismiss()
-            if (found == null || (found.tracks.isEmpty() && found.translations.isEmpty())) {
+            if (found != null && found.tracks.isEmpty() && found.manualTranslations.isEmpty() && canTranslateBuiltIn()) {
+                result = found
+                showChoices(found, select)
+            } else if (found == null || (found.tracks.isEmpty() && found.manualTranslations.isEmpty())) {
                 val body = if (found == null || found.failed)
                     tr("The subtitle search failed. Try again.", "Η αναζήτηση υποτίτλων απέτυχε. Δοκιμάστε ξανά.")
                 else tr("The subtitle sources returned no tracks for this video. Check the tracks inside the video in the Subtitles menu.",
@@ -244,7 +302,8 @@ internal class OnlineSubtitlePicker(
     private fun showChoices(result: Subtitles.OnlineResult, select: (File, Subtitles.OnlineTrack) -> Unit) {
         val original = result.tracks.filterNot { it.ai }
         val actions = mutableListOf<Pair<String, () -> Unit>>()
-        if (result.translations.isNotEmpty()) actions += el("Translate a source subtitle") to { showTranslations(result, select) }
+        if (result.manualTranslations.isNotEmpty()) actions += el("Translate a source subtitle") to { showTranslations(result, select) }
+        if (canTranslateBuiltIn()) actions += tr("Translate the subtitles inside the video", "Μετάφραση των ενσωματωμένων υποτίτλων") to { chooseBuiltIn(select) }
         original.forEach { track -> actions += label(track.match, track.source) to { load(track, select) } }
         dialog = AlertDialog.Builder(activity).setTitle(el("Find subtitles"))
             .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
@@ -253,7 +312,7 @@ internal class OnlineSubtitlePicker(
     }
 
     private fun showTranslations(result: Subtitles.OnlineResult, select: (File, Subtitles.OnlineTrack) -> Unit) {
-        val tracks = result.translations
+        val tracks = result.manualTranslations
         val target = subtitleLanguage(tracks.first().lang)
         val savedSource = downloaded?.let(Core.subs::lastTranslationSource)
         dialog = AlertDialog.Builder(activity).setTitle(tr("Translate to $target", "Μετάφραση σε $target"))
@@ -318,7 +377,7 @@ internal class OnlineSubtitlePicker(
                 dialog = AlertDialog.Builder(activity).setTitle(el("Subtitle unavailable")).setMessage(text)
                     .setPositiveButton(el("Try again")) { _, _ -> load(track, select, fresh) }
                     .setNeutralButton(el("Choose another")) { _, _ ->
-                        if (track.ai && result?.translations?.isNotEmpty() == true) showTranslations(result!!, select)
+                        if (track.ai && result?.manualTranslations?.isNotEmpty() == true) showTranslations(result!!, select)
                         else show(select = select)
                     }.setNegativeButton(el("Close"), null).show()
             }
