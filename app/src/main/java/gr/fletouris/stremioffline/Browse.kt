@@ -98,7 +98,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val providers = cfg.streamProviders
         val out = JSONObject()
         if (providers.isEmpty()) return out.put("providers", false).put("items", JSONObject())
-        val scope = "v3-" + providers.map(OnlinePlayback::sourceKey).sorted().joinToString("|").hashCode().toString(16)
+        val scope = "v4-" + providers.map(OnlinePlayback::sourceKey).sorted().joinToString("|").hashCode().toString(16)
         val now = System.currentTimeMillis()
         fun key(id: String) = "$scope:$type:$id"
         fun fresh(id: String) = instantVerdicts[key(id)]?.takeIf { (at, ok) -> now - at < if (ok) 3 * 86_400_000L else 43_200_000L }
@@ -152,7 +152,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             val direct = list.filter {
                 Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(it.optString("url")) && !EmbeddedStreams.isLegacyUrl(it.optString("url"))
             }
-            // The same test as the "cached only" stream rule: only links marked cached count (Meteor's 🌩️ does not).
+            // The same test as the "cached only" stream rule: links marked cached (⚡, Meteor's 🌩️, [RD+] …). Meteor's
+            // 🌩️ links were checked: AllDebrid serves the file at once (uncached results come as browser links).
             if (direct.any { CACHED_STREAM.containsMatchIn(U.labelOf(it)) }) return true
         }
         return if (answered) false else null
@@ -750,7 +751,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
 
     companion object {
         private val IMDB_TITLE = Regex("tt\\d+")
-        private val CACHED_STREAM = Regex("""⚡|\[(?:RD|AD|PM|TB|DL|ED|OC|PK|DB|EN)\+\]|\binstant\b""", RegexOption.IGNORE_CASE)
+        private val CACHED_STREAM = Regex("""⚡|🌩|\[(?:RD|AD|PM|TB|DL|ED|OC|PK|DB|EN)\+\]|\binstant\b""", RegexOption.IGNORE_CASE)
         /** Results ranked per add-on, and streams kept after ranking (choose-a-stream list and automatic picks). */
         const val STREAMS_RANKED_PER_SOURCE = 80
         const val STREAMS_KEPT = 20

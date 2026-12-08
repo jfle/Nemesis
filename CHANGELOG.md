@@ -2,11 +2,14 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.4.2
+
+- **Meteor's 🌩️ links count as cached again.** 5.4.1 treated them as not cached, so "cached only" hid valid streams (Clarkson's Farm showed only blocked links). A check confirmed AllDebrid serves Meteor's 🌩️ files at once; Meteor returns uncached results as browser links, which are never used. Discover's ⚡ Instant check follows the same rule.
+
 ## 5.4.1
 
 - **Built-in subtitles can be translated while streaming, as a last resort.** When no subtitle in your language exists and there is no subtitle file to translate, but the video has subtitles built in in one of your Translate from languages, Nemesis asks first: translating them means reading the video a second time over the network (extra Wi-Fi, possible buffering on a slow connection). If you agree, it reads only the next few minutes ahead of you, translates in batches and switches to your language within seconds; the built-in subtitle shows until then. Works with Media3, VLC and mpv for text subtitles in MKV videos.
 - **Cheaper DeepSeek translations.** DeepSeek's thinking mode (on by default, billed as output) is now switched off for subtitle translation, which needs no reasoning; each batch costs only its translated text.
-- **Stream rules: "cached only" again leaves out Meteor's 🌩️ links**, as before 5.4. Discover's ⚡ Instant check uses exactly the same test, so a title marked ⚡ has a link the rule accepts.
 
 ## 5.4
 
