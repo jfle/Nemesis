@@ -399,7 +399,7 @@ object Mkv {
      * (Cues) say where each part of the video starts, so reading can begin at the viewer's position. Used to translate
      * built-in subtitles of a streaming video, which are spread through the whole file between the video frames.
      */
-    class Stream private constructor(private val s: Src, private val bytes: Bytes, val track: MkvTextTrack, private val scale: Long,
+    internal class Stream private constructor(private val s: Src, private val bytes: Bytes, val track: MkvTextTrack, private val scale: Long,
                                      private val firstCluster: Long, private val index: List<Pair<Long, Long>>) : Closeable {
         private var ended = false
         /** Downloaded so far, in bytes (web videos). */
