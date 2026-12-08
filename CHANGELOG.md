@@ -2,6 +2,10 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.4.4
+
+- **Subtitle timing (automatic and manual) works again in the Media3 player.** With passthrough off, Media3 1.8 still sent Dolby audio (E-AC3) undecoded to the TV, so the speech check heard nothing and never finished (the same tap feeds intro detection). The sound is now decoded on the box whenever passthrough is off. Media3 is now the player on all devices.
+
 ## 5.4.3
 
 - **Automatic subtitle timing on more streams (VLC and mpv).** The automatic check listens to streams up to 12 Mbit/s (was 8, which silently left out most 1080p web releases, e.g. a 3 GB 44-minute episode). Above that, a message says so and points to Sync with the sound; the Subtitle sync log records every skipped check and why.
