@@ -772,3 +772,10 @@ a.person:focus-visible .person-photo img { transform: scale(1.06); }
 .source-row .chip-move { min-width: 44px; min-height: 40px; }
 .source-row .chip-move:disabled { opacity: .35; }
 .setting-note { margin: 0; }
+
+/* Watch status on catalog posters (Discover, Home, Search): bottom-left tick for watched, eye + bar for in progress. */
+.poster .seen-mark{position:absolute;left:5px;bottom:7px;z-index:2;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.78);display:grid;place-items:center}
+.poster .seen-mark svg{width:13px;height:13px;stroke:#5fd38a;stroke-width:3;fill:none}
+.poster .seen-mark.part svg{stroke:#fff;stroke-width:2}
+.poster:not(.cont) .prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(85,85,85,.85);z-index:2}
+.poster:not(.cont) .prog i{display:block;height:100%;background:var(--accent)}

@@ -968,6 +968,21 @@ async function titleSheet(m) {
   $('h3', panel).textContent = T.name || m.name;
   actionSheet.setAttribute('aria-label', T.name || m.name);
   $('.preview-meta', panel).textContent = metadata({ ...m, ...T });
+  const progressLine = () => {
+    const w = watchOf(id);
+    if (type === 'movie') return T.watch?.status === 'watched' ? `✓ ${t('WATCHED')}` : T.watch?.status === 'progress' ? t('PCT_WATCHED', { n: T.watch.pct }) : '';
+    const aired = (T.seasons || []).filter((s) => s.season > 0).flatMap((s) => s.episodes).filter((e) => !e.upcoming);
+    if (aired.length && T.watchedCount >= aired.length) return `✓ ${t('WATCHED')}`;
+    return T.watchedCount ? `${t('N_WATCHED', { n: T.watchedCount })}${aired.length ? ` / ${aired.length}` : ''}` : w?.status === 'progress' ? t('IN_PROGRESS') : '';
+  };
+  const showProgress = () => {
+    if (!current() || progress) return;
+    let line = $('.preview-progress', panel);
+    const text = progressLine();
+    if (!line) { if (!text) return; $('.preview-meta', panel).insertAdjacentHTML('afterend', '<p class="preview-progress small"></p>'); line = $('.preview-progress', panel); }
+    line.textContent = text; line.hidden = !text;
+  };
+  showProgress();
   const description = $('.preview-description', panel);
   description.hidden = !T.description;
   description.textContent = T.description || '';
@@ -989,6 +1004,7 @@ async function titleSheet(m) {
   const changed = () => {
     SLIB = null;
     forceLibraryRefresh = true;
+    loadWatchMarks(true);
     const tab = window.titleSource;
     if (tab === 'library' || tab === 'home') sheetClosed = render;
   };
@@ -999,6 +1015,7 @@ async function titleSheet(m) {
       await api('/api/library/item', { id, type, action: action() });
       done();
       changed();
+      showProgress();
       toast(message());
       build();
     } catch (error) {
@@ -1121,10 +1138,48 @@ const CARD = new Map();
 function registerCard(key, m) { CARD.set(key, m); return esc(key); }
 const typeName = (type) => (type === 'series' ? t('TYPE_SERIES') : t('TYPE_MOVIE'));
 
+// Watch status for catalog posters (Discover, Home, Search): from the account library, the quick preview first
+// (movies watched / in progress, series started), then the full library (series watched or episodes left).
+let WATCH = null; let watchLoading = null; let watchFull = false;
+function watchOf(id) {
+  const items = (watchFull && SLIB?.items) || WATCH;
+  return items ? items.find((x) => x.id === id) || null : null;
+}
+function watchMark(m) {
+  const w = watchOf(m.id);
+  if (!w) return '';
+  const pct = w.type === 'series' ? (w.total ? Math.round((w.watched / w.total) * 100) : 0) : (w.status === 'progress' ? w.pct : 0);
+  if (w.status === 'watched') return `<span class="seen-mark" title="${esc(t('WATCHED'))}">${ICON.ok}</span>`;
+  if (w.status !== 'progress') return '';
+  const label = w.type === 'series' && w.total ? `${w.watched}/${w.total}` : pct ? t('PCT_WATCHED', { n: pct }) : '';
+  return `<span class="seen-mark part" title="${esc(label)}">${ICON.eye}</span>${pct ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}`;
+}
+function markPosters(root = document) {
+  root.querySelectorAll('a.poster[data-card]:not(.cont)').forEach((el) => {
+    const m = CARD.get(el.dataset.card);
+    const slot = el.querySelector('.wmark');
+    if (m && slot) slot.innerHTML = watchMark(m);
+  });
+}
+async function loadWatchMarks(force = false) {
+  if (!force && (WATCH || watchLoading)) return watchLoading;
+  watchLoading = (async () => {
+    try {
+      const preview = await api('/api/account-library?preview=1');
+      if (!preview.signedIn) { WATCH = []; watchFull = false; return; }
+      WATCH = preview.items; markPosters();
+      if (!SLIB || force) SLIB = await api('/api/account-library');
+      watchFull = true; markPosters();
+    } catch { /* offline or not signed in: posters simply show no watch status */ } finally { watchLoading = null; }
+  })();
+  return watchLoading;
+}
+
 function posterCard(m) {
   const local = LIB && LIB.library.some((x) => x.id === m.id);
   const key = registerCard(`${m.type}/${m.id}`, m);
-  return `<a class="poster" href="#/title/${m.type}/${m.id}" data-card="${key}" aria-label="${esc(m.name)}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(m.name)}</div>${m.rating || m.episodes ? `<span class="rate">${[m.rating && `★ ${esc(m.rating)}`, m.episodes && `${esc(m.episodes)} ${t('EPISODES_SHORT')}`].filter(Boolean).join(' · ')}</span>` : ''}${local ? `<span class="badge">${ICON.ok}</span>` : ''}</a>`;
+  if (!WATCH && !watchLoading) loadWatchMarks();
+  return `<a class="poster" href="#/title/${m.type}/${m.id}" data-card="${key}" aria-label="${esc(m.name)}">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<div class="ph">${esc(m.name)}</div>${m.rating || m.episodes ? `<span class="rate">${[m.rating && `★ ${esc(m.rating)}`, m.episodes && `${esc(m.episodes)} ${t('EPISODES_SHORT')}`].filter(Boolean).join(' · ')}</span>` : ''}${local ? `<span class="badge">${ICON.ok}</span>` : ''}<span class="wmark">${watchMark(m)}</span></a>`;
 }
 
 // A poster with its title and year underneath. Shelves show the caption when "Show title under catalog items"

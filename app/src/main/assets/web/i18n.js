@@ -178,7 +178,7 @@ applyInterface(null);
 
 // Title page, library and pages redesigned for 4.0.
 Object.assign(I18N.en, {
-  BACK: 'Back', LOADING: 'Loading…', OFFLINE: 'Offline', WATCHED: 'Watched', PCT_WATCHED: '{{n}}% watched', N_WATCHED: '{{n}} watched',
+  BACK: 'Back', LOADING: 'Loading…', OFFLINE: 'Offline', WATCHED: 'Watched', PCT_WATCHED: '{{n}}% watched', N_WATCHED: '{{n}} watched', IN_PROGRESS: 'In progress',
   IN_LIBRARY: 'In Library', ADD_TO_LIBRARY: 'Add to Library', TRAILER: 'Trailer', MARK_WATCHED: 'Mark as watched', MARK_UNWATCHED: 'Mark as unwatched',
   DISMISS: 'Dismiss', PLAY: 'Play', DOWNLOADED: 'Downloaded', WAITING_DOWNLOAD: 'Waiting to download…', PAUSED: 'Paused', DOWNLOADING: 'Downloading…',
   CHOOSE_QUALITY: 'Choose quality', NO_EPISODES: 'No episodes found.', SPECIALS: 'Specials', SEASON: 'Season', SEASON_N: 'Season {{n}}',
@@ -187,7 +187,7 @@ Object.assign(I18N.en, {
   DOWNLOAD_OPTIONS_FOR: 'Download options for {{name}}', DIRECTOR: 'Director', WRITERS: 'Writers', CAST: 'Cast',
 });
 Object.assign(I18N.el, {
-  BACK: 'Πίσω', LOADING: 'Φόρτωση…', OFFLINE: 'Εκτός σύνδεσης', WATCHED: 'Προβλήθηκε', PCT_WATCHED: '{{n}}% προβλήθηκε', N_WATCHED: '{{n}} προβλήθηκαν',
+  BACK: 'Πίσω', LOADING: 'Φόρτωση…', OFFLINE: 'Εκτός σύνδεσης', WATCHED: 'Προβλήθηκε', PCT_WATCHED: '{{n}}% προβλήθηκε', N_WATCHED: '{{n}} προβλήθηκαν', IN_PROGRESS: 'Σε εξέλιξη',
   IN_LIBRARY: 'Στη βιβλιοθήκη', ADD_TO_LIBRARY: 'Εισαγωγή στη βιβλιοθήκη', TRAILER: 'Τρέιλερ', MARK_WATCHED: 'Σήμανση ως προβεβλημένο', MARK_UNWATCHED: 'Σήμανση ως μη προβεβλημένο',
   DISMISS: 'Απόρριψη', PLAY: 'Αναπαραγωγή', DOWNLOADED: 'Έχει ληφθεί', WAITING_DOWNLOAD: 'Αναμονή για λήψη…', PAUSED: 'Σε παύση', DOWNLOADING: 'Λήψη…',
   CHOOSE_QUALITY: 'Επιλογή ποιότητας', NO_EPISODES: 'Δεν βρέθηκαν επεισόδια.', SPECIALS: 'Ειδικά', SEASON: 'Κύκλος', SEASON_N: 'Κύκλος {{n}}',

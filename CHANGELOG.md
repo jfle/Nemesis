@@ -2,6 +2,10 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.4.5
+
+- **Watch status is back on posters and in the title sheet.** Discover, Home and Search posters show a green tick for a movie or series you have watched, and an eye with a progress bar for one in progress (movie % or episodes watched). Opening a title from any of them shows the status under its details (Watched, 45% watched, 12 watched / 20). Marking watched or unwatched updates the posters at once.
+
 ## 5.4.4
 
 - **Subtitle timing (automatic and manual) works again in the Media3 player.** With passthrough off, Media3 1.8 still sent Dolby audio (E-AC3) undecoded to the TV, so the speech check heard nothing and never finished (the same tap feeds intro detection). The sound is now decoded on the box whenever passthrough is off. Media3 is now the player on all devices.
