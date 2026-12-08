@@ -440,7 +440,7 @@ object Mkv {
                 val s = Src(bytes)
                 try {
                     if (s.id() != EBML) return null.also { s.close() }
-                    s.pos += s.size()
+                    val header = s.size(); s.pos += header
                     var segStart = -1L; var segEnd = s.len
                     while (s.pos < s.len) {
                         val id = s.id(); val sz = s.size()
