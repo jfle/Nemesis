@@ -29,8 +29,9 @@ class PlaybackSubtitleOptionsTest {
             listOf(greekMatchedTranslation, greekCatalogTranslation), false,
         )
         assertEquals(
-            listOf(french to true, greekTimed to true, greekMatchedTranslation to false,
-                greekTimed to false, greekOriginal to false, greekCatalogTranslation to false, english to true),
+            // Human subtitles in a language (synced to the audio) come before machine translations into it.
+            listOf(french to true, greekTimed to true, greekTimed to false, greekOriginal to false,
+                greekMatchedTranslation to false, greekCatalogTranslation to false, english to true),
             Subtitles.automaticAttempts(found, listOf("fra", "ell", "eng"), translate = true),
         )
         assertEquals(

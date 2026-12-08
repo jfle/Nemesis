@@ -1859,6 +1859,16 @@ function bindAudioLanguage(settings) {
 
 let settingsTab = 'general';
 
+/** "Translate from": the translation source languages in order, each movable and removable. */
+function sourceRows(s) {
+  const names = s.translationLanguages || {};
+  const sources = (s.subtitleSources || []).filter(code => code !== (s.translationLanguage || 'ell'));
+  if (!sources.length) return ['<div class="r"><span class="grow"><b>No source languages</b><small>Subtitles are not translated.</small></span></div>'];
+  const ordinal = ['Tried first', 'Tried second', 'Tried third'];
+  return sources.map((code, i) => `<div class="r source-row"><span class="grow"><b>${i + 1}. <span>${esc(names[code] || code)}</span></b><small>${ordinal[i] || `Tried ${i + 1}th`}</small></span>
+    <span class="row-actions"><button class="chip-move" data-source-move="${code}" data-dir="-1" aria-label="Move ${esc(names[code] || code)} up"${i === 0 ? ' disabled' : ''}>↑</button><button class="chip-move" data-source-move="${code}" data-dir="1" aria-label="Move ${esc(names[code] || code)} down"${i === sources.length - 1 ? ' disabled' : ''}>↓</button><button class="chip-move" data-source-remove="${code}" aria-label="Remove ${esc(names[code] || code)}">✕</button></span></div>`);
+}
+
 /** Settings: General · Player · Streaming · Downloads · Integrations · About. */
 function drawSettings() {
   const restore = navigation.remember($('#app'));
@@ -1897,11 +1907,17 @@ function drawSettings() {
   ].join('');
   else if (settingsTab === 'subtitles') body = [
     group(t('SETTINGS_SECTION_SUBTITLES'), [
-      ...[['ell', 'Greek'], ['eng', 'English'], ['deu', 'German'], ['fra', 'French']].map(([code, label]) =>
-        `<button class="r setting-action" data-subtitle-code="${code}" aria-pressed="${s.subtitleLangs.includes(code)}"><span class="grow"><b>${label}</b></span><span class="switch ${s.subtitleLangs.includes(code) ? 'on' : ''}"></span></button>`),
+      sel('translationLanguage', 'Subtitle language', 'The language subtitles are shown in. Separate from the interface language.',
+        Object.entries(s.translationLanguages || { ell: 'Greek' }), s.translationLanguage || 'ell'),
       sw('autoOnlineSubs', t('SETTINGS_SUBTITLES_AUTO_SELECT'), t('SETTINGS_SUBTITLES_AUTO_DESC'), true),
-      sel('translationLanguage', 'Translate subtitles into', 'Used when you translate a source subtitle.',
-        [['', 'Use preferred subtitle language'], ...Object.entries(s.translationLanguages || {})], s.translationLanguage || ''),
+    ]),
+    group('Translate from', [
+      '<p class="r setting-note"><span class="grow"><small>Used only when no subtitle in your subtitle language is found in the stream or on OpenSubtitles. A subtitle made for this exact release is preferred, then this order. No other language is used.</small></span></p>',
+      ...sourceRows(s),
+      `<button class="r setting-action" id="source-add"><span class="grow"><b>Add a language</b></span>${ICON.plus}</button>`,
+      sw('showSourceFallback', 'Show the source subtitle if there is no translation', 'Also shown while the first part is being translated.', true),
+    ]),
+    group('Subtitle appearance', [
       sel('subSize', t('SETTINGS_SUBTITLES_SIZE'), '', [[0, t('SIZE_SMALL')], [1, t('SIZE_MEDIUM')], [2, t('SIZE_LARGE')], [3, t('SIZE_XL')], [4, t('SIZE_XXL')]], s.subSize ?? 1, true),
       sel('subColor', t('SETTINGS_SUBTITLES_COLOR'), '', [['#FFFFFF', t('SETTINGS_SUBTITLES_COLOR_WHITE')], ['#FFFF00', t('SETTINGS_SUBTITLES_COLOR_YELLOW')], ['#00FFFF', t('SETTINGS_SUBTITLES_COLOR_CYAN')], ['#00FF00', t('SETTINGS_SUBTITLES_COLOR_GREEN')], ['#FF00FF', t('SETTINGS_SUBTITLES_COLOR_MAGENTA')]], s.subColor || '#FFFFFF'),
       sel('subBackground', t('SETTINGS_SUBTITLES_BACKGROUND'), '', [['none', t('BG_NONE')], ['semi', t('BG_SEMI')], ['solid', t('BG_SOLID')]], s.subBackground || 'semi'),
@@ -1999,17 +2015,37 @@ function drawSettings() {
   if (settingsTab === 'rules') drawStreamRules();
   $('#screen-pin')?.addEventListener('click', () => window.Android.setScreenPinned(!window.Android.isScreenPinned()));
   bindAudioLanguage(s);
-  document.querySelectorAll('[data-subtitle-code]').forEach((button) => {
-    button.onclick = async () => {
-      const code = button.dataset.subtitleCode;
-      const active = s.subtitleLangs.includes(code);
-      const languages = active ? s.subtitleLangs.filter((item) => item !== code) : [...s.subtitleLangs, code];
-      try {
-        Object.assign(s, await api('/api/config', { subtitleLangs: languages }));
-        drawSettings();
-        $(`[data-subtitle-code="${code}"]`)?.focus();
-      } catch (e) { toast(e.message); }
+  const saveSources = async (list, focus) => {
+    try {
+      Object.assign(s, await api('/api/config', { subtitleSources: list }));
+      drawSettings();
+      requestAnimationFrame(() => { const el = $(focus); if (el && !el.disabled) navigation.focus(el); else navigation.focus($('#source-add')); });
+    } catch (e) { toast(e.message); }
+  };
+  const target = s.translationLanguage || 'ell';
+  const current = () => (s.subtitleSources || []).filter(code => code !== target);
+  document.querySelectorAll('[data-source-move]').forEach((button) => {
+    button.onclick = () => {
+      const list = current(); const code = button.dataset.sourceMove; const i = list.indexOf(code); const j = i + Number(button.dataset.dir);
+      if (i < 0 || j < 0 || j >= list.length) return;
+      [list[i], list[j]] = [list[j], list[i]];
+      saveSources(list, `[data-source-move="${code}"][data-dir="${button.dataset.dir}"]`);
     };
+  });
+  document.querySelectorAll('[data-source-remove]').forEach((button) => {
+    button.onclick = () => saveSources(current().filter(code => code !== button.dataset.sourceRemove), '[data-source-remove]');
+  });
+  $('#source-add')?.addEventListener('click', () => {
+    const list = current();
+    const choices = Object.entries(s.translationLanguages || {}).filter(([code]) => code !== target && !list.includes(code));
+    if (!choices.length) { toast('All languages are already added.'); return; }
+    sheetClosed = null;
+    sheet(`<h3>Add a source language</h3><div class="filter-options">${choices.map(([code, name]) =>
+      `<button class="opt" data-add-source="${code}"><span class="opt-gap"></span><span>${esc(name)}</span></button>`).join('')}</div>`);
+    navigation.focus($('#sheet .opt'));
+    document.querySelectorAll('#sheet [data-add-source]').forEach((option) => {
+      option.onclick = () => { closeSheet(); saveSources([...current(), option.dataset.addSource], `[data-source-remove="${option.dataset.addSource}"]`); };
+    });
   });
   document.querySelectorAll('select[data-cfg]').forEach((select) => {
     select.onchange = async () => {
@@ -2019,7 +2055,7 @@ function drawSettings() {
       try {
         const saved = await api('/api/config', { [key]: value });
         Object.assign(s, saved);
-        if (['uiLanguage', 'uiZoom', 'subSize', 'subColor', 'subBackground', 'subOutline'].includes(key)) {
+        if (['uiLanguage', 'uiZoom', 'subSize', 'subColor', 'subBackground', 'subOutline', 'translationLanguage'].includes(key)) {
           applyInterface(s);
           drawSettings();
           $(`select[data-cfg="${key}"]`)?.focus();

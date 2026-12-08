@@ -141,10 +141,10 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
             val match = Match(file.toURI().toString(), lang, label, null, false, 40)
             return OnlineTrack(match.copy(lang = target), "AI translation", 2, match, true, file, embedded)
         }
-        val sidecars = local.subs.filter { it.lang != target && it.file.isFile && U.isInside(local.video.parentFile!!, it.file) }
+        val sidecars = local.subs.filter { it.lang != target && it.lang in cfg.subtitleSources && it.file.isFile && U.isInside(local.video.parentFile!!, it.file) }
             .map { track(it.file, it.lang, it.file.name) }
         val embedded = runCatching { if (Mkv.isMkv(local.video)) Mkv.read(local.video, withCues = false)?.textTracks else null }.getOrNull()
-            .orEmpty().filter { !it.forced && U.normLang(it.lang.substringBefore('-')) != target }
+            .orEmpty().filter { !it.forced && U.normLang(it.lang.substringBefore('-')).let { l -> l != target && l in cfg.subtitleSources } }
             .map { track(local.video, U.normLang(it.lang.substringBefore('-')), it.name ?: "Embedded track ${it.number}", it.number) }
         return (embedded + sidecars).sortedBy { sourceLanguageRank(it.reference?.lang.orEmpty()) }
     }
@@ -208,7 +208,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         val embedded = runCatching {
             if (!Mkv.isMkv(local.video)) return@runCatching null
             Mkv.read(local.video)?.textTracks.orEmpty().filter {
-                !it.forced && it.cues.size >= 5 && sourceLanguageRank(U.normLang(it.lang.substringBefore('-'))) < 3 &&
+                !it.forced && it.cues.size >= 5 && sourceLanguageRank(U.normLang(it.lang.substringBefore('-'))) != Int.MAX_VALUE &&
                     U.normLang(it.lang.substringBefore('-')) != target && SubText.translationProgress(it.cues) == null
             }.minWithOrNull(compareBy<MkvTextTrack> { sourceLanguageRank(U.normLang(it.lang.substringBefore('-'))) }
                 .thenByDescending { it.cues.size })?.let {
@@ -217,7 +217,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         }.getOrNull()
         if (embedded != null) return embedded
 
-        return local.subs.asSequence().filter { sourceLanguageRank(it.lang) < 3 && it.lang != target }
+        return local.subs.asSequence().filter { sourceLanguageRank(it.lang) != Int.MAX_VALUE && it.lang != target }
             .sortedBy { sourceLanguageRank(it.lang) }.firstNotNullOfOrNull { sidecar ->
             runCatching {
                 if (!U.isInside(local.video.parentFile!!, sidecar.file)) return@runCatching null
@@ -229,13 +229,19 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         }
     }
 
+    /**
+     * Subtitles a translation may be made from: only your translation source languages. A subtitle made for this
+     * exact release comes first whatever its language (its timing carries over into the translation), then your
+     * language order.
+     */
     fun translationSources(matches: List<Match>, target: String): List<Match> {
-        return matches.filter { it.lang != target && it.score >= 0 }
+        val order = cfg.subtitleSources
+        return matches.filter { it.lang != target && it.lang in order && it.score >= 0 }
             .sortedWith(compareByDescending<Match> { it.hash }.thenByDescending { it.verified }
-                .thenBy { sourceLanguageRank(it.lang) }.thenByDescending { it.score })
+                .thenBy { order.indexOf(it.lang) }.thenByDescending { it.score })
     }
 
-    private fun sourceLanguageRank(language: String) = when (language) { "eng" -> 0; "deu" -> 1; "fra" -> 2; else -> 3 }
+    private fun sourceLanguageRank(language: String) = cfg.subtitleSources.indexOf(language).takeIf { it >= 0 } ?: Int.MAX_VALUE
 
     private fun readBounded(input: InputStream): ByteArray {
         val buffer = ByteArray(8192)
@@ -354,15 +360,20 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     }
 
     companion object {
+        /**
+         * The automatic order for each language: subtitles made for this release, then other subtitles in that
+         * language (the automatic sync times them to the audio), then AI translations, best source first. A human
+         * subtitle reads better than a machine translation; a translation is made only when there is none.
+         * The pair's second value asks for a release-verified file only.
+         */
         internal fun automaticAttempts(result: OnlineResult, languages: List<String>, translate: Boolean): List<Pair<OnlineTrack, Boolean>> =
             languages.flatMap { language ->
                 val originals = result.tracks.filter { !it.ai && it.lang == language }
                 val translations = if (translate) result.translations.filter { it.lang == language } else emptyList()
                 val verified = originals.filter { it.rank < 2 }
                 verified.map { it to true } +
-                    translations.filter { it.rank == 2 }.take(3).map { it to false } +
                     originals.filter { it.rank > 0 }.take(3).map { it to false } +
-                    translations.filter { it.rank > 2 }.take(3).map { it to false }
+                    translations.sortedBy { it.rank }.take(4).map { it to false }
             }
 
         fun translationSourceLabel(language: String, release: String, embedded: Int? = null): String =

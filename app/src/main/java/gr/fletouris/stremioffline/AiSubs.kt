@@ -18,7 +18,7 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
     /** Automatic use after a download: only in "fallback" mode and with something configured. */
     fun autoFallback(): Boolean = store.mode == "fallback" && store.hasAnyProvider()
 
-    fun targetLang(): String = cfg.translationLanguage ?: cfg.subtitleLangs.firstOrNull { it != "eng" && it in AiKinds.languages } ?: "ell"
+    fun targetLang(): String = cfg.subtitleLanguage
 
     fun translateOnline(cues: List<Cue>, code: String, fresh: Boolean = false): List<Cue> {
         android.util.Log.i("NemesisSubtitles", "Online translation started (language=$code, cues=${cues.size})")

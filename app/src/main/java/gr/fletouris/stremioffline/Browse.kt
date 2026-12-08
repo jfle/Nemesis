@@ -570,13 +570,14 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             t.start(); t to th
         }.let { pairs -> awaitAddons(pairs, fast && online) }
         catThread.join(if (fast && online) 1_500L else 15_000L)
-        val wanted = cfg.subtitleLangs.toSet()
+        val wanted = setOf(cfg.subtitleLanguage)
         fun subList(pred: (String) -> Boolean) = (catalog[0] ?: emptyList()).filter { pred(U.normLang(it.optString("lang"))) }.map {
             Triple(Release.parseSubtitle(it.optString("movieReleaseName"), it.optString("subtitleFileName"), it.optString("releaseGroup")),
                 it.optInt("fpsMilli", 0).takeIf { f -> f > 0 }?.let { f -> f / 1000.0 }, it.optString("m") == "h")
         }
         val wantedSubs = subList { it in wanted }
-        val englishSubs = subList { it == "eng" }
+        // Stream choice: a subtitle in your language for this exact release counts most, one in a translation source language less.
+        val englishSubs = subList { it in cfg.subtitleSources && it !in wanted }
         val caps = DeviceProbe.caps(Core.app)
         // downloads: one file may take ~35% of the free space (a movie) or ~10% (an episode)
         val free = runCatching { android.os.StatFs(cfg.downloadDir.apply { mkdirs() }.absolutePath).availableBytes }.getOrNull()

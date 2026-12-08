@@ -49,7 +49,8 @@ internal class OnlineSubtitlePicker(
         cancelAutomatic()
         val translate = Core.ai.autoFallback()
         val target = Core.ai.targetLang()
-        val preferred = Core.cfg.subtitleLangs.let { if (translate && target !in it) listOf(target) + it else it }
+        // Your subtitle language, then (as a last resort, untranslated) your translation source languages.
+        val preferred = listOf(target) + if (Core.cfg.showSourceFallback) Core.cfg.subtitleSources.filter { it != target } else emptyList()
         val languages = preferred.takeWhile { it != embeddedLanguage }
         android.util.Log.i("NemesisSubtitles", "Automatic subtitle preferences: ${languages.joinToString()}, embedded=${embeddedLanguage ?: "none"}")
         if (languages.isEmpty()) return
@@ -250,6 +251,12 @@ internal class OnlineSubtitlePicker(
             remember(track, file)
             select(file, track)
             return
+        }
+        // Show the source subtitle while the first part is translated, so there is never a gap.
+        val reference = track.reference
+        if (Core.cfg.showSourceFallback && reference != null && !track.translationUpdate) runCatching {
+            val original = withContext(Dispatchers.IO) { Core.subs.writeOnlineTrack(source, reference.lang, cache) }
+            select(original, Subtitles.OnlineTrack(reference, reference.source, 3))
         }
         val position = playbackPosition?.invoke()?.coerceIn(0L, source.maxOf { it.end }) ?: 0L
         val passes = translationWindows(source, position).toList()

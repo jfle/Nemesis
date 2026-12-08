@@ -42,8 +42,18 @@ class Config(private val ctx: Context) {
     @Volatile var audioLanguage = "eng"
     @Volatile var streamRules = StreamRules()
     @Volatile var contentRules = ContentRules()
-    var subtitleLangs = mutableListOf("ell")
+    /**
+     * Subtitles: [translationLanguage] is the subtitle language (stored under its old name; Greek when unset), the only
+     * language looked for and shown. [subtitleSources] are the languages a translation may be made from, in order,
+     * used only when no subtitle in the subtitle language exists. [showSourceFallback]: show the source subtitle
+     * untranslated when no translation can be made.
+     */
     @Volatile var translationLanguage: String? = null
+    @Volatile var subtitleSources: List<String> = listOf("eng")
+    @Volatile var showSourceFallback = true
+    val subtitleLanguage: String get() = translationLanguage ?: "ell"
+    /** The subtitle language first, then the source languages: what players and downloads look for. */
+    val subtitleLangs: List<String> get() = (listOf(subtitleLanguage) + subtitleSources).distinct()
     @Volatile var launchOnBoot = false
     var maxSubsPerLang = 2
     var maxConcurrent = 1
@@ -129,8 +139,10 @@ class Config(private val ctx: Context) {
         audioLanguage = AudioLanguages.preference(j.optString("audioLanguage"))
         streamRules = StreamRules.from(j.optJSONObject("streamRules"))
         contentRules = ContentRules.from(j.optJSONObject("contentRules"))
-        j.optJSONArray("subtitleLangs")?.let { a -> subtitleLangs = MutableList(a.length()) { a.getString(it) } }
         translationLanguage = j.str("translationLanguage")?.takeIf { it in AiKinds.languages }
+        subtitleSources = j.optJSONArray("subtitleSources")?.let { sources(list(it)) }
+            ?: j.optJSONArray("subtitleLangs")?.let { legacySources(list(it)) } ?: listOf("eng")
+        showSourceFallback = j.optBoolean("showSourceFallback", true)
         launchOnBoot = j.optBoolean("launchOnBoot")
         maxSubsPerLang = j.optInt("maxSubsPerLang", maxSubsPerLang)
         maxConcurrent = j.optInt("maxConcurrent", maxConcurrent)
@@ -196,7 +208,8 @@ class Config(private val ctx: Context) {
         put("episodeAlerts", episodeAlerts)
         put("audioLanguage", audioLanguage)
         put("streamRules", streamRules.toJson()); put("contentRules", contentRules.toJson())
-        put("subtitleLangs", JSONArray(subtitleLangs))
+        put("subtitleLangs", JSONArray(subtitleLangs)) // read by players on older versions
+        put("subtitleSources", JSONArray(subtitleSources)); put("showSourceFallback", showSourceFallback)
         put("translationLanguage", translationLanguage ?: JSONObject.NULL)
         put("translationLanguages", JSONObject(AiKinds.languages))
         put("launchOnBoot", launchOnBoot)
@@ -212,6 +225,10 @@ class Config(private val ctx: Context) {
     }
 
     /** What the UI may see (no auth token). */
+    private fun sources(values: List<String>) = values.map { U.normLang(it) }.filter { it in AiKinds.languages }.distinct().take(8)
+    /** Before 5.4 one list held the languages to show; everything but the subtitle language becomes a source. */
+    private fun legacySources(values: List<String>) = sources(values).filter { it != subtitleLanguage }.ifEmpty { listOf("eng") }
+
     @Synchronized fun publicJson(): JSONObject = toJson().apply {
         remove("accountKey"); remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
         remove("mqttPassword"); put("hasMqttPassword", mqttPassword != null)
@@ -310,8 +327,10 @@ class Config(private val ctx: Context) {
         if (p.has("audioLanguage")) audioLanguage = AudioLanguages.preference(p.optString("audioLanguage"))
         if (p.has("streamRules")) streamRules = StreamRules.from(p.optJSONObject("streamRules"))
         if (p.has("contentRules")) contentRules = ContentRules.from(p.optJSONObject("contentRules"))
-        if (p.has("subtitleLangs")) subtitleLangs = list(p.get("subtitleLangs")).map { U.normLang(it) }.filter { it != "und" }.distinct().toMutableList().ifEmpty { mutableListOf("ell") }
         if (p.has("translationLanguage")) translationLanguage = p.str("translationLanguage")?.takeIf { it in AiKinds.languages }
+        if (p.has("subtitleSources")) subtitleSources = sources(list(p.get("subtitleSources")))
+        else if (p.has("subtitleLangs")) subtitleSources = legacySources(list(p.get("subtitleLangs"))) // an older player's settings
+        if (p.has("showSourceFallback")) showSourceFallback = p.optBoolean("showSourceFallback")
         if (p.has("launchOnBoot")) launchOnBoot = p.optBoolean("launchOnBoot")
         if (p.has("maxSubsPerLang")) maxSubsPerLang = p.optInt("maxSubsPerLang", 2).coerceIn(1, 5)
         if (p.has("maxConcurrent")) maxConcurrent = p.optInt("maxConcurrent", 1).coerceIn(1, 4)
