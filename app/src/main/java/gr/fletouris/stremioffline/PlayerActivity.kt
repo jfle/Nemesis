@@ -673,8 +673,22 @@ class PlayerActivity : AppCompatActivity() {
         if (subOffset != 0L || cues.size < 20) return
         val status = subChoice?.let { syncRec?.optJSONObject(it)?.optString("status") }
         if (status !in setOf("embedded", "ok", "synced", "split")) {
+            // 5.3.2: this release was timed with this subtitle before: apply it at once
+            val source = StreamSubSync.sourceOf(id, streamKey)
+            val remembered = SyncMemory.get(source, cues)
+            Core.diagnostics.sync("media3", "subtitle chosen", mapOf("choice" to subChoice, "cues" to cues.size,
+                "source" to source, "rememberedShiftMs" to remembered?.let { -it + 260 }))
+            if (remembered != null) {
+                autoDone = true
+                val shift = -remembered + 260
+                subOffset = if (Math.abs(shift) < 300) 0 else shift
+                if (subOffset != 0L) Toast.makeText(this, el("Subtitles shifted ") + "%+.1f s".format(shift / 1000.0).replace("-", "\u2212"), Toast.LENGTH_LONG).show()
+                shownKey = "-"; renderCues()
+                Core.diagnostics.sync("media3", "applied remembered timing", mapOf("shiftMs" to shift, "source" to source))
+                return
+            }
             // speech heard for an earlier subtitle times this one at once
-            handler.postDelayed(autoSyncRun, if (synchronized(heard) { heard.size } >= 2) 1_000 else 20_000)
+            handler.postDelayed(autoSyncRun, if (synchronized(heard) { heard.size } >= 2) 1_000 else StreamSubSync.START_DELAY_MS)
         }
     }
 
@@ -776,6 +790,8 @@ class PlayerActivity : AppCompatActivity() {
         if (!auto) Toast.makeText(this, el("Listening for up to 4 minutes — keep watching, don't skip"), Toast.LENGTH_LONG).show()
         val token = Runnable {}
         listening = token
+        Core.diagnostics.sync("media3", if (auto) "automatic check started" else "manual check started",
+            mapOf("fromS" to p.currentPosition / 1000, "try" to autoTries, "heardBefore" to synchronized(heard) { heard.size }))
         weighHeard(auto, token)
     }
 
@@ -787,12 +803,15 @@ class PlayerActivity : AppCompatActivity() {
             val m = AudioSpeech.matchWindows(subtitle, wins)
             runOnUiThread {
                 if (isFinishing || isDestroyed || listening !== token) return@runOnUiThread
-                if (m != null) android.util.Log.i("NemesisSync", "engine=media3 auto=$auto cues=${subtitle.size} heard=${wins.size} (${wins.sumOf { it.spans.size }} spans) $m")
+                if (m != null) Core.diagnostics.sync("media3", "weighed", mapOf("cues" to subtitle.size, "stretches" to wins.size,
+                    "spans" to wins.sumOf { it.spans.size }, "offsetMs" to m.offset, "r" to m.r, "margin" to m.margin,
+                    "agree" to m.agree, "accepted" to m.accepted))
                 when {
                     m?.accepted == true && cues === subtitle -> { listening = null; applyListened(m, wins, auto) }
                     m?.accepted == true -> weighHeard(auto, token) // the subtitle changed meanwhile: weigh the new one
-                    listenChunks >= StreamSubSync.MAX_CHUNKS -> {
+                    listenChunks >= (if (auto) StreamSubSync.AUTO_CHUNKS else StreamSubSync.MAX_CHUNKS) -> {
                         listening = null
+                        Core.diagnostics.sync("media3", "no clear verdict yet", mapOf("try" to autoTries, "stretches" to wins.size))
                         if (!auto) Toast.makeText(this@PlayerActivity, el("Couldn't match the subtitle to the speech. Try again in a talkative scene."), Toast.LENGTH_LONG).show()
                     }
                     else -> listenStretch(auto)
@@ -808,13 +827,16 @@ class PlayerActivity : AppCompatActivity() {
             override fun run() {
                 if (listening !== this) return
                 when {
-                    speechTap.aborted -> { if (!auto) Toast.makeText(this@PlayerActivity, el("Sync cancelled (you skipped). Try again."), Toast.LENGTH_LONG).show(); listening = null }
-                    speechTap.unsupported -> { if (!auto) Toast.makeText(this@PlayerActivity, el("This audio format can't be listened to"), Toast.LENGTH_LONG).show(); listening = null }
+                    speechTap.aborted -> { Core.diagnostics.sync("media3", "stopped: playback was skipped"); if (!auto) Toast.makeText(this@PlayerActivity, el("Sync cancelled (you skipped). Try again."), Toast.LENGTH_LONG).show(); listening = null }
+                    speechTap.unsupported -> { Core.diagnostics.sync("media3", "cannot listen", mapOf("reason" to "audio format")); if (!auto) Toast.makeText(this@PlayerActivity, el("This audio format can't be listened to"), Toast.LENGTH_LONG).show(); listening = null }
                     speechTap.finished -> {
                         // Silero VAD takes a moment on a TV box: work it out off the UI thread
                         val token = this
                         Thread {
                             val win = speechTap.result()
+                            Core.diagnostics.sync("media3", "listened", mapOf("fromS" to (win?.start ?: -1000) / 1000,
+                                "lengthS" to StreamSubSync.CHUNK_MS / 1000, "spans" to win?.spans?.size,
+                                "detector" to win?.let { if (it.neural) "Silero" else "energy" }))
                             runOnUiThread {
                                 if (isFinishing || isDestroyed || listening !== token) return@runOnUiThread
                                 if (win != null) synchronized(heard) {
@@ -839,6 +861,9 @@ class PlayerActivity : AppCompatActivity() {
         val neural = wins.count { it.neural } * 2 >= wins.size
         autoDone = true
         val shift = -m.offset + (if (neural) 260 else 400)
+        val source = StreamSubSync.sourceOf(id, streamKey); val used = cues
+        Thread { SyncMemory.put(source, used, m.offset, m.r) }.start()
+        Core.diagnostics.sync("media3", "applied", mapOf("shiftMs" to shift, "r" to m.r, "agree" to m.agree, "stretches" to m.windows, "source" to source))
         if (Math.abs(shift) < 300) { subOffset = 0; if (!auto) Toast.makeText(this@PlayerActivity, el("Subtitles are already in time"), Toast.LENGTH_LONG).show() }
         else { subOffset = shift; Toast.makeText(this@PlayerActivity, el("Subtitles shifted ") + "%+.1f s".format(shift / 1000.0).replace("-", "−"), Toast.LENGTH_LONG).show() }
         shownKey = "-"; renderCues(); savePref()

@@ -135,6 +135,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             p == "/api/rules/options" -> return json(StreamRules.options())
                 p == "/api/ai/history" -> return json(Core.diagnostics.translations.snapshot())
                 p == "/api/diagnostics/errors" -> return json(Core.diagnostics.errors.snapshot())
+            p == "/api/diagnostics/sync" -> return json(Core.diagnostics.syncs.snapshot())
                 p == "/api/discover/filters" -> return json(JSONObject().put("catalogs", Core.browse.discoverFilters()))
                 p == "/api/discover/page" -> {
                     fun param(key: String) = s.parameters[key]?.firstOrNull().orEmpty()

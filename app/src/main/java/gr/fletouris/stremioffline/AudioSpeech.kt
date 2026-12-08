@@ -324,7 +324,10 @@ object AudioSpeech {
         for (i in avg.indices) if (abs(i - bi) > 20 && avg[i] > second) second = avg[i]
         val agree = curves.count { c -> abs(c.indices.maxBy { c[it] } - bi) <= 5 }
         val margin = avg[bi] - second
-        val accepted = agree >= 2 && avg[bi] >= 0.30 && margin >= 0.10
+        // 5.3.2: or a clear average over ≥ 3 stretches even when no two of them peak at the same lag on their own
+        // (the TV box's speech spans are noisier than a PC's; same simulation: still 0 wrong, 0 of 220 wrong-episode)
+        val accepted = (agree >= 2 && avg[bi] >= 0.30 && margin >= 0.10) ||
+            (use.size >= 3 && avg[bi] >= 0.40 && margin >= 0.15)
         // refine at 20 ms around the winner, over all stretches together
         val sub20 = mask(cues, lo, hi, 20)
         val a20 = use.map { mask(it.spans, it.start, it.end, 20) to ((it.start - lo) / 20).toInt() }

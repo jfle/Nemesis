@@ -37,7 +37,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     private var key: String? = null
     private val onlinePlayback by lazy { OnlinePlayback(this, "vlc") }
     private val subSync by lazy {
-        StreamSubSync(this, StreamSubSync.extractorListener(id, key) { duration }, { lastPosition }, { playbackReady && player?.isPlaying == true && duration > 0 && subDelayMs == 0L }) { shift ->
+        StreamSubSync(this, StreamSubSync.extractorListener(id, key) { duration }, { lastPosition }, { playbackReady && player?.isPlaying == true && duration > 0 && subDelayMs == 0L }, "vlc") { shift ->
             subDelayMs = shift
             player?.setSpuDelay(shift * 1000)
         }

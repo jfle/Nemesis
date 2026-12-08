@@ -2,6 +2,12 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.3.2
+
+- **Faster subtitle sync.** The automatic check starts about 3 seconds after a subtitle loads (was 20 s), keeps listening without pausing, and accepts a clear result sooner. Typically 1-2 minutes on a first watch.
+- **Remembered timing.** Once a release has been timed with a subtitle, resuming or replaying it is in sync at once (also for an AI translation of that subtitle).
+- **Subtitle sync log** (Settings): every step of automatic subtitle timing on the device - subtitle chosen, each stretch heard, each verdict and the shift applied.
+
 ## 5.3.1
 
 - **Automatic subtitle sync fixed.** Subtitles are timed against several minute-long stretches of the soundtrack together and shifted only when they clearly agree; the old single 45-second check could apply a wrong delay of seconds or minutes.

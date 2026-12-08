@@ -40,7 +40,7 @@ class MpvPlayerActivity : AppCompatActivity() {
     private var key: String? = null
     private val onlinePlayback by lazy { OnlinePlayback(this, "mpv") }
     private val subSync by lazy {
-        StreamSubSync(this, StreamSubSync.extractorListener(id, key) { duration }, { lastPosition }, { loaded && !paused && duration > 0 && subDelayMs == 0L }) { shift ->
+        StreamSubSync(this, StreamSubSync.extractorListener(id, key) { duration }, { lastPosition }, { loaded && !paused && duration > 0 && subDelayMs == 0L }, "mpv") { shift ->
             subDelayMs = shift
             if (mpvReady && !destroyed) m.setPropertyDouble("sub-delay", shift / 1000.0)
         }

@@ -1850,6 +1850,7 @@ function drawSettings() {
     group(t('SETTINGS_ABOUT'), [
       link('#/about', t('SETTINGS_ABOUT_APP'), t('SETTINGS_ABOUT_DESC')),
       link('#/diagnostics', 'Error log', 'Review recent errors on this device.'),
+      link('#/sync-log', 'Subtitle sync log', 'Every automatic subtitle timing step on this device.'),
       APP ? `<button class="r setting-action" id="check-update"><span class="grow"><b>${t('SETTINGS_CHECK_UPDATES')}</b><small>${t('SETTINGS_CHECK_UPDATES_DESC')}</small></span>${ICON.chev}</button>` : '',
       APP ? `<label class="r setting-select"><span class="grow"><b>GitHub token for updates</b><small>Only needed while the Nemesis Player repository is private: a fine-grained token with read-only access to its contents. Stored on this device only; leave empty to remove.</small></span>
         <input id="update-token" type="password" autocomplete="off" aria-label="GitHub token for updates" placeholder="${s.hasUpdateToken ? 'Saved' : 'github_pat_…'}"></label>` : '',
@@ -2131,6 +2132,21 @@ route(/^\/diagnostics$/, async () => {
   }).join('');
   $('#app').innerHTML = `${pageHeader('Error log', { back: '#/settings' })}<div class="page">
     <p class="muted">${entries.length ? 'Showing up to 200 recent errors on this device.' : 'No errors recorded yet.'}</p>
+    ${rows ? `<div class="set">${rows}</div>` : ''}
+  </div>`;
+});
+
+route(/^\/sync-log$/, async () => {
+  const entries = await api('/api/diagnostics/sync');
+  if (location.hash !== '#/sync-log') return;
+  const skip = new Set(['date', 'version', 'engine', 'step']);
+  const rows = entries.map(entry => {
+    const details = Object.keys(entry).filter(k => !skip.has(k)).map(k => `${k} ${entry[k]}`).join(' · ');
+    const metadata = [diagnosticDate(entry.date), `v${entry.version}`, entry.engine].filter(Boolean).map(esc).join(' · ');
+    return `<div class="r" tabindex="0"><span class="grow"><b>${esc(entry.step)}</b><small>${metadata}${details ? '<br>' + esc(details) : ''}</small></span></div>`;
+  }).join('');
+  $('#app').innerHTML = `${pageHeader('Subtitle sync log', { back: '#/settings' })}<div class="page">
+    <p class="muted">${entries.length ? 'Newest first, up to 400 steps on this device.' : 'No subtitle timing recorded yet.'}</p>
     ${rows ? `<div class="set">${rows}</div>` : ''}
   </div>`;
 });

@@ -12,6 +12,21 @@ import java.util.concurrent.TimeUnit
 internal class Diagnostics(dir: File) {
     val translations = Journal(File(dir, "translation-history.json"), 100)
     val errors = Journal(File(dir, "error-log.json"), 200)
+    /** 5.3.2: every step of automatic subtitle timing (Settings > Subtitle sync log, /api/diagnostics/sync). */
+    val syncs = Journal(File(dir, "subtitle-sync-log.json"), 400)
+
+    /** Records one subtitle-timing step in the Subtitle sync log, and in logcat ("NemesisSync"). */
+    fun sync(engine: String, step: String, details: Map<String, Any?> = emptyMap()) {
+        val entry = JSONObject().put("date", System.currentTimeMillis()).put("version", BuildConfig.VERSION_NAME)
+            .put("engine", engine).put("step", step)
+        val text = StringBuilder()
+        for ((k, v) in details) if (v != null) {
+            entry.put(k, if (v is Double) Math.round(v * 100) / 100.0 else v)
+            text.append(' ').append(k).append('=').append(if (v is Double) "%.2f".format(java.util.Locale.ROOT, v) else v.toString())
+        }
+        Log.i("NemesisSync", "$engine $step$text")
+        syncs.add(entry)
+    }
 
     fun error(event: String, cause: Throwable? = null, code: Int? = null) {
         val entry = JSONObject().put("date", System.currentTimeMillis()).put("event", event)
