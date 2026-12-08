@@ -181,6 +181,9 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
     private fun chatOpenAi(p: Prov, system: String, user: String, keys: List<String>, quick: Boolean): String {
         val body = JSONObject().put("model", p.model).put("temperature", 0.3).put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", system)).put(JSONObject().put("role", "user").put("content", user)))
+        // DeepSeek thinks before answering unless told not to (default effort: high), and that hidden reasoning is
+        // billed as output. Subtitle translation needs none of it: off, so a batch costs only its translation.
+        if (p.kind == "deepseek") body.put("thinking", JSONObject().put("type", "disabled"))
         if (p.local) {
             body.put("reasoning_effort", "none")
             if (keys.isNotEmpty()) body.put("response_format", JSONObject().put("type", "json_schema").put("json_schema",
@@ -192,6 +195,10 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
         repeat(4) {
             try {
                 val j = post("${p.baseUrl}/chat/completions", headers, body, if (p.local) (if (quick) 30_000 else 600_000) else 180_000, if (p.local) 0 else 3)
+                j.optJSONObject("usage")?.let { u ->
+                    android.util.Log.i("NemesisAI", "${p.label} tokens: in=${u.optInt("prompt_tokens")} (cached ${u.optInt("prompt_cache_hit_tokens")}) " +
+                        "out=${u.optInt("completion_tokens")} (reasoning ${u.optJSONObject("completion_tokens_details")?.optInt("reasoning_tokens") ?: 0})")
+                }
                 val c = j.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.opt("content")
                 val text = when (c) {
                     is JSONArray -> (0 until c.length()).joinToString("") { c.optJSONObject(it)?.optString("text").orEmpty() }
@@ -202,6 +209,7 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
                 when {
                     e.status == 400 && Regex("temperature", RegexOption.IGNORE_CASE).containsMatchIn(e.body) && body.has("temperature") -> body.remove("temperature")
                     e.status == 400 && Regex("reasoning", RegexOption.IGNORE_CASE).containsMatchIn(e.body) && body.has("reasoning_effort") -> body.remove("reasoning_effort")
+                    e.status == 400 && Regex("thinking", RegexOption.IGNORE_CASE).containsMatchIn(e.body) && body.has("thinking") -> body.remove("thinking")
                     e.status == 400 && Regex("response_format|json_schema|grammar|schema", RegexOption.IGNORE_CASE).containsMatchIn(e.body) && body.has("response_format") -> body.remove("response_format")
                     else -> throw e
                 }
