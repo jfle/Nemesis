@@ -140,7 +140,10 @@ class MainActivity : AppCompatActivity() {
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.setPadding(b.left, b.top, b.right, b.bottom); insets
         }
-        openStart(intent)
+        // Android may close the app while the player runs (low-memory TV boxes): reopen the page that was showing,
+        // which is the title's details page after playback was started, instead of Home.
+        val restored = savedInstanceState?.getString("webPage")?.takeIf { Regex("^#/[A-Za-z0-9/:._%-]*$").matches(it) && !it.startsWith("#/play/") && !it.startsWith("#/launch/") }
+        if (restored != null) web.loadUrl("http://127.0.0.1:${Core.PORT}/$restored") else openStart(intent)
         EpisodeAlerts.schedule(this, Core.cfg.episodeAlerts)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -156,6 +159,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("claudeSubtitleId", subtitleImportId)
+        Uri.parse(web.url.orEmpty()).takeIf { it.host == "127.0.0.1" }?.fragment?.let { outState.putString("webPage", "#$it") }
     }
 
     private fun openStart(intent: Intent) {

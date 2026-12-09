@@ -578,7 +578,7 @@ async function playOnline(type, id, pick = false) {
       sheet(`<h3>No playable streams</h3><p class="sheet-copy muted">${esc(reason)}</p>`);
       return;
     }
-    const choose = (cid) => window.Android.playOnline(id, cid);
+    const choose = (cid) => { showTitleBehindPlayer(type, id); window.Android.playOnline(id, cid); };
     const recommended = permitted.find((stream) => stream.recommended);
     if (pick || !recommended || rules?.relaxed) showStreamPicker({ heading: 'Choose a stream', streams: permitted, audioPolicy, rules, choose });
     else {
@@ -900,8 +900,27 @@ function openTitlePage(m) {
   location.hash = `#/title/${m.type}/${m.id}`;
 }
 
+// Leaving the player lands on the movie's or series' details page, as in Stremio, not on the page playback was
+// started from (Home, Discover, Search, Library, Downloads). The page opens behind the player as it starts, so Back
+// from the details page still returns to where you were. On TV boxes that close the app while the player runs,
+// MainActivity reopens the same page.
+function titleRoute(type, id) {
+  const base = String(id || '').match(/^tt\d+/)?.[0];
+  if (!base) return null;
+  const kind = type === 'movie' || type === 'series' ? type : String(id).includes(':') ? 'series' : 'movie';
+  return `#/title/${kind}/${base}`;
+}
+function showTitleBehindPlayer(type, id, replace = false) {
+  const target = titleRoute(type, id);
+  if (!target || location.hash === target) return false;
+  sheetClosed = null;
+  closeSheet();
+  if (replace) location.replace(target); else location.hash = target;
+  return true;
+}
+
 function playLocal(id) {
-  if (APP) window.Android.play(id);
+  if (APP) { showTitleBehindPlayer(null, id); window.Android.play(id); }
   else location.hash = `#/play/${id}`;
 }
 
@@ -1582,7 +1601,7 @@ route(/^\/launch\/(movie|series)\/(tt\d+(?::\d+:\d+)?)$/, async (type, id) => {
   playDirect(type, id, local);
 });
 route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
-  if (APP) { window.Android.play(id); if (history.length > 1) history.back(); else location.replace('#/downloads'); return; }
+  if (APP) { window.Android.play(id); if (!showTitleBehindPlayer(null, id, true)) { if (history.length > 1) history.back(); else location.replace('#/downloads'); } return; }
   await loadLibrary();
   const f = findLocal(id);
   if (!f) { toast('Not downloaded'); history.back(); return; }
@@ -2750,7 +2769,7 @@ if (APP) setTimeout(async () => {
 // ---------------------------------------------------------------- Direct play
 function playDirect(type, id, local) {
   if (!APP || !id) return false;
-  if (local) { window.Android.play(id); return true; }
+  if (local) { showTitleBehindPlayer(type, id); window.Android.play(id); return true; }
   playOnline(type, id);
   return true;
 }

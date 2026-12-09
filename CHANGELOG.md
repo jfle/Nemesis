@@ -2,6 +2,10 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.4.7
+
+- **Stopping playback takes you to the movie's or series' details page.** Leaving the player no longer drops you on Home (or wherever you started playing from, such as Discover, Search, Library or Downloads). You land on the title's details page, as in Stremio, with the episode list for a series. Back from there returns to the page you started from. This also works on TV boxes where Android closes the app in the background while the player runs.
+
 ## 5.4.6
 
 - **Translate from any subtitle you choose.** In the player, Subtitles › Find subtitles › Translate a source subtitle now lists every subtitle found, in any language (up to 4 per language), with your Translate from languages first. Automatic translation still uses only your Translate from languages.
