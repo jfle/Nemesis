@@ -13,6 +13,7 @@ object Core {
     lateinit var cfg: Config; private set
     lateinit var client: AddonClient; private set
     lateinit var library: Library; private set
+    lateinit var genres: Genres; private set
     lateinit var subs: Subtitles; private set
     lateinit var cands: Candidates; private set
     lateinit var dl: Downloader; private set
@@ -50,6 +51,7 @@ object Core {
         cfg = Config(app)
         client = AddonClient(cfg)
         library = Library(cfg, client)
+        genres = Genres(client, library, data)
         subs = Subtitles(cfg, client)
         claudeSubtitles = ClaudeSubtitleExchange(library, subs, File(data, "claude-exports"))
         cands = Candidates(data)
@@ -64,7 +66,7 @@ object Core {
         ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai).also { it.diagnostics = diagnostics }, library, syncer,
             File(app.cacheDir, "ai-subtitles")) { dl.notice(it) }.also { dl.ai = it }
         gpt.onReauthorized = ai.translator::chatGptReconnected
-        browse = Browse(cfg, client, library, cands, dl)
+        browse = Browse(cfg, client, library, cands, dl, genres)
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
         account = LibraryAccount(cfg, client)
         history = History(cfg, account, client, data) { progress }
@@ -83,6 +85,9 @@ object Core {
         }.apply { priority = Thread.MIN_PRIORITY; name = "subtitle-resync" }.start()
         // 3.2: find the opening credits of downloaded episodes in the background
         Thread { Thread.sleep(90_000); intros.sweep() }.apply { priority = Thread.MIN_PRIORITY; name = "intro-sweep" }.start()
+        // Test streams: anything played under three minutes should not count as watched anywhere.
+        Thread { Thread.sleep(12_000); runCatching { purgeShortPlays() }.onFailure { android.util.Log.w("NemesisSync", "test stream cleanup: $it") } }
+            .apply { priority = Thread.MIN_PRIORITY; name = "test-stream-cleanup" }.start()
         startServer()
     }
 
@@ -104,6 +109,20 @@ object Core {
 
     fun startService() {
         runCatching { ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java)) }
+    }
+
+    /**
+     * Test streams: a title played for less than three minutes is not something the user watched. Local resume
+     * points are dropped on every start; the account is cleaned once, because that is a write to the cloud.
+     */
+    private fun purgeShortPlays() {
+        val prefs = app.getSharedPreferences("library-cleanup", Context.MODE_PRIVATE)
+        val local = history.purgeLocalShortPlays()
+        if (local > 0) dl.notice("Ignored $local test stream${if (local == 1) "" else "s"} watched for under three minutes")
+        if (cfg.accountKey == null || prefs.getBoolean("test-streams-v1", false)) return
+        val removed = history.purgeShortPlays().optInt("account")
+        if (removed > 0) dl.notice("Removed $removed test stream${if (removed == 1) "" else "s"} from your account history")
+        prefs.edit().putBoolean("test-streams-v1", true).apply()
     }
 
     /** Smart Downloads: finished an episode → download the next one (and optionally delete the watched one). */

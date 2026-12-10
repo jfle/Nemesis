@@ -1241,8 +1241,9 @@ async function runSearch(q) {
 let forceLibraryRefresh = false;
 let LIBF = { type: 'all', filter: 'all', sort: 'recent' }; let SLIB = null;
 const LIB_FILTERS = [['all', 'All'], ['unwatched', 'Unwatched'], ['progress', 'In progress'], ['downloaded', 'Downloaded']];
+const LIB_TYPES = [['all', 'All'], ['movie', 'Movies'], ['series', 'Series'], ['reality', 'Reality'], ['science', 'Science Fun']];
 function libMatch(m, filter = LIBF.filter) {
-  if (LIBF.type !== 'all' && m.type !== LIBF.type) return false;
+  if (LIBF.type !== 'all' && (m.category || m.type) !== LIBF.type) return false;
   switch (filter) {
     case 'unwatched': return m.type === 'series' ? m.unwatched > 0 : m.status !== 'watched';
     case 'progress': return m.status === 'progress' || (m.type === 'series' && m.watched > 0 && m.unwatched > 0);
@@ -1275,7 +1276,7 @@ function drawLibrary() {
   const list = libSorted(saved);
   const counts = Object.fromEntries(LIB_FILTERS.map(([k]) => [k, saved.filter((m) => libMatch(m, k)).length]));
   box.innerHTML = `<div class="filter-bar">
-    ${filterSelect('libtype', 'Type', [['all', 'All'], ['movie', 'Movies'], ['series', 'Series']], LIBF.type)}
+    ${filterSelect('libtype', 'Type', LIB_TYPES, LIBF.type)}
     ${filterSelect('libsort', 'Sort by', [['recent', 'Recent'], ['last-watched', 'Last watched'], ['az', 'A–Z'], ['za', 'Z–A'],
       ['most-watched', 'Most watched'], ['watched', 'Watched first'], ['not-watched', 'Unwatched first']], LIBF.sort)}
     </div>${cont.length && LIBF.filter === 'all' ? shelf(t('CONTINUE_WATCHING'), cont.map((m) => contCard({ ...m, next: m.next?.id, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join(''), 'h2') : ''}

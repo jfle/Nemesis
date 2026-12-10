@@ -7,7 +7,7 @@ class ApiError(val status: Int, msg: String) : Exception(msg)
 
 /** Discover rows, search, title pages with per-episode download state, streams + auto quality. */
 class Browse(private val cfg: Config, private val client: AddonClient, private val library: Library,
-             private val cands: Candidates, private val dl: Downloader) {
+             private val cands: Candidates, private val dl: Downloader, private val genres: Genres) {
     var history: History? = null
 
     private fun preview(m: JSONObject, type: String) = JSONObject().put("id", m.optString("id")).put("type", type)
@@ -350,12 +350,14 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     }
 
     /** Whole account library with watched/unwatched counts, next episode and download state (Library tab). */
-    private fun libraryCard(item: JSONObject, history: History): JSONObject {
+    private fun libraryCard(item: JSONObject, history: History, fetchGenres: Boolean = true): JSONObject {
         val id = item.optString("_id")
         val type = item.optString("type")
         val state = item.optJSONObject("state")
         val status = if (type == "movie") history.movieStatus(id, item) else null
+        val list = genres.of(type, id, fetchGenres)
         return JSONObject().put("id", id).put("type", type).put("name", item.optString("name"))
+            .put("category", genres.category(type, list)).put("genres", JSONArray(list))
             .put("poster", item.str("poster") ?: JSONObject.NULL).put("lastWatched", history.lastWatched(item))
             .put("added", item.str("_ctime") ?: "").put("inLibrary", !item.optBoolean("removed"))
             .put("dismissed", history.isDismissed(id)).put("timesWatched", state?.optInt("timesWatched") ?: 0)
@@ -369,7 +371,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val items = h.snapshot().ifEmpty { h.all() }
         return JSONArray(items.values.asSequence().filter { it.optString("type") in setOf("movie", "series") }
             .filter { !it.optBoolean("removed") || h.lastWatched(it) > 0 }
-            .map { libraryCard(it, h) }.sortedByDescending { it.optLong("lastWatched") }.toList())
+            .map { libraryCard(it, h, fetchGenres = false) }.sortedByDescending { it.optLong("lastWatched") }.toList())
     }
 
     fun accountLibrary(force: Boolean = false): JSONArray {
@@ -413,8 +415,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         pool.shutdown()
         pool.awaitTermination(15, java.util.concurrent.TimeUnit.SECONDS)
         val out = futures.mapIndexed { index, future ->
-            if (future.isDone) runCatching { future.get() }.getOrNull() ?: libraryCard(items[index], h)
-            else libraryCard(items[index], h)
+            if (future.isDone) runCatching { future.get() }.getOrNull() ?: libraryCard(items[index], h, fetchGenres = false)
+            else libraryCard(items[index], h, fetchGenres = false)
         }
         pool.shutdownNow()
         JSONArray(out.sortedByDescending { it.optLong("lastWatched") })
@@ -461,6 +463,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     fun continueWatching(): JSONArray {
         val h = history ?: return JSONArray()
         val items = h.all(force = true).values.filter { !it.optBoolean("removed") || it.optJSONObject("state")?.str("lastWatched") != null }
+            .filter { !h.isShortPlay(it) }
             .filter { h.lastWatched(it.optString("_id")) > 0 && !h.isDismissed(it.optString("_id")) }
             .sortedByDescending { h.lastWatched(it.optString("_id")) }.take(30)
         val res = arrayOfNulls<JSONObject>(items.size)

@@ -28,4 +28,33 @@ class HistoryTest {
         assertEquals(w, History.decodeWatched(f, eps))
         assertEquals(null, History.encodeWatched(emptySet(), eps))
     }
+
+    /* ---------------- test streams (under three minutes) ---------------- */
+
+    private fun state(vararg pairs: Pair<String, Any>) = org.json.JSONObject().apply { pairs.forEach { put(it.first, it.second) } }
+
+    @Test fun twoMinutesIsATestStream() {
+        assertEquals(true, History.isShortPlayState(state("timeOffset" to 120_000L, "duration" to 5_400_000L)))
+        assertEquals(true, History.isShortPlayState(state("timeWatched" to 90_000L)))
+    }
+
+    @Test fun threeMinutesOrMoreIsRealWatching() {
+        assertEquals(false, History.isShortPlayState(state("timeOffset" to 180_000L)))
+        assertEquals(false, History.isShortPlayState(state("timeWatched" to 181_000L)))
+        assertEquals(false, History.isShortPlayState(state("overallTimeWatched" to 900_000L)))
+    }
+
+    @Test fun explicitMarksAndFinishedPositionsWin() {
+        assertEquals(false, History.isShortPlayState(state("timeOffset" to 60_000L, "flaggedWatched" to 1)))
+        assertEquals(false, History.isShortPlayState(state("timeOffset" to 60_000L, "timesWatched" to 1)))
+        assertEquals(false, History.isShortPlayState(state("timeOffset" to 60_000L, "watched" to "tt1:1:5:5:eJwTZwAAADAAGA==")))
+        // watched through: 95% of a 40 minute film
+        assertEquals(false, History.isShortPlayState(state("timeOffset" to 2_280_000L, "duration" to 2_400_000L)))
+    }
+
+    @Test fun neverPlayedIsNotATestStream() {
+        assertEquals(false, History.isShortPlayState(null))
+        assertEquals(false, History.isShortPlayState(state()))
+        assertEquals(false, History.isShortPlayState(state("timeOffset" to 0L, "timeWatched" to 0L, "duration" to 0L)))
+    }
 }

@@ -206,6 +206,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         val b = body(s)
         when (p) {
             "/api/library/clean-adult-history" -> return json(Core.history.cleanAdultHistory())
+            "/api/library/purge-short-plays" -> return json(Core.history.purgeShortPlays())
             "/api/library/item" -> {
                 val id = b.optString("id")
                 if (!Regex("^tt\\d+(:\\d+:\\d+)?$").matches(id)) throw ApiError(400, "Invalid title.")

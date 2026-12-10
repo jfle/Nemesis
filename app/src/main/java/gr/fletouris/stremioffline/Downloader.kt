@@ -74,6 +74,28 @@ class Progress(dir: File, private val onFinished: (String) -> Unit) {
         if (ids.isNotEmpty()) U.writeAtomic(file, data.toString())
         return ids.size
     }
+
+    /**
+     * Drops resume points under [thresholdSeconds] that were not watched through. The player keeps a test
+     * stream's position like any other, so this is what keeps a two-minute look from counting as watched.
+     * Subtitle choices on the same entry are preserved.
+     */
+    @Synchronized fun purgeShortPlay(thresholdSeconds: Double): Int {
+        val ids = data.keys().asSequence().filter { k ->
+            val r = data.optJSONObject(k) ?: return@filter false
+            if (r.optBoolean("finished")) return@filter false
+            val pos = r.optDouble("pos", 0.0)
+            val dur = r.optDouble("dur", 0.0)
+            pos > 0 && pos < thresholdSeconds && (dur <= 0 || pos / dur < 0.92)
+        }.toList()
+        for (id in ids) {
+            val entry = data.getJSONObject(id)
+            listOf("pos", "dur", "updatedAt", "finished").forEach { entry.remove(it) }
+            if (entry.length() == 0) data.remove(id)
+        }
+        if (ids.isNotEmpty()) U.writeAtomic(file, data.toString())
+        return ids.size
+    }
     /** Player subtitle choice (file name / "off" / "builtin") and timing offset in ms, remembered per title. */
     @Synchronized fun setSubPref(id: String, sub: String?, offsetMs: Long) {
         val r = data.optJSONObject(id) ?: JSONObject()

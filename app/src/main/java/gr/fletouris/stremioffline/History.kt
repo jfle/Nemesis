@@ -107,7 +107,9 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
     /** Movie: "watched" | "progress" (with pct) | null */
     fun movieStatus(id: String, item: JSONObject? = all()[id]): JSONObject? {
         val st = item?.optJSONObject("state")
-        val local = progress().get(id)
+        val local = progress().get(id)?.takeUnless {
+            shortLocal(it.optDouble("pos", 0.0), it.optDouble("dur", 0.0), it.optBoolean("finished"))
+        }
         val watched = (st != null && (st.optInt("flaggedWatched") == 1 || st.optInt("timesWatched") > 0)) || local?.optBoolean("finished") == true
         if (watched) return JSONObject().put("status", "watched")
         val pct = when {
@@ -116,6 +118,46 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
             else -> 0.0
         }
         return if (pct > 0.02) JSONObject().put("status", "progress").put("pct", (pct * 100).toInt()) else null
+    }
+
+    /* ---------------- test streams (under three minutes) ---------------- */
+
+    /** True when a local resume point is shorter than three minutes and was not watched through. */
+    private fun shortLocal(pos: Double, dur: Double, finished: Boolean): Boolean =
+        !finished && pos > 0 && pos < SHORT_PLAY_SECONDS && (dur <= 0 || pos / dur < FINISHED_RATIO)
+
+    /** True when the account's only trace of this title is under three minutes of playback. */
+    fun isShortPlay(item: JSONObject?): Boolean = isShortPlayState(item?.optJSONObject("state"))
+
+    /** Drops local resume points shorter than three minutes; subtitle choices are kept. */
+    fun purgeLocalShortPlays(): Int = progress().purgeShortPlay(SHORT_PLAY_SECONDS)
+
+    /**
+     * Clears test streams from the account as well: anything played under three minutes loses its resume point,
+     * its watched bit and its "last watched" stamp, so it leaves the library's watched state and Continue
+     * watching. The downloaded files themselves are never touched.
+     */
+    @Synchronized fun purgeShortPlays(): JSONObject {
+        val local = purgeLocalShortPlays()
+        val key = cfg.accountKey ?: return JSONObject().put("local", local).put("account", 0).put("signedIn", false)
+        val current = account.libraryItems()
+        val changes = mutableListOf<JSONObject>()
+        for (i in 0 until current.length()) {
+            val item = current.getJSONObject(i)
+            if (!item.optString("_id").startsWith("tt") || !isShortPlay(item)) continue
+            val state = item.optJSONObject("state") ?: continue
+            listOf("timeWatched", "timeOffset", "overallTimeWatched", "timesWatched", "flaggedWatched", "duration")
+                .forEach { state.put(it, 0) }
+            listOf("lastWatched", "video_id", "watched").forEach { state.put(it, JSONObject.NULL) }
+            item.put("_mtime", iso(System.currentTimeMillis()))
+            changes += item
+        }
+        if (changes.isNotEmpty()) {
+            account.putLibraryItems(changes, key)
+            items = items + changes.associateBy { it.optString("_id") }
+            U.writeAtomic(file, JSONArray(items.values).toString())
+        }
+        return JSONObject().put("local", local).put("account", changes.size).put("signedIn", true)
     }
 
     /** The account's ordering of a series' videos (season, episode, release date) – the index base of the bit-field. */
@@ -317,6 +359,27 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
     }
 
     companion object {
+        /** Anything played for less than three minutes is treated as a test, not as something watched. */
+        const val SHORT_PLAY_MS = 180_000L
+        const val SHORT_PLAY_SECONDS = 180.0
+        private const val FINISHED_RATIO = 0.92
+
+        /**
+         * Test-stream rule: a title whose only playback evidence is under three minutes was looked at, not
+         * watched. Explicit marks, a watched bit-field or a finished position always win.
+         */
+        fun isShortPlayState(st: JSONObject?): Boolean {
+            if (st == null) return false
+            if (st.optInt("flaggedWatched") > 0 || st.optInt("timesWatched") > 0) return false
+            if (st.str("watched") != null) return false
+            val duration = st.optLong("duration")
+            val offset = st.optLong("timeOffset")
+            if (duration > 0 && offset > 0 && offset.toDouble() / duration >= FINISHED_RATIO) return false
+            val watched = maxOf(st.optLong("timeWatched"), st.optLong("overallTimeWatched"))
+            if (watched >= SHORT_PLAY_MS || offset >= SHORT_PLAY_MS) return false
+            return watched > 0 || offset > 0
+        }
+
         /** Inverse of [decodeWatched]: anchor = last watched video, length = its index + 1. */
         fun encodeWatched(watched: Set<String>, videoIds: List<String>): String? {
             val last = videoIds.indexOfLast { it in watched }
