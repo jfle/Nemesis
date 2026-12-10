@@ -609,7 +609,7 @@ const instantKey = (m) => `${m.type}:${m.id}`;
 
 route(/^\/discover$/, async () => {
   window.titleSource = 'discover';
-  $('#app').innerHTML = `${pageHeader('Discover', { brand: true })}<div class="page"><div id="discover-filters"></div><div id="discover-results" aria-live="polite"><p class="muted">Loading catalogs…</p></div></div>`;
+  $('#app').innerHTML = `${pageHeader('Discover', { brand: true, action: `<a class="header-action" href="#/categories" aria-label="Manage categories">Categories</a>` })}<div class="page"><div id="discover-filters"></div><div id="discover-results" aria-live="polite"><p class="muted">Loading catalogs…</p></div></div>`;
   const controls = $('#discover-filters');
   const box = $('#discover-results');
   let catalogs;
@@ -665,8 +665,9 @@ route(/^\/discover$/, async () => {
     const { available, catalog } = normalize();
     const groups = [
       ['', available.filter(entry => !entry.service && !entry.group)],
+      ['Categories', available.filter(entry => entry.group === 'categories')],
+      ['My categories', available.filter(entry => entry.group === 'my-categories')],
       ['Services', available.filter(entry => entry.service)],
-      ['Factual TV', available.filter(entry => entry.group === 'factual')],
     ].filter(([, list]) => list.length);
     const catalogChip = (entry) => `<button type="button" class="chip" data-discover-catalog="${esc(entry.id)}"
       aria-pressed="${entry.id === catalog.id}">${esc(entry.name)}</button>`;
@@ -1237,13 +1238,71 @@ async function runSearch(q) {
 }
 
 
+// ---------------------------------------------------------------- Categories
+let CATS = [];
+function categoryRow(category, editable) {
+  return `<div class="r"><span class="grow"><b>${esc(category.name)}</b><small>${esc(category.description || '')}</small>
+    <small>${category.titles?.length || 0} title${(category.titles?.length || 0) === 1 ? '' : 's'}</small></span>
+    ${editable ? `<button class="btn grey" data-cat-edit="${esc(category.id)}">Edit</button><button class="btn grey" data-cat-delete="${esc(category.id)}" aria-label="Delete ${esc(category.name)}">Delete</button>` : ''}</div>`;
+}
+function categoryEditor(category) {
+  const editing = Boolean(category);
+  sheet(`<h3>${editing ? 'Edit category' : 'New category'}</h3>
+    <p class="muted small">Titles are added from any movie or series page with “Add to category”.</p>
+    <label class="r"><span class="grow"><b>Name</b><small>A short name, for example Speed.</small></span><input id="cat-name" class="ta" maxlength="40" value="${esc(category?.name || '')}"></label>
+    <label class="r"><span class="grow"><b>Keywords</b><small>Optional. Comma-separated words that help fill the category automatically, for example car, racing, restoration.</small></span><input id="cat-keywords" class="ta" value="${esc((category?.keywords || []).join(', '))}"></label>
+    <label class="r"><span class="grow"><b>Description</b><small>Optional.</small></span><input id="cat-description" class="ta" maxlength="200" value="${esc(category?.description || '')}"></label>
+    <div class="row-actions"><button class="btn blue" id="cat-save">${editing ? 'Save' : 'Create'}</button></div>`);
+  $('#cat-save').onclick = async () => {
+    const name = $('#cat-name').value.trim();
+    if (!name) { toast('Give the category a name.'); return; }
+    const keywords = $('#cat-keywords').value.split(',').map(k => k.trim()).filter(Boolean);
+    try {
+      await api('/api/categories/save', { id: category?.id || null, name, description: $('#cat-description').value, keywords });
+      closeSheet(); await drawCategories();
+      toast(editing ? 'Category saved' : 'Category created');
+    } catch (e) { toast(e.message); }
+  };
+}
+async function drawCategories() {
+  const root = $('#category-body');
+  if (!root) return;
+  let categories;
+  try { ({ categories } = await api('/api/categories')); } catch (e) {
+    root.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; return;
+  }
+  CATS = categories;
+  const builtIn = categories.filter(c => c.builtIn);
+  const custom = categories.filter(c => !c.builtIn);
+  root.innerHTML = `<p class="muted">Categories appear in Discover and in the Library filter. A title can be in several categories.</p>
+    <section><h2 class="section-title">Built-in</h2><div class="set">${builtIn.map(c => categoryRow(c, false)).join('')}</div></section>
+    <section><h2 class="section-title">My categories</h2><div class="set">${custom.length ? custom.map(c => categoryRow(c, true)).join('') : '<div class="r"><span class="grow muted">No custom categories yet.</span></div>'}</div></section>`;
+  root.querySelectorAll('[data-cat-edit]').forEach(button => {
+    button.onclick = () => categoryEditor(custom.find(c => c.id === button.dataset.catEdit));
+  });
+  root.querySelectorAll('[data-cat-delete]').forEach(button => {
+    button.onclick = async () => {
+      if (!confirm('Delete this category?')) return;
+      try { await api('/api/categories/delete', { id: button.dataset.catDelete }); await drawCategories(); toast('Category deleted'); }
+      catch (e) { toast(e.message); }
+    };
+  });
+}
+route(/^\/categories$/, async () => {
+  $('#app').innerHTML = `${pageHeader('Categories', { back: '#/discover', action: `<button class="header-action" id="cat-new">New category</button>` })}<div class="page" id="category-body"><p class="muted">Loading categories…</p></div>`;
+  $('#cat-new').onclick = () => categoryEditor(null);
+  await drawCategories();
+});
+
 // ---------------------------------------------------------------- Library tab (account library, poster grid)
 let forceLibraryRefresh = false;
-let LIBF = { type: 'all', filter: 'all', sort: 'recent' }; let SLIB = null;
+let LIBF = { type: 'all', category: 'all', filter: 'all', sort: 'recent' }; let SLIB = null;
+let LIB_CATS = [];
 const LIB_FILTERS = [['all', 'All'], ['unwatched', 'Unwatched'], ['progress', 'In progress'], ['downloaded', 'Downloaded']];
-const LIB_TYPES = [['all', 'All'], ['movie', 'Movies'], ['series', 'Series'], ['reality', 'Reality'], ['science', 'Science Fun']];
+const LIB_TYPES = [['all', 'All'], ['movie', 'Movies'], ['series', 'Series']];
 function libMatch(m, filter = LIBF.filter) {
-  if (LIBF.type !== 'all' && (m.category || m.type) !== LIBF.type) return false;
+  if (LIBF.type !== 'all' && m.type !== LIBF.type) return false;
+  if (LIBF.category !== 'all' && !(m.categories || []).includes(LIBF.category)) return false;
   switch (filter) {
     case 'unwatched': return m.type === 'series' ? m.unwatched > 0 : m.status !== 'watched';
     case 'progress': return m.status === 'progress' || (m.type === 'series' && m.watched > 0 && m.unwatched > 0);
@@ -1277,7 +1336,8 @@ function drawLibrary() {
   const counts = Object.fromEntries(LIB_FILTERS.map(([k]) => [k, saved.filter((m) => libMatch(m, k)).length]));
   box.innerHTML = `<div class="filter-bar">
     ${filterSelect('libtype', 'Type', LIB_TYPES, LIBF.type)}
-    ${filterSelect('libsort', 'Sort by', [['recent', 'Recent'], ['last-watched', 'Last watched'], ['az', 'A–Z'], ['za', 'Z–A'],
+    ${filterSelect('libcat', 'Category', [['all', 'All'], ...LIB_CATS.map(c => [c.id, c.name])], LIBF.category)}
+    ${filterSelect('libsort', 'Sort by', [['recent', 'Recent'], ['last-watched', 'Last watched'], ['az', 'A-Z'], ['za', 'Z-A'],
       ['most-watched', 'Most watched'], ['watched', 'Watched first'], ['not-watched', 'Unwatched first']], LIBF.sort)}
     </div>${cont.length && LIBF.filter === 'all' ? shelf(t('CONTINUE_WATCHING'), cont.map((m) => contCard({ ...m, next: m.next?.id, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join(''), 'h2') : ''}
     <div class="lib-heading"><h2>Saved titles</h2><span>${list.length} ${list.length === 1 ? "title" : "titles"}</span></div>
@@ -1285,7 +1345,7 @@ function drawLibrary() {
     </div>
     ${list.length ? `<div class="lgrid">${list.map(libCard).join('')}</div>` : `<div class="empty"><h2>${items.length ? 'No matching titles' : 'Your library is empty'}</h2><p class="muted">${items.length ? 'Choose a different filter to see more titles.' : 'Add titles to your library, then refresh here.'}</p></div>`}`;
   restore();
-  for (const [id, key] of [['libtype', 'type'], ['libsort', 'sort']]) {
+  for (const [id, key] of [['libtype', 'type'], ['libcat', 'category'], ['libsort', 'sort']]) {
     document.getElementById(id).onchange = (event) => {
       LIBF[key] = event.target.value;
       drawLibrary();
@@ -1306,6 +1366,10 @@ async function loadAccountLib(refresh) {
 }
 route(/^\/library$/, async () => {
   window.titleSource = 'library';
+  const categoryResponse = await api('/api/categories').catch(() => ({ categories: [] }));
+  LIB_CATS = categoryResponse.categories || [];
+  if (!LIB_TYPES.some(([key]) => key === LIBF.type)) LIBF.type = 'all';
+  if (LIBF.category !== 'all' && !LIB_CATS.some(category => category.id === LIBF.category)) LIBF.category = 'all';
   $('#app').innerHTML = `${pageHeader('My Library', { brand: true, action: `<button class="header-action" id="librefresh" aria-label="Refresh library" title="Refresh library">${ICON.refresh}</button>` })}<div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid" aria-label="Loading library">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
   const refreshButton = $('#librefresh');
   refreshButton.onclick = () => { toast('Refreshing your library…'); loadAccountLib(true); };
@@ -1375,6 +1439,34 @@ route(/^\/person\/(\d+)$/, async (id) => {
   }
 });
 
+async function addToCategory(T) {
+  let categories;
+  try { ({ categories } = await api('/api/categories')); } catch (e) { toast(e.message); return; }
+  const custom = categories.filter(c => !c.builtIn);
+  if (!custom.length) {
+    sheet(`<h3>Add to category</h3><p class="muted">Create a category first, then add titles to it.</p>
+      <a class="btn blue" href="#/categories">Create a category</a>`);
+    return;
+  }
+  const current = new Set(T.categories || []);
+  sheet(`<h3>${esc(T.name)}</h3><p class="muted small">Choose the categories this title belongs to.</p>
+    <div class="set">${custom.map(c => `<button class="r" data-cat-pick="${esc(c.id)}"><span class="grow"><b>${esc(c.name)}</b><small>${esc(c.description || '')}</small></span>${current.has(c.id) ? ICON.ok : ICON.plus}</button>`).join('')}</div>
+    <div class="row-actions"><a class="btn grey" href="#/categories">Manage categories</a></div>`);
+  document.querySelectorAll('[data-cat-pick]').forEach(button => {
+    button.onclick = async () => {
+      const id = button.dataset.catPick;
+      const add = !current.has(id);
+      try {
+        await api('/api/categories/title', { id, imdbId: T.id, add });
+        if (add) current.add(id); else current.delete(id);
+        T.categories = [...current];
+        closeSheet();
+        toast(add ? 'Added to category' : 'Removed from category');
+      } catch (e) { toast(e.message); }
+    };
+  });
+}
+
 function drawTitle(T) {
   const scrollY = window.scrollY;
   const bg = T.background || T.poster || '';
@@ -1392,6 +1484,7 @@ function drawTitle(T) {
   if (LIB?.settings.signedIn) {
     acts.push(`<button class="mact${T.saved ? ' on' : ''}" data-library-action="${T.saved ? 'remove' : 'add'}">${T.saved ? ICON.ok : ICON.plus}<span>${T.saved ? t('IN_LIBRARY') : t('ADD_TO_LIBRARY')}</span></button>`);
   }
+  acts.push(`<button class="mact" data-category-add="${T.id}">${ICON.plus}<span>Add to category</span></button>`);
   if (T.trailer) acts.push(`<button class="mact" data-trailer="${esc(T.trailer)}">${ICON.film}<span>${t('TRAILER')}</span></button>`);
   if (LIB?.settings.signedIn && T.type === 'movie') acts.push(`<button class="mact${watchedMovie ? ' on' : ''}" data-library-action="${watchedMovie ? 'unwatched' : 'watched'}">${ICON.eye}<span>${watchedMovie ? t('MARK_UNWATCHED') : t('MARK_WATCHED')}</span></button>`);
   if (LIB?.settings.signedIn && T.canDismiss) acts.push(`<button class="mact" data-library-action="dismiss">${ICON.x}<span>${t('DISMISS')}</span></button>`);
@@ -1484,6 +1577,7 @@ function drawTitle(T) {
   if (panel && upnext && !drawTitle.scrolled?.[T.id]) { (drawTitle.scrolled ||= {})[T.id] = true; panel.scrollTop = Math.max(0, upnext.offsetTop - 120); }
 
   $('#app').querySelectorAll('[data-library-action]').forEach((button) => { button.onclick = () => changeLibrary(T.id, T.type, button.dataset.libraryAction); });
+  $('#app').querySelectorAll('[data-category-add]').forEach((button) => { button.onclick = () => addToCategory(T); });
   $('#app').querySelectorAll('[data-watch-episode]').forEach((button) => { button.onclick = () => changeLibrary(button.dataset.watchEpisode, 'series', button.dataset.watched === 'true' ? 'unwatched' : 'watched'); });
   $('#app').querySelectorAll('[data-play-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.playOnline); });
   $('#app').querySelectorAll('[data-choose-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.chooseOnline, true); });
@@ -1975,6 +2069,7 @@ function drawSettings() {
       sw('showTitles', t('SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS'), '', false),
       sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
       sw('launchOnBoot', 'Open Nemesis Player at startup', 'Try to open the app after Android finishes starting.', false),
+      link('#/categories', 'Categories', 'Reality, Speed and your own categories for Discover and the Library.'),
       ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin Nemesis Player' : 'Pin Nemesis Player to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
       link('#/config-master', 'Config Master', 'Share settings with other Nemesis Players on your local network.'),
     ]),

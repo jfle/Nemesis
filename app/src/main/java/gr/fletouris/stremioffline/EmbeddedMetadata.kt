@@ -156,14 +156,16 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                     }
                 }
                 if (type == "series") {
-                    add(Catalog(type, "documentaries", "Documentaries", group = "factual",
+                    add(Catalog(type, "documentaries", "Documentaries", group = "categories",
                         description = "Popular documentary series.", instantDefault = true))
-                    add(Catalog(type, "reality", "Reality TV", group = "factual",
-                        description = "Popular reality series.", instantDefault = true))
-                    for (category in FactualCatalog.entries) {
-                        add(Catalog(type, category.id, category.label, description = category.description, group = "factual",
-                            instantDefault = true))
+                    for (category in Categories.builtIns) {
+                        add(Catalog(type, category.id, category.name, description = category.description,
+                            group = "categories", instantDefault = true))
                     }
+                }
+                for (category in Categories.customCategories()) {
+                    add(Catalog(type, category.id, category.name, description = category.description,
+                        group = "my-categories", instantDefault = true))
                 }
             }
         }
@@ -192,10 +194,10 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                     entries.firstOrNull { it.optString("provider_name") == name }?.optInt("provider_id")?.takeIf { it > 0 }
                 } ?: throw ApiError(400, "This service is unavailable for the selected catalog region.")
             }
-            val factual = FactualCatalog.entries.firstOrNull { it.id == catalog.id }
+            val category = Categories.find(catalog.id)
             fillCatalogPage(skip, scanLimit = 5, target = 24) { offset ->
                 val page = when {
-                    factual != null -> factualPage(factual, offset)
+                    category != null -> categoryPage(category, offset, catalog.type)
                     catalog.id == MINISERIES.id -> miniseriesPage(filter, offset, filters)
                     catalog.id.startsWith("tmdb.") || serviceId != null -> tmdbPage(catalog, offset, filters, serviceId)
                     else -> cinemetaPage(catalog, filter, offset, filters)
@@ -288,17 +290,18 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     }
 
     /** The editorial picks first, then (with a TMDB key) the most popular series tagged with the theme's keywords. */
-    private fun factualPage(category: FactualCatalog, skip: Int): Page {
+    private fun categoryPage(category: CategoryDef, skip: Int, type: String): Page {
         val page = skip / 20
         val curated = if (page > 0) emptyList() else {
-            val tasks = category.titles.map { id -> Callable { cinemetaMeta("series", id) } }
+            val tasks = category.titles.map { id -> Callable { cinemetaMeta("series", id) ?: cinemetaMeta("movie", id) } }
             workers.invokeAll(tasks, 12, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
                 .filter { ContentFilter.hasCountry(it) && !ContentFilter.excluded(it) }
         }
-        val tagged = if (cfg.tmdbKey == null || category.keywords.isEmpty()) null
+        val tagged = if (type != "series" || cfg.tmdbKey == null || category.keywords.isEmpty()) null
             else runCatching { taggedSeries(category, page + 1) }.getOrNull()
         if (curated.isEmpty() && tagged == null && page == 0) throw ApiError(503, "This catalog is temporarily unavailable.")
-        return Page(curated + tagged?.items.orEmpty(), tagged?.nextSkip)
+        val items = (curated + tagged?.items.orEmpty()).distinctBy { it.optString("id") }
+        return Page(items, tagged?.nextSkip)
     }
 
     private fun keywordIds(words: List<String>): List<Int> = client.cached("tmdb-keywords:${words.joinToString("|")}", 7 * 86_400_000L) {
@@ -309,7 +312,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         }.distinct()
     }
 
-    private fun taggedSeries(category: FactualCatalog, page: Int): Page? {
+    private fun taggedSeries(category: CategoryDef, page: Int): Page? {
         val ids = keywordIds(category.keywords).takeIf { it.isNotEmpty() } ?: return null
         val response = tmdb("discover/tv", "language" to cfg.catalogLanguage, "page" to page.toString(),
             "include_adult" to "false", "with_keywords" to ids.joinToString("|"), "with_genres" to "99|10764",

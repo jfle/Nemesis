@@ -128,6 +128,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             }
             p == "/api/library" -> return json(libraryState())
                 p == "/api/config" -> return json(Core.cfg.publicJson())
+                p == "/api/categories" -> return json(JSONObject().put("categories",
+                    JSONArray(Categories.all().map { it.json() })))
                 p == "/api/config-replication" -> return json(ConfigReplication.status())
                 p == "/api/update" -> return json(Updater.check(s.parameters["force"] != null))
                 p == "/api/ai/config" -> return json(Core.ai.store.publicJson())
@@ -268,6 +270,29 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/get-next" -> return json(Core.browse.downloadNext(b.optString("imdbId"), b.optInt("count", 1)))
             "/api/get-season" -> return json(Core.browse.downloadSeason(b.optString("imdbId"), b.optInt("season"), b.optBoolean("unwatchedOnly", true)))
             "/api/progress" -> return json(Core.progress.set(b.optString("id"), b.optDouble("pos", 0.0), b.optDouble("dur", 0.0)))
+            "/api/categories/save" -> {
+                val name = b.optString("name").trim()
+                if (name.isEmpty()) throw ApiError(400, "Give the category a name.")
+                val keywords = b.optJSONArray("keywords")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
+                val category = Categories.save(b.str("id"), name, b.optString("description"), keywords)
+                Core.client.invalidateAll()
+                return json(category.json())
+            }
+            "/api/categories/delete" -> {
+                val id = b.str("id") ?: throw ApiError(400, "Missing category.")
+                if (!Categories.delete(id)) throw ApiError(400, "Built-in categories cannot be deleted.")
+                Core.client.invalidateAll()
+                return json(JSONObject().put("ok", true))
+            }
+            "/api/categories/title" -> {
+                val id = b.str("id") ?: throw ApiError(400, "Missing category.")
+                val imdbId = b.optString("imdbId")
+                val add = b.optBoolean("add", true)
+                val ok = if (add) Categories.addTitle(id, imdbId) else Categories.removeTitle(id, imdbId)
+                if (!ok) throw ApiError(400, "This category cannot be changed.")
+                Core.client.invalidateAll()
+                return json(JSONObject().put("ok", true))
+            }
             "/api/config" -> {
                 Core.cfg.update(b)
                 EpisodeAlerts.schedule(ctx, Core.cfg.episodeAlerts)

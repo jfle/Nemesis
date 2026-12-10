@@ -125,7 +125,7 @@ Full step-by-step instructions, including installing on a TV box without a brows
 
 ## What's new
 
-**5.4.8 restores mpv's audio-clock sync on Xiaomi/Amlogic TV boxes** and stops automatic subtitle timing from re-reading online streams while they play. See [CHANGELOG.md](CHANGELOG.md) for every version.
+**5.5 adds Categories to Discover and the Library** — built-in Reality, Speed, Restoration and more, plus your own categories with keyword-filled or hand-picked titles. See [CHANGELOG.md](CHANGELOG.md) for every version.
 
 ## Legal
 

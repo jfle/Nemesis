@@ -254,8 +254,10 @@ class Library(private val cfg: Config, private val client: AddonClient) {
         val (movies, series) = index()
         val out = mutableListOf<Pair<Long, JSONObject>>()
         for (m in movies.values) {
+            val genres = m.info.optJSONArray("genres")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
             val j = JSONObject().put("id", m.imdbId).put("imdbId", m.imdbId).put("type", "movie")
                 .put("name", m.info.optString("name")).put("year", m.info.optString("year")).put("description", m.info.optString("description"))
+                .put("categories", JSONArray(Categories.forTitle(m.imdbId, m.info.optString("name"), genres)))
                 .put("runtime", m.info.optString("runtime")).put("size", m.size)
                 .put("poster", File(m.dir, "poster.jpg").exists()).put("background", File(m.dir, "background.jpg").exists())
                 .put("path", rel(m.video!!)).put("subs", subsJson(m.video, m.subs))
@@ -269,8 +271,10 @@ class Library(private val cfg: Config, private val client: AddonClient) {
                     .put("title", e.title).put("overview", e.overview).put("size", e.size).put("path", rel(e.video))
                     .put("thumb", e.thumb?.let { rel(it) } ?: JSONObject.NULL).put("subs", subsJson(e.video, e.subs)))
             }
+            val genres = s.info.optJSONArray("genres")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
             val j = JSONObject().put("id", s.imdbId).put("imdbId", s.imdbId).put("type", "series")
                 .put("name", s.info.optString("name")).put("year", s.info.optString("year")).put("description", s.info.optString("description"))
+                .put("categories", JSONArray(Categories.forTitle(s.imdbId, s.info.optString("name"), genres)))
                 .put("size", eps.sumOf { it.size })
                 .put("poster", File(s.dir, "poster.jpg").exists()).put("background", File(s.dir, "background.jpg").exists())
                 .put("episodes", arr)

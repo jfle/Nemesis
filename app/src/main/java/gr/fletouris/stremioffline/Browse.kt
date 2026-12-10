@@ -73,7 +73,9 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val offset = skip.coerceIn(0, 10_000)
         return client.cached("discover-page:${client.metadata.cacheKey()}:$type:$id:$filter:$offset:$discoverFilters", 300_000) {
             val page = client.metadata.page(catalog, filter, offset, discoverFilters)
-            val items = page.items.filter { IMDB_TITLE.matches(it.optString("id")) }.map { preview(it, type) }
+            val items = page.items.filter { IMDB_TITLE.matches(it.optString("id")) }.map {
+                preview(it, it.optString("type").takeIf { kind -> kind == "movie" || kind == "series" } ?: type)
+            }
             JSONObject().put("items", JSONArray(items)).put("nextSkip", page.nextSkip ?: JSONObject.NULL)
         }
     }
@@ -286,11 +288,14 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val local = library.title(id)
         if (meta == null && local == null) throw ApiError(503, "You seem to be offline, and this title is not downloaded.")
         val inf = local?.info ?: JSONObject()
+        val titleGenres = meta?.optJSONArray("genres") ?: inf.optJSONArray("genres") ?: JSONArray()
+        val genreNames = List(titleGenres.length()) { titleGenres.optString(it) }
         val out = JSONObject().put("id", id).put("type", type).put("online", meta != null)
             .put("name", meta?.str("name") ?: inf.optString("name", id))
             .put("year", U.yearOf(meta).ifEmpty { inf.optString("year") })
             .put("description", meta?.str("description") ?: inf.optString("description"))
-            .put("genres", meta?.optJSONArray("genres") ?: inf.optJSONArray("genres") ?: JSONArray())
+            .put("genres", titleGenres)
+            .put("categories", JSONArray(Categories.forTitle(id, meta?.str("name") ?: inf.optString("name", id), genreNames)))
             .put("runtime", meta?.str("runtime") ?: inf.optString("runtime"))
             .put("rating", meta?.str("imdbRating") ?: inf.optString("imdbRating"))
             .put("saved", history?.all()?.get(id)?.optBoolean("removed") == false)
@@ -358,6 +363,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val list = genres.of(type, id, fetchGenres)
         return JSONObject().put("id", id).put("type", type).put("name", item.optString("name"))
             .put("category", genres.category(type, list)).put("genres", JSONArray(list))
+            .put("categories", JSONArray(Categories.forTitle(id, item.optString("name"), list)))
             .put("poster", item.str("poster") ?: JSONObject.NULL).put("lastWatched", history.lastWatched(item))
             .put("added", item.str("_ctime") ?: "").put("inLibrary", !item.optBoolean("removed"))
             .put("dismissed", history.isDismissed(id)).put("timesWatched", state?.optInt("timesWatched") ?: 0)

@@ -47,6 +47,7 @@ object Core {
         if (ready) return
         app = ctx.applicationContext
         val data = File(app.filesDir, "data").apply { mkdirs() }
+        Categories.init(data)
         diagnostics = Diagnostics(File(data, "diagnostics")).also { it.installCrashLogger() }
         cfg = Config(app)
         client = AddonClient(cfg)

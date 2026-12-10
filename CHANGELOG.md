@@ -2,6 +2,11 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.5.0
+
+- **Categories are part of Discover and the Library.** Movies and Series stay as media types; a new **Categories** strip sits beside them with **Reality**, **Speed**, **Restoration**, **Auctions & storage** and **Science & nature**. A title can belong to several categories: Baggage Battles is Reality and Auctions; Pimp My Ride is Reality and Speed; Restoration Garage is Reality, Speed and Restoration.
+- **Make your own categories.** Settings › Categories (or the Categories link on Discover) creates a category with a name, description and optional keywords. Add any title from its page with **Add to category**; the Library category filter and the Discover strip update immediately. Keywords let TMDB fill the category automatically; titles added by hand are always kept first.
+
 ## 5.4.9
 
 - Everything in 5.4.8, with a new version number so installed players pick it up through the in-app updater. 5.4.8 had already been published under that number, so devices on it were told they were up to date.
