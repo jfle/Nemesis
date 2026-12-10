@@ -2,6 +2,11 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.4.9
+
+- Everything in 5.4.8, with a new version number so installed players pick it up through the in-app updater. 5.4.8 had already been published under that number, so devices on it were told they were up to date.
+- The Library's **Reality** and **Science Fun** categories and the **three-minute test-stream** rule described below were added after 5.4.8 was tagged, and are included here.
+
 ## 5.4.8
 
 - **The Library can be filtered by Reality and Science Fun.** Titles whose genres include Reality-TV are grouped under **Reality**, and titles marked Sci-Fi under **Science Fun**, next to Movies and Series in the Type filter. A title's genres are read from its downloaded info.json when the file is on the device, then remembered in `genres.json`, so the categories do not need the network after the first look. Reality wins when a title is both.
