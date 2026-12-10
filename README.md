@@ -125,7 +125,7 @@ Full step-by-step instructions, including installing on a TV box without a brows
 
 ## What's new
 
-**5.2 adds local files and libraries:** your own videos from the device, USB drives, SD cards and network shares, with posters, subtitles and watch progress. See [CHANGELOG.md](CHANGELOG.md) for every version.
+**5.4.8 makes mpv smooth again on Xiaomi/Amlogic TV boxes** and stops automatic subtitle timing from re-reading online streams while they play. See [CHANGELOG.md](CHANGELOG.md) for every version.
 
 ## Legal
 

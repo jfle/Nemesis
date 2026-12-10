@@ -142,22 +142,6 @@ class MpvPlayerActivity : AppCompatActivity() {
     private fun num(name: String): Double? = try { m.getPropertyDouble(name) } catch (_: Throwable) { null }
     private fun str(name: String): String? = try { m.getPropertyString(name) } catch (_: Throwable) { null }
 
-    /**
-     * Smooth motion: with the display rate known, mpv times every frame to the display's vsync and resamples the
-     * audio by a hair (video-sync=display-resample) instead of letting the audio clock drift against the display,
-     * which repeats or skips a frame every few seconds. mpv falls back to audio sync by itself when the rates are
-     * too far apart (e.g. 23.976 fps on a 60 Hz screen with frame-rate matching off).
-     */
-    private fun syncToDisplay() {
-        if (destroyed || !mpvReady) return
-        val hz = runCatching { (if (android.os.Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay)?.mode?.refreshRate }.getOrNull() ?: return
-        if (hz < 20f) return
-        runCatching { m.setPropertyDouble("display-fps-override", hz.toDouble()) }
-            .recoverCatching { m.setPropertyDouble("override-display-fps", hz.toDouble()) }
-        runCatching { m.setPropertyString("video-sync", "display-resample") }
-        android.util.Log.i("NemesisMpv", "display %.3f Hz → video-sync=%s".format(Locale.ROOT, hz, str("video-sync")))
-    }
-
     /** Smoothness counters every 20 s in the log ("NemesisMpv"): dropped, late and mistimed frames, sync mode, display rate. */
     private var statsAt = 0L
     private fun logStats() {
@@ -332,6 +316,10 @@ class MpvPlayerActivity : AppCompatActivity() {
         m.setOptionString("hwdec", "mediacodec,mediacodec-copy,no")
         m.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
         m.setOptionString("profile", "fast")
+        // 5.4.8: keep mpv on its audio clock, as 4.2 did. Forcing video-sync=display-resample relies on Android's
+        // display refresh estimate, which on some Xiaomi/Amlogic boxes reports 23.976 Hz while actually presenting
+        // at 23.3-23.8 Hz; mpv then mistimes frames and audio, especially on the first 20 s of a 4K stream.
+        m.setOptionString("video-sync", "audio")
         m.setOptionString("ao", "audiotrack,opensles")
         m.setOptionString("audio-buffer", "0.5")
         if (Core.cfg.passthrough) m.setOptionString("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
@@ -426,9 +414,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         }
         local?.subs?.firstOrNull()?.file?.let(subSync::watch)
         applyPlayback()
-        val switching = (num("container-fps") ?: num("estimated-vf-fps"))?.let { FrameRate.match(this, it.toFloat()) } == true
-        // mpv can't see the TV's refresh rate on Android: tell it once the frame-rate switch has settled
-        handler.postDelayed({ syncToDisplay() }, if (switching) 1600 else 300); handler.postDelayed({ syncToDisplay() }, 5000)
+        (num("container-fps") ?: num("estimated-vf-fps"))?.let { FrameRate.match(this, it.toFloat()) }
         val audio = trackList().filter { it.type == "audio" }
         val allowed = AudioLanguages.allowed(Core.cfg.audioLanguage)
         val pick = allowed.firstNotNullOfOrNull { lang -> audio.firstOrNull { AudioLanguages.code(it.lang) == lang } }

@@ -2,6 +2,11 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 5.4.8
+
+- **mpv plays smoothly again on Xiaomi/Amlogic TV boxes.** 4.7 made mpv follow Android's display refresh estimate with `video-sync=display-resample`. On some boxes that estimate says 23.976 Hz while the TV actually presents at 23.3–23.8 Hz, so mpv mistimed frames and audio, especially at the start of a 4K stream. mpv is back on its audio clock, as in 4.2; frame-rate matching still switches the TV to the right refresh rate.
+- **Streaming no longer stutters while subtitles are timed automatically.** Automatic subtitle timing used to read an online stream a second time, competing with the player on 2 GB boxes (measured: 38 dropped frames in the first 20 s on a 1080p HEVC stream). Automatic checks now stay for downloaded files; for streams, **Sync with the sound** in the subtitle menu still works manually and uses the same audio analysis.
+
 ## 5.4.7
 
 - **Stopping playback takes you to the movie's or series' details page.** Leaving the player no longer drops you on Home (or wherever you started playing from, such as Discover, Search, Library or Downloads). You land on the title's details page, as in Stremio, with the episode list for a series. Back from there returns to the page you started from. This also works on TV boxes where Android closes the app in the background while the player runs.
