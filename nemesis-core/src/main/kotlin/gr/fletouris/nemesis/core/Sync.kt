@@ -1,0 +1,280 @@
+package gr.fletouris.nemesis.core
+
+import kotlinx.serialization.json.*
+import java.io.IOException
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Small persistent key/value port for sync state (snapshot, outbox). Device-local, never replicated or backed up. */
+interface KeyValueStore {
+    fun read(name: String): String?
+    fun write(name: String, value: String?)
+}
+
+/** Ordered episode ids (`tt…:season:episode`) per series IMDb id; missing ids are left out. */
+fun interface VideoIdSource { fun videoIds(imdbIds: List<String>): Map<String, List<String>> }
+
+/** Name and poster for a title by IMDb id (the player's own metadata source). */
+fun interface MetaSource { fun meta(mediaType: String, imdbId: String): TitleMeta? }
+
+/** One paired server. Base URLs may hold an ingress capability token: store this like a credential. */
+data class ServerProfile(
+    val instanceId: String, val name: String, val baseUrls: List<String>, val lastGood: String?,
+    val profileId: String?, val profileName: String?, val metadataConfigured: Boolean = false,
+) {
+    fun toJson() = buildJsonObject {
+        put("instanceId", instanceId); put("name", name); putJsonArray("baseUrls") { baseUrls.forEach { add(it) } }
+        put("lastGood", lastGood); put("profileId", profileId); put("profileName", profileName)
+        put("metadataConfigured", metadataConfigured)
+    }
+    companion object {
+        fun fromJson(j: JsonObject) = ServerProfile(
+            j.str("instanceId") ?: "", j.str("name") ?: "Nemesis",
+            (j["baseUrls"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
+            j.str("lastGood"), j.str("profileId"), j.str("profileName"), j.bool("metadataConfigured"),
+        )
+    }
+}
+
+/**
+ * Picks the base URL to use (PLAYER_MIGRATION.md 3.3): candidates are probed at the same time with short timeouts;
+ * the first in priority order (last good, LAN, cloud, manual) that answers `/health` and reports the expected
+ * instance wins. Never keyed by URL: [expectedInstance] null accepts any instance (first setup).
+ */
+class EndpointSelector(private val http: HttpTransport, private val timeoutMs: Int = 2_500) {
+    data class Probe(val baseUrl: String, val ok: Boolean, val instance: InstanceInfo?, val error: String?)
+
+    fun probe(base: String, expectedInstance: String?): Probe = try {
+        val health = http.execute(HttpRequest("GET", joinUrl(base, "/health"), mapOf("accept" to "application/json"), timeoutMs = timeoutMs))
+        if (health.status !in 200..299) Probe(base, false, null, "health answered HTTP ${health.status}")
+        else {
+            val api = http.execute(HttpRequest("GET", joinUrl(base, "/api"), mapOf("accept" to "application/json"), timeoutMs = timeoutMs))
+            val j = NemesisClient.parseObject(api.body)
+            val id = j.str("instanceId")
+            when {
+                api.status !in 200..299 || id == null -> Probe(base, false, null, "not a Nemesis server")
+                expectedInstance != null && id != expectedInstance -> Probe(base, false, null, "a different Nemesis server")
+                else -> Probe(base, true, InstanceInfo(j.str("name") ?: "Nemesis", j.str("version") ?: "", id,
+                    (j["config"] as? JsonObject)?.str("metadata") == "configured"), null)
+            }
+        }
+    } catch (e: IOException) { Probe(base, false, null, "unreachable") }
+
+    /** All probes, in priority order. The winner is the first with [Probe.ok]. */
+    fun race(candidates: List<String>, expectedInstance: String?): List<Probe> {
+        val list = candidates.map { it.trim().trimEnd('/') }.filter { it.isNotEmpty() }.distinct()
+        if (list.isEmpty()) return emptyList()
+        val pool = Executors.newFixedThreadPool(list.size.coerceAtMost(6))
+        try {
+            val futures = list.map { base -> pool.submit(Callable { probe(base, expectedInstance) }) }
+            val deadline = System.currentTimeMillis() + timeoutMs * 2 + 500
+            val results = mutableListOf<Probe>()
+            for ((i, f) in futures.withIndex()) {
+                val wait = (deadline - System.currentTimeMillis()).coerceAtLeast(1)
+                val r = runCatching { f.get(wait, TimeUnit.MILLISECONDS) }.getOrElse { Probe(list[i], false, null, "timed out") }
+                results += r
+                if (r.ok) { futures.drop(i + 1).forEach { it.cancel(true) }; break }
+            }
+            return results
+        } finally { pool.shutdownNow() }
+    }
+
+    companion object {
+        /** Priority order: last good, LAN direct, HTTPS ingress/cloud, then any other manual base. */
+        fun ordered(profile: ServerProfile): List<String> {
+            val rest = profile.baseUrls.filter { it != profile.lastGood }
+            val lan = rest.filter { isPrivate(it) }
+            val cloud = rest.filter { !isPrivate(it) && it.startsWith("https://") }
+            return listOfNotNull(profile.lastGood) + lan + cloud + (rest - lan.toSet() - cloud.toSet())
+        }
+
+        fun isPrivate(url: String): Boolean {
+            val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase() ?: return false
+            if (host.endsWith(".local") || host == "localhost" || host == "homeassistant") return true
+            val p = host.split('.').mapNotNull { it.toIntOrNull() }
+            if (p.size != 4) return false
+            return p[0] == 10 || p[0] == 127 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && p[1] in 16..31) ||
+                (p[0] == 169 && p[1] == 254) || (p[0] == 100 && p[1] in 64..127)
+        }
+    }
+}
+
+/**
+ * Library sync against a paired server: the read path builds Stremio-shaped items, the write path diffs changed
+ * documents against the last synced snapshot and runs the resulting calls through an ordered, persistent outbox.
+ * A document's snapshot only advances after every call for it succeeded.
+ */
+class NemesisSync(
+    private val client: NemesisClient,
+    private val store: KeyValueStore,
+    private val videos: VideoIdSource,
+    private val meta: MetaSource,
+    private val clock: Clock = SystemClock,
+    private val log: (String) -> Unit = {},
+) {
+    data class Status(val pending: Int, val lastError: String?, val skippedNoImdb: Int, val lastPullMs: Long)
+
+    private val lock = Any()
+    private var snapshot: MutableMap<String, JsonObject> = loadDocs("snapshot")
+    private var index: MutableMap<String, ItemRef> = loadIndex()
+    private var defaultLibraryId: String? = store.read("defaultLibrary")
+    private var outbox: MutableList<JsonObject> = loadOutbox()
+    private val imdbCache: MutableMap<String, String> = loadMap("imdbIds")
+    @Volatile var metadataConfigured = false
+    @Volatile private var lastError: String? = null
+    @Volatile private var skipped = 0
+    @Volatile private var lastPull = 0L
+
+    fun status() = Status(synchronized(lock) { outbox.size }, lastError, skipped, lastPull)
+
+    /** Read path. Pending local changes are sent first; any still pending are laid over the server state. */
+    fun pull(): List<JsonObject> {
+        flush()
+        val libraries = client.call("GET", "/api/libraries").json["libraries"] as? JsonArray ?: JsonArray(emptyList())
+        val libs = libraries.mapNotNull { it as? JsonObject }
+        val default = libs.firstOrNull { it.bool("isDefault") } ?: libs.firstOrNull()
+        val items = default?.str("id")?.let { id -> paged("/api/libraries/${enc(id)}/items", emptyMap()) }.orEmpty()
+        val history = paged("/api/history", emptyMap())
+        val cw = (client.call("GET", "/api/history/continue-watching", mapOf("limit" to "100")).json["items"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }.orEmpty()
+
+        val seriesImdb = (items.filter { it.str("mediaType") == "series" }.mapNotNull(StremioTranslation::imdbOf) +
+            cw.filter { it.str("mediaType") == "series" }.mapNotNull { e -> e.str("tmdbId")?.let { resolveImdb("series", it) } })
+            .distinct()
+        val videoIds = runCatching { videos.videoIds(seriesImdb) }.onFailure { log("episode lists unavailable: ${it.javaClass.simpleName}") }
+            .getOrDefault(emptyMap()).mapValues { WatchedField.order(it.value) }
+        val result = StremioTranslation.translate(items, history, cw, { videoIds[it] }, ::resolveImdb) { t, id -> runCatching { meta.meta(t, id) }.getOrNull() }
+        synchronized(lock) {
+            defaultLibraryId = default?.str("id")
+            snapshot = result.items.associateBy { it.str("_id")!! }.toMutableMap()
+            index = result.index.toMutableMap()
+            skipped = result.skippedNoImdb
+            lastPull = clock.nowMs()
+            persist()
+            val pending = outbox.mapNotNull { (it["doc"] as? JsonObject)?.let { d -> d.str("_id")!! to d } }.toMap()
+            return (snapshot + pending).values.toList()
+        }
+    }
+
+    /** Write path: queue the calls for each changed document, then try to send them. Never throws for network errors. */
+    fun push(docs: List<JsonObject>) {
+        val series = docs.filter { it.str("type") == "series" }.mapNotNull { it.str("_id") }.distinct()
+        val videoIds = if (series.isEmpty()) emptyMap() else runCatching { videos.videoIds(series) }.getOrDefault(emptyMap())
+            .mapValues { WatchedField.order(it.value) }
+        synchronized(lock) {
+            for (doc in docs) {
+                val id = doc.str("_id") ?: continue
+                // Diff against the newest state this device already queued, so nothing is sent twice.
+                val base = outbox.lastOrNull { (it["doc"] as? JsonObject)?.str("_id") == id }?.get("doc") as? JsonObject ?: snapshot[id]
+                val ops = LibraryDiff.diff(base, doc, index[id], defaultLibraryId, videoIds[id], clock.nowMs())
+                outbox += buildJsonObject {
+                    put("doc", doc); put("done", 0)
+                    putJsonArray("ops") { ops.forEach { add(it.toJson()) } }
+                }
+            }
+            persist()
+        }
+        flush()
+    }
+
+    /** Replays the outbox once, in order. Stops at the first call that may succeed later (offline, 5xx, 429). */
+    fun flush(): Boolean = synchronized(lock) {
+        while (outbox.isNotEmpty()) {
+            val entry = outbox.first()
+            val ops = (entry["ops"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(LibraryDiff.Op::fromJson) }.orEmpty()
+            var done = entry.int("done")
+            val doc = entry["doc"] as? JsonObject
+            while (done < ops.size) {
+                val op = ops[done]
+                try {
+                    val res = client.call(op.method, op.path, body = op.body?.let { Json.parseToJsonElement(it) })
+                    if (op.method == "POST" && op.path.endsWith("/items") && doc != null) {
+                        (res.json["item"] as? JsonObject)?.let { item ->
+                            val tmdb = item.str("tmdbId"); val itemId = item.str("id")
+                            if (tmdb != null) index[doc.str("_id")!!] = ItemRef(tmdb, item.str("mediaType") ?: doc.str("type")!!, itemId)
+                        }
+                    }
+                    if (op.method == "DELETE" && doc != null) index[doc.str("_id")!!]?.let { index[doc.str("_id")!!] = it.copy(itemId = null) }
+                } catch (e: SessionDeadException) {
+                    lastError = "The server session ended. Pair this device again."
+                    saveProgress(entry, done); return false
+                } catch (e: NemesisException) {
+                    if (e.status in 400..499 && e.status !in setOf(401, 408, 429)) {
+                        // The server will never accept this call: drop it, never retry it forever.
+                        log("sync call dropped (HTTP ${e.status} ${e.code ?: ""})")
+                    } else { lastError = e.message; saveProgress(entry, done); return false }
+                } catch (e: IOException) {
+                    lastError = "The server is unreachable. Changes are kept and sent later."
+                    saveProgress(entry, done); return false
+                }
+                done++
+            }
+            outbox.removeAt(0)
+            if (doc != null) snapshot[doc.str("_id")!!] = doc
+            persist()
+        }
+        lastError = null
+        true
+    }
+
+    fun clear() = synchronized(lock) {
+        snapshot.clear(); index.clear(); outbox.clear(); imdbCache.clear(); defaultLibraryId = null
+        listOf("snapshot", "index", "outbox", "imdbIds", "defaultLibrary").forEach { store.write(it, null) }
+    }
+
+    fun snapshotDoc(id: String): JsonObject? = synchronized(lock) { snapshot[id] }
+
+    // ------------------------------------------------------------------ helpers
+
+    private fun paged(path: String, query: Map<String, String>): List<JsonObject> {
+        val out = mutableListOf<JsonObject>()
+        var offset = 0
+        while (true) {
+            val j = client.call("GET", path, query + mapOf("limit" to "200", "offset" to offset.toString())).json
+            val page = (j["items"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+            out += page
+            offset += page.size
+            if (!j.bool("hasMore") || page.isEmpty() || offset >= 50_000) return out
+        }
+    }
+
+    private fun resolveImdb(type: String, tmdbId: String): String? {
+        if (StremioTranslation.isImdb(tmdbId)) return tmdbId
+        val key = "$type:$tmdbId"
+        synchronized(lock) { imdbCache[key] }?.let { return it.ifEmpty { null } }
+        if (!metadataConfigured) return null
+        val found = runCatching {
+            val details = client.call("GET", "/api/metadata/${enc(type)}/${enc(tmdbId)}").json["details"] as? JsonObject
+            (details?.get("externalIds") as? JsonObject)?.str("imdb")?.takeIf(StremioTranslation::isImdb)
+        }.getOrNull()
+        synchronized(lock) { imdbCache[key] = found ?: ""; store.write("imdbIds", JsonObject(imdbCache.mapValues { JsonPrimitive(it.value) }).toString()) }
+        return found
+    }
+
+    private fun saveProgress(entry: JsonObject, done: Int) {
+        outbox[0] = JsonObject(entry + ("done" to JsonPrimitive(done)))
+        persist()
+    }
+
+    private fun persist() {
+        store.write("snapshot", JsonArray(snapshot.values.toList()).toString())
+        store.write("index", JsonObject(index.mapValues { (_, r) -> buildJsonObject {
+            put("tmdbId", r.tmdbId); put("mediaType", r.mediaType); put("itemId", r.itemId) } }).toString())
+        store.write("outbox", JsonArray(outbox).toString())
+        store.write("defaultLibrary", defaultLibraryId)
+    }
+
+    private fun parse(name: String): JsonElement? = store.read(name)?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() }
+    private fun loadDocs(name: String) = ((parse(name) as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty())
+        .filter { it.str("_id") != null }.associateBy { it.str("_id")!! }.toMutableMap()
+    private fun loadOutbox() = ((parse("outbox") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()).toMutableList()
+    private fun loadIndex() = ((parse("index") as? JsonObject).orEmpty()).mapNotNull { (k, v) ->
+        val o = v as? JsonObject ?: return@mapNotNull null
+        k to ItemRef(o.str("tmdbId") ?: return@mapNotNull null, o.str("mediaType") ?: "movie", o.str("itemId"))
+    }.toMap().toMutableMap()
+    private fun loadMap(name: String) = ((parse(name) as? JsonObject).orEmpty())
+        .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }.toMap().toMutableMap()
+
+    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+}
