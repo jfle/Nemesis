@@ -253,7 +253,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         return objects(client.getJson("$CINEMETA/catalog/$type/$id$suffix.json").optJSONArray("metas"))
     }
 
-    private fun cinemetaMeta(type: String, id: String): JSONObject? =
+    internal fun cinemetaMeta(type: String, id: String): JSONObject? =
         client.cached("cinemeta-meta:$type:$id", 3_600_000) {
             client.getJson("$CINEMETA/meta/$type/$id.json", 10_000).optJSONObject("meta")
         }

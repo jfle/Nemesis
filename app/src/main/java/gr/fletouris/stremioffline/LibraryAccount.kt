@@ -14,7 +14,7 @@ class LibraryAccount(private val server: NemesisAccount) {
     val signedIn: Boolean get() = server.signedIn
 
     /** The library and watch history as Stremio-shaped libraryItems. */
-    fun libraryItems(): JSONArray = server.libraryItems()
+    fun libraryItems(onLibrary: ((JSONArray) -> Unit)? = null): JSONArray = server.libraryItems(onLibrary)
 
     /** Writes changed library items. Offline changes are queued and sent once, in order, when the server is back. */
     fun putLibraryItems(items: List<JSONObject>, account: String? = accountId) {

@@ -285,8 +285,10 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         return null
     }
 
-    fun title(type: String, id: String): JSONObject {
-        val meta = runCatching { client.meta(type, id) }.getOrNull()
+    fun title(type: String, id: String, summary: Boolean = false): JSONObject {
+        val meta = runCatching {
+            if (summary) client.metadata.cinemetaMeta(type, id) else client.meta(type, id)
+        }.getOrNull()
         val local = library.title(id)
         if (meta == null && local == null) throw ApiError(503, "You seem to be offline, and this title is not downloaded.")
         val inf = local?.info ?: JSONObject()
@@ -307,7 +309,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             .put("logo", meta?.str("logo") ?: JSONObject.NULL)
             .put("trailer", trailerId(meta) ?: JSONObject.NULL)
         // Full cast with photos and characters from TMDB when a key is set; otherwise Cinemeta's names
-        val credits = if (meta != null) client.metadata.credits(type, id) else null
+        val credits = if (!summary && meta != null) client.metadata.credits(type, id) else null
         out.put("cast", credits?.optJSONArray("cast")?.takeIf { it.length() > 0 } ?: people(meta, "cast", "cast"))
             .put("director", credits?.optJSONArray("directors")?.takeIf { it.length() > 0 } ?: people(meta, "director", "directors"))
             .put("writers", credits?.optJSONArray("writers")?.takeIf { it.length() > 0 } ?: people(meta, "writer", "writers"))
@@ -362,7 +364,9 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val type = item.optString("type")
         val state = item.optJSONObject("state")
         val status = if (type == "movie") history.movieStatus(id, item) else null
-        val list = genres.of(type, id, fetchGenres)
+        val stored = item.optJSONArray("genres")
+        val list = if (stored != null && stored.length() > 0) List(stored.length()) { stored.optString(it) }
+            else genres.of(type, id, fetchGenres)
         return JSONObject().put("id", id).put("type", type).put("name", item.optString("name"))
             .put("category", genres.category(type, list)).put("genres", JSONArray(list))
             .put("categories", JSONArray(Categories.forTitle(id, item.optString("name"), list)))
@@ -376,7 +380,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     fun accountLibraryPreview(): JSONArray {
         val h = history ?: return JSONArray()
         if (!Core.account.signedIn) return JSONArray()
-        val items = h.snapshot().ifEmpty { h.all() }
+        val items = h.displayItems()
         return JSONArray(items.values.asSequence().filter { it.optString("type") in setOf("movie", "series") }
             .filter { !it.optBoolean("removed") || h.lastWatched(it) > 0 }
             .map { libraryCard(it, h, fetchGenres = false) }.sortedByDescending { it.optLong("lastWatched") }.toList())
@@ -398,17 +402,24 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         if (force) client.invalidate(key)
         return client.cached(key, 120_000) {
         val h = history ?: return@cached JSONArray()
-        val items = h.all(force = force).values
+        val synced = h.all(force = force)
+        if (h.refreshFailed) {
+            client.invalidate(key)
+            throw ApiError(503, "Unable to sync your library. Check the server connection and retry.")
+        }
+        val items = synced.values
             .filter { !it.optBoolean("removed") || h.lastWatched(it) > 0 }
             .filter { it.optString("type") in setOf("movie", "series") }
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4) { task ->
+            Thread(task, "library-details").apply { priority = Thread.MIN_PRIORITY }
+        }
         val futures = items.map { it ->
             pool.submit<JSONObject?> {
                 runCatching {
                     val id = it.optString("_id"); val type = it.optString("type")
                     val card = libraryCard(it, h)
                     if (type == "series") {
-                        val t = title("series", id)
+                        val t = title("series", id, summary = true)
                         val seasons = t.getJSONArray("seasons")
                         val eps = (0 until seasons.length()).map { seasons.getJSONObject(it) }.filter { it.getInt("season") > 0 }
                             .flatMap { s -> val a = s.getJSONArray("episodes"); (0 until a.length()).map { a.getJSONObject(it) } }
@@ -496,7 +507,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                         val st = h.movieStatus(id)
                         if (st?.optString("status") == "progress") card.put("label", "${st.optInt("pct")}% watched").put("pct", st.optInt("pct")).put("download", stateFor(id)) else null
                     } else if (type == "series") {
-                        val t = title("series", id)
+                        val t = title("series", id, summary = true)
                         val next = t.opt("upNext") as? String ?: return@runCatching null
                         val p = U.parseId(next)
                         val seasons = t.getJSONArray("seasons")

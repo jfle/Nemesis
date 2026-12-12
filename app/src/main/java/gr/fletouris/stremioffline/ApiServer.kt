@@ -127,7 +127,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 return json(if (q != null) JSONObject().put("id", q).put("stored", all.getJSONObject("store").opt(q) ?: JSONObject.NULL) else all)
             }
             p == "/api/library" -> return json(libraryState())
-                p == "/api/config" -> return json(Core.cfg.publicJson())
+                p == "/api/config" -> return json(Core.cfg.publicJson().put("signedIn", Core.account.signedIn))
                 p == "/api/categories" -> return json(JSONObject().put("categories",
                     JSONArray(Categories.all().map { it.json() })))
                 p == "/api/config-replication" -> return json(ConfigReplication.status())

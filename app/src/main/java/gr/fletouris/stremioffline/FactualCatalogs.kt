@@ -21,12 +21,13 @@ data class CategoryDef(
     fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("description", description)
         .put("titles", JSONArray(titles)).put("keywords", JSONArray(keywords)).put("builtIn", builtIn)
 
+    private val patterns = keywords.map { Regex("\\b" + Regex.escape(it) + "\\b", RegexOption.IGNORE_CASE) }
     fun matches(imdbId: String, name: String, genres: List<String>): Boolean {
         if (imdbId.isNotEmpty() && imdbId in titles) return true
         if (genreMatches.any { wanted -> genres.any { it.equals(wanted, true) } }) return true
-        return keywords.any { keyword ->
-            Regex("\\b" + Regex.escape(keyword) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(name) ||
-                genres.any { it.contains(keyword, ignoreCase = true) }
+        return keywords.indices.any { i ->
+            (name.contains(keywords[i], ignoreCase = true) && patterns[i].containsMatchIn(name)) ||
+                genres.any { it.contains(keywords[i], ignoreCase = true) }
         }
     }
 }

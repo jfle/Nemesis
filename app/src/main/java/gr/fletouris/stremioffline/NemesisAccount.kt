@@ -86,15 +86,29 @@ class LocalStore(private val dir: File, private val secret: Set<String>) : KeyVa
 
 class KeystoreTokenStore(private val kv: KeyValueStore) : TokenStore {
     private fun name(k: SessionKey) = "session:${k.instanceId}:${k.profileId}"
-    override fun load(key: SessionKey): StoredSession? = kv.read(name(key))?.let { runCatching {
+    // Library/episode rendering needs identity hundreds of times, never the token itself.
+    // Cache only the verified session key. All credential reads still use the keystore.
+    @Volatile private var present: SessionKey? = null
+    fun contains(key: SessionKey): Boolean = present == key || synchronized(this) {
+        if (present == key) true
+        else if (load(key) == null) false
+        else { present = key; true }
+    }
+    @Synchronized override fun load(key: SessionKey): StoredSession? = kv.read(name(key))?.let { runCatching {
         val j = JSONObject(it)
         StoredSession(key, j.getString("a"), j.getString("r"), j.getLong("at"), j.getLong("ttl"),
             if (j.isNull("rexp")) null else j.getLong("rexp"), j.str("name"))
     }.getOrNull() }
-    override fun save(session: StoredSession) = kv.write(name(session.key), JSONObject().put("a", session.accessToken)
+    @Synchronized override fun save(session: StoredSession) {
+        kv.write(name(session.key), JSONObject().put("a", session.accessToken)
         .put("r", session.refreshToken).put("at", session.accessIssuedAtMs).put("ttl", session.accessTtlMs)
         .put("rexp", session.refreshExpiresAtMs ?: JSONObject.NULL).put("name", session.profileName ?: JSONObject.NULL).toString())
-    override fun clear(key: SessionKey) = kv.write(name(key), null)
+        present = session.key
+    }
+    @Synchronized override fun clear(key: SessionKey) {
+        if (present == key) present = null
+        kv.write(name(key), null)
+    }
 }
 
 /**
@@ -127,7 +141,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     @Volatile var changeSeq = 0L; private set
 
     /** Identity of the signed-in server profile ("instance:profile"); null when not paired. */
-    val accountId: String? get() = profile?.let { p -> p.profileId?.takeIf { tokens.load(SessionKey(p.instanceId, it)) != null }?.let { "${p.instanceId}:$it" } }
+    val accountId: String? get() = profile?.let { p -> p.profileId?.takeIf { tokens.contains(SessionKey(p.instanceId, it)) }?.let { "${p.instanceId}:$it" } }
     val signedIn: Boolean get() = accountId != null
     val profileName: String? get() = profile?.profileName
 
@@ -304,11 +318,14 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     // ---------------------------------------------------------------- library (the old datastore calls)
 
     /** The library as Stremio-shaped libraryItems. */
-    fun libraryItems(): JSONArray {
+    fun libraryItems(onLibrary: ((JSONArray) -> Unit)? = null): JSONArray {
         if (!signedIn) throw ApiError(400, "Pair this player with your Nemesis Server first.")
         try {
             connect()
-            val items = withFailover { sync.pull() }
+            val items = withFailover {
+                if (onLibrary == null) sync.pull()
+                else sync.pull { rows -> onLibrary(JSONArray(rows.joinToString(",", "[", "]"))) }
+            }
             return JSONArray(items.joinToString(",", "[", "]") { it.toString() })
         } catch (e: SessionDeadException) {
             signOutLocally()

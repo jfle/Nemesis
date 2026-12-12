@@ -465,17 +465,15 @@ function vlcIntent(item) {
 route(/^\/home$/, async () => {
   window.titleSource = 'home';
   $('#app').innerHTML = `${pageHeader(t('NAV_HOME'), { brand: true, action: `<button class="header-action icon-only bell" id="notif-bell" hidden aria-label="Notifications" title="New episodes">${ICON.bell}</button><a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a>` })}
-    <div class="page"><div id="home-feature"></div><div id="home-setup"></div><div id="home-continue"></div><div id="home-watchlist"></div><section class="home-discover"><div class="section-heading">
+    <div class="page"><div id="home-feature"></div><div id="home-continue"></div><div id="home-watchlist"></div><section class="home-discover"><div class="section-heading">
       <h2>Discover</h2><a class="inline-action" href="#/discover">Explore catalogs${ICON.chev}</a>
     </div><div id="home-rows"><p class="muted">Loading titles…</p></div></section></div>`;
-  const setup = $('#home-setup');
   const continuation = $('#home-continue');
   const discovery = $('#home-rows');
   $('#notif-bell').onclick = notificationsSheet;
   await Promise.all([
-    api('/api/config').then((cfg) => {
-      if (setup.isConnected && !cfg.signedIn) setup.innerHTML = '<p><a class="btn blue" href="#/setup">Connect your Nemesis Server</a></p>';
-      if (!cfg.signedIn) return;
+    Promise.resolve(LIB?.settings).then((cfg) => {
+      if (!cfg?.signedIn) return;
       paintBell();
       return api('/api/server/watchlist').then(({ items }) => {
         const box = $('#home-watchlist');
@@ -1402,7 +1400,7 @@ function libCard(m) {
   const dl = m.type === 'movie' ? m.download && m.download.state === 'downloaded' : m.downloaded > 0;
   const pct = m.type === 'movie' ? (m.status === 'progress' ? m.pct : 0) : (m.total ? Math.round((m.watched / m.total) * 100) : 0);
   const corner = m.status === 'watched' ? `<span class="lc-seen">${ICON.ok}</span>` : m.type === 'series' && m.unwatched > 0 && m.watched > 0 ? `<span class="lc-new">${m.unwatched}</span>` : '';
-  const sub = m.type === 'series' ? (m.next ? `${m.next.code} · ${esc(m.next.title)}` : m.status === 'watched' ? 'All caught up' : `${m.total} episodes`) : m.status === 'watched' ? 'Watched' : m.status === 'progress' ? `${m.pct}% watched` : 'Not watched';
+  const sub = m.type === 'series' ? (m.next ? `${m.next.code} · ${esc(m.next.title)}` : m.status === 'watched' ? 'All caught up' : m.total == null ? typeName(m.type) : `${m.total} episodes`) : m.status === 'watched' ? 'Watched' : m.status === 'progress' ? `${m.pct}% watched` : 'Not watched';
   return `<button class="lcard" data-lib="${m.id}" data-card="${registerCard(`lib:${m.id}`, m)}"><div class="lc-img">${m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="ph">${esc(m.name)}</div>`}${corner}${dl ? `<span class="lc-dl">${ICON.down}</span>` : ''}${pct ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}</div><div class="lc-t">${esc(m.name)}</div><div class="lc-s">${sub}</div></button>`;
 }
 function libSorted(list) {
@@ -1421,6 +1419,7 @@ function drawLibrary() {
   const cont = items.filter((m) => !m.dismissed && libMatch(m, 'all')).filter((m) => (m.type === 'movie' && m.status === 'progress') || (m.type === 'series' && m.next && m.watched > 0)).slice(0, 15);
   const saved = items.filter((item) => item.inLibrary !== false);
   const list = libSorted(saved);
+  const limit = Math.max(42, box.querySelectorAll('[data-lib]').length, (history.state?.focus?.index || 0) + 10);
   const counts = Object.fromEntries(LIB_FILTERS.map(([k]) => [k, saved.filter((m) => libMatch(m, k)).length]));
   box.innerHTML = `<div class="filter-bar">
     ${filterSelect('libtype', 'Type', LIB_TYPES, LIBF.type)}
@@ -1431,7 +1430,26 @@ function drawLibrary() {
     <div class="lib-heading"><h2>Saved titles</h2><span>${list.length} ${list.length === 1 ? "title" : "titles"}</span></div>
     <div class="chips" aria-label="Library filters">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${LIBF.filter === k}">${l}<span>${counts[k]}</span></button>`).join('')}
     </div>
-    ${list.length ? `<div class="lgrid">${list.map(libCard).join('')}</div>` : `<div class="empty"><h2>${items.length ? 'No matching titles' : 'Your library is empty'}</h2><p class="muted">${items.length ? 'Choose a different filter to see more titles.' : 'Add titles to your library, then refresh here.'}</p></div>`}`;
+    ${list.length ? `<div class="lgrid">${list.slice(0, limit).map(libCard).join('')}</div>` : `<div class="empty"><h2>${items.length ? 'No matching titles' : 'Your library is empty'}</h2><p class="muted">${items.length ? 'Choose a different filter to see more titles.' : 'Add titles to your library, then refresh here.'}</p></div>`}`;
+  const grid = box.querySelector('.lgrid');
+  if (grid && list.length > limit) {
+    const append = () => {
+      if (!grid.isConnected || grid.children.length >= list.length) return;
+      const start = grid.children.length;
+      grid.insertAdjacentHTML('beforeend', list.slice(start, start + 42).map(libCard).join(''));
+      if (grid.children.length < list.length) observe();
+    };
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) { observer.disconnect(); append(); }
+    }, {rootMargin:'500px'});
+    const observe = () => observer.observe(grid.children[grid.children.length - 14] || grid.lastElementChild);
+    grid.addEventListener('focusin', event => {
+      if (Array.prototype.indexOf.call(grid.children, event.target) >= grid.children.length - 14) {
+        observer.disconnect(); append();
+      }
+    });
+    observe();
+  }
   restore();
   for (const [id, key] of [['libtype', 'type'], ['libcat', 'category'], ['libsort', 'sort']]) {
     document.getElementById(id).onchange = (event) => {
@@ -1451,8 +1469,21 @@ function drawLibrary() {
 }
 let libraryRevision = 0, libraryLoadedAt = 0;
 async function loadAccountLib(refresh) {
+  const revision = ++libraryRevision;
+  const button = $('#librefresh');
+  if (button) button.disabled = true;
+  let timer;
+  // A freshly paired player may still be syncing history. Display the first
+  // saved titles as soon as the server returns them, independently of details.
+  async function checkPreview() {
+    if (revision !== libraryRevision || !button?.isConnected || SLIB?.items.length) return;
+    const preview = await api('/api/account-library?preview=1').catch(() => null);
+    if (revision !== libraryRevision || !button.isConnected) return;
+    if (preview?.signedIn && preview.items.length) { SLIB = preview; drawLibrary(); }
+    else timer = setTimeout(checkPreview, 1500);
+  }
+  if (!SLIB?.items.length) timer = setTimeout(checkPreview, 750);
   try {
-    const revision = ++libraryRevision;
     const library = await api(`/api/account-library${refresh ? '?refresh=1' : ''}`);
     if (revision !== libraryRevision) return;
     SLIB = library;
@@ -1460,11 +1491,24 @@ async function loadAccountLib(refresh) {
     ++watchRevision; watchLoading = null;
     indexWatch(library.items);
     drawLibrary();
-  } catch (e) { const box = $('#libbody'); if (box && !SLIB) box.innerHTML = `<div class="empty"><div class="big">${ICON.err}</div><h2>Couldn't load your library</h2><p class="muted">${esc(e.message)}</p></div>`; }
+  } catch (e) {
+    if (revision !== libraryRevision) return;
+    const box = $('#libbody');
+    if (!box) return;
+    if (SLIB?.items.length) toast(e.message);
+    else box.innerHTML = `<div class="empty"><h2>Couldn't load your library</h2><p class="muted">${esc(e.message)}</p></div>`;
+  } finally {
+    clearTimeout(timer);
+    if (revision === libraryRevision) {
+      ++libraryRevision;
+      if (button) button.disabled = false;
+    }
+  }
 }
 route(/^\/library$/, async () => {
   window.titleSource = 'library';
   const categoryResponse = await api('/api/categories').catch(() => ({ categories: [] }));
+  if (location.hash !== '#/library') return;
   LIB_CATS = categoryResponse.categories || [];
   if (!LIB_TYPES.some(([key]) => key === LIBF.type)) LIBF.type = 'all';
   if (LIBF.category !== 'all' && !LIB_CATS.some(category => category.id === LIBF.category)) LIBF.category = 'all';
@@ -1478,10 +1522,11 @@ route(/^\/library$/, async () => {
   const preview = await api('/api/account-library?preview=1');
   if (!refreshButton.isConnected) return;
   if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Pair this player with your Nemesis Server to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
-  if (!SLIB) { libraryLoadedAt = 0; SLIB = preview; drawLibrary(); }
+  if (!SLIB && preview.items.length) { libraryLoadedAt = 0; SLIB = preview; drawLibrary(); }
+  else if (!SLIB) $('#libbody').innerHTML = '<p class="muted" role="status">Syncing your library…</p>';
   const refresh = forceLibraryRefresh;
   forceLibraryRefresh = false;
-  await loadAccountLib(refresh);
+  void loadAccountLib(refresh);
 });
 
 // ---------------------------------------------------------------- Title page
@@ -1663,10 +1708,15 @@ async function notificationsSheet() {
 // The server reported a change (another device, the web console): redraw what is on screen.
 window.serverChanged = () => {
   ++libraryRevision;
-  SLIB = null; libraryLoadedAt = 0; SRV_TITLE.clear();
+  libraryLoadedAt = 0; SRV_TITLE.clear();
+  if (location.hash === '#/library' && actionSheet.hidden) {
+    void loadAccountLib(false);
+    return;
+  }
+  SLIB = null;
   loadWatchMarks(true);
   if (!actionSheet.hidden) return;
-  if (/^#\/(home)?$|^#\/library|^#\/title\//.test(location.hash || '#/')) render();
+  if (/^#\/(home)?$|^#\/title\//.test(location.hash || '#/')) render();
 };
 
 function drawTitle(T) {

@@ -147,12 +147,19 @@ class NemesisSync(
     fun status() = Status(synchronized(lock) { outbox.size }, lastError, skipped, lastPull)
 
     /** Read path. Pending local changes are sent first; any still pending are laid over the server state. */
-    fun pull(): List<JsonObject> {
+    fun pull(onLibrary: ((List<JsonObject>) -> Unit)? = null): List<JsonObject> {
         flush()
         val libraries = client.call("GET", "/api/libraries").json["libraries"] as? JsonArray ?: JsonArray(emptyList())
         val libs = libraries.mapNotNull { it as? JsonObject }
         val default = libs.firstOrNull { it.bool("isDefault") } ?: libs.firstOrNull()
         val items = default?.str("id")?.let { id -> paged("/api/libraries/${enc(id)}/items", emptyMap()) }.orEmpty()
+        // Let a new device display saved titles before the history pages, episode
+        // lists and optional metadata fetches. Never persist this partial view.
+        if (onLibrary != null) {
+            val preview = StremioTranslation.translate(items, emptyList(), emptyList(), { null },
+                { type, id -> if (StremioTranslation.isImdb(id)) id else cachedImdb("$type:$id")?.getOrNull() })
+            onLibrary(preview.items)
+        }
         val history = paged("/api/history", emptyMap())
         val cw = (client.call("GET", "/api/history/continue-watching", mapOf("limit" to "100")).json["items"] as? JsonArray)
             ?.mapNotNull { it as? JsonObject }.orEmpty()

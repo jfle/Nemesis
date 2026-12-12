@@ -243,6 +243,18 @@ class IdentityTest {
         return NemesisSync(client, MemKv(), { ids -> ids.associateWith { eps } }, { _, _ -> null }, clock)
     }
 
+    @Test fun previewPrecedesHistoryAndDoesNotReplaceWatchedState() {
+        val server = FakeServer()
+        var delivered = false
+        val rows = sync(server).pull { preview ->
+            assertTrue(server.http.requests.none { it.url.contains("/api/history") })
+            assertTrue(preview.any { it.str("_id") == "tt0903747" })
+            delivered = true
+        }
+        assertTrue(delivered)
+        assertTrue(rows.single { it.str("_id") == "tt0903747" }["state"]!!.jsonObject.str("watched") != null)
+    }
+
     @Test fun diffForImdbIdWritesToMappedServerId() {
         val server = FakeServer()
         val s = sync(server)

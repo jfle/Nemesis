@@ -27,7 +27,7 @@ class Genres(private val client: AddonClient, private val library: Library, dir:
         downloaded(imdbId)?.takeIf { it.isNotEmpty() }?.let { return it }
         remembered(type, imdbId)?.let { return it }
         if (!fetch) return emptyList()
-        val array = runCatching { client.meta(type, imdbId)?.optJSONArray("genres") }.getOrNull() ?: return emptyList()
+        val array = runCatching { client.metadata.cinemetaMeta(type, imdbId)?.optJSONArray("genres") }.getOrNull() ?: return emptyList()
         val list = List(array.length()) { array.optString(it) }.filter { it.isNotBlank() }
         remember(type, imdbId, list)
         return list
@@ -46,7 +46,7 @@ class Genres(private val client: AddonClient, private val library: Library, dir:
             List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }
         }
 
-    private fun remembered(type: String, imdbId: String): List<String>? =
+    @Synchronized private fun remembered(type: String, imdbId: String): List<String>? =
         data.optJSONArray("$type:$imdbId")?.let { a -> List(a.length()) { a.optString(it) } }
 
     @Synchronized private fun remember(type: String, imdbId: String, genres: List<String>) {

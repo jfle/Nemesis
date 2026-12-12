@@ -19,6 +19,13 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
     @Volatile private var fetchedAt = 0L
     @Volatile private var attemptedAt = 0L
 
+    @Volatile private var preview: Map<String, JSONObject> = emptyMap()
+    @Volatile var refreshFailed = false
+        private set
+    fun displayItems() = items.ifEmpty { preview }
+    private fun byId(a: JSONArray) = (0 until a.length()).map { a.getJSONObject(it) }
+        .filter { it.optString("_id").startsWith("tt") }.associateBy { it.optString("_id") }
+
     private fun load(): Map<String, JSONObject> {
         val a = U.readJsonArray(file) ?: return emptyMap()
         return (0 until a.length()).map { a.getJSONObject(it) }.associateBy { it.optString("_id") }
@@ -32,19 +39,23 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
             if (due(System.currentTimeMillis())) {
                 attemptedAt = System.currentTimeMillis()
                 runCatching {
-                    val a = account.libraryItems()
+                    val a = if (items.isEmpty()) account.libraryItems { rows ->
+                        if (account.accountId == key) preview = byId(rows)
+                    } else account.libraryItems()
                     if (account.accountId == key) {
-                        items = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("_id").startsWith("tt") }.associateBy { it.optString("_id") }
+                        items = byId(a)
+                        preview = emptyMap()
+                        refreshFailed = false
                         fetchedAt = System.currentTimeMillis()
                         U.writeAtomic(file, JSONArray(items.values).toString())
                     }
-                }
+                }.onFailure { refreshFailed = true }
             }
         }
         return items
     }
 
-    @Synchronized fun clear() { items = emptyMap(); fetchedAt = 0; attemptedAt = 0; file.delete() }
+    @Synchronized fun clear() { preview = emptyMap(); refreshFailed = false; items = emptyMap(); fetchedAt = 0; attemptedAt = 0; file.delete() }
 
     @Synchronized fun cleanAdultHistory(): JSONObject {
         val authKey = account.accountId

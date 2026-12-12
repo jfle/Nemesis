@@ -214,6 +214,23 @@ const navigation = (() => {
       }
       return;
     }
+    // A Library grid has uniform columns. Move by index instead of measuring
+    // every poster (including offscreen rows) on every remote key repeat.
+    if (sheet.hidden && current.matches('#libbody [data-lib]')) {
+      const grid = current.parentElement;
+      const cells = grid.children;
+      const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+      const i = Array.prototype.indexOf.call(cells, current);
+      const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[key];
+      const next = cells[i + offset];
+      if (key === 'ArrowLeft' && i % columns === 0) { open(); return; }
+      if (key === 'ArrowRight' && (i + 1) % columns === 0) return;
+      if (next) { verticalFocus = null; focus(next); return; }
+      if (key === 'ArrowDown' && i + columns >= cells.length) {
+        if (Math.floor(i / columns) < Math.floor((cells.length - 1) / columns)) focus(grid.lastElementChild);
+        return;
+      }
+    }
     const list = controls(sheet.hidden ? app : sheet);
     if (!list.includes(current)) { focus(list[0] || toggle); return; }
     const vertical = key === 'ArrowUp' || key === 'ArrowDown';
