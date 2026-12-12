@@ -2,6 +2,10 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.0.3
+
+- Back from a title opened in Discover returns to the same catalog, filters, loaded posters and focused title.
+
 ## 6.0.2
 
 - **Reach your server from anywhere** with a DynDNS name or a static public IP: Settings › Server now has a home network address and a remote address side by side. The player uses the home address when it answers and switches to the remote one on its own when you're away (and back again), and shows which address is in use. Remote addresses always use HTTPS.
