@@ -265,10 +265,8 @@ internal object ConfigReplication {
         val translation = snapshot.getJSONObject("translation")
         val digest = SettingsBackups.digest(raw)
         if (force || digest != lastApplied) {
-            val oldAccount = Core.cfg.accountKey
             Core.cfg.applySharedSnapshot(config)
             Core.ai.store.applySharedSnapshot(translation)
-            if (Core.cfg.accountKey != oldAccount) Core.history.clear()
             Core.library.invalidate()
             EpisodeAlerts.schedule(Core.app, Core.cfg.episodeAlerts)
             HomeAssistant.refreshDiscovery()

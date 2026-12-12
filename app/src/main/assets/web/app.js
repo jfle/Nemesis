@@ -433,7 +433,7 @@ route(/^\/home$/, async () => {
   const discovery = $('#home-rows');
   await Promise.all([
     api('/api/config').then((cfg) => {
-      if (setup.isConnected && !cfg.signedIn) setup.innerHTML = '<p><a class="btn blue" href="#/setup">Connect your library account</a></p>';
+      if (setup.isConnected && !cfg.signedIn) setup.innerHTML = '<p><a class="btn blue" href="#/setup">Connect your Nemesis Server</a></p>';
     }).catch(() => {}),
     api('/api/continue').then(({ items }) => {
       if (continuation.isConnected && items.length) continuation.innerHTML =
@@ -469,7 +469,7 @@ route(/^\/calendar$/, async () => {
     const cfg = await api('/api/config');
     if (!box.isConnected) return;
     if (!cfg.signedIn) {
-      box.innerHTML = '<p>Connect your library account to see upcoming episodes from saved series.</p><a class="btn blue" href="#/setup">Connect account</a>';
+      box.innerHTML = '<p>Pair with your Nemesis Server to see upcoming episodes from saved series.</p><a class="btn blue" href="#/setup">Connect server</a>';
       return;
     }
     const { items } = await api('/api/calendar');
@@ -1376,7 +1376,7 @@ route(/^\/library$/, async () => {
   if (SLIB) drawLibrary();
   const preview = await api('/api/account-library?preview=1');
   if (!refreshButton.isConnected) return;
-  if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Connect your library account to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
+  if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Pair this player with your Nemesis Server to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
   if (!SLIB) { SLIB = preview; drawLibrary(); }
   const refresh = forceLibraryRefresh;
   forceLibraryRefresh = false;
@@ -2116,7 +2116,7 @@ function drawSettings() {
   ].join('');
   else if (settingsTab === 'streaming') body = [
     group(t('SETTINGS_NAV_STREAMING'), [
-      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? esc(s.accountEmail) : 'Library and watch history'),
+      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? esc(s.accountEmail) : 'Nemesis Server, library and watch history'),
       sw('progressSync', t('SETTINGS_SYNC_PROGRESS'), t('SETTINGS_SYNC_PROGRESS_DESC'), true),
     ]),
   ].join('');
@@ -2657,34 +2657,123 @@ route(/^\/ai$/, async () => {
   draw();
 });
 
+// ---------------------------------------------------------------- Nemesis Server (library account)
+/** The server card: add an address, pair with a QR code, then status, addresses, sign out and diagnostics. */
+function serverBlock(st) {
+  if (!st.configured) return `<div class="set server-card">
+      <div class="r"><span class="grow"><b>Add your Nemesis Server</b><small>Enter its address on your home network (for example 192.168.1.10) or its Home Assistant Cloud address. Your library and watch history live there.</small></span></div>
+      <form id="server-add" class="connect-form"><label for="server-url">Server address</label>
+      <input id="server-url" class="ta" type="url" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="192.168.1.10:8787" required>
+      <div id="server-error" class="form-error" role="alert"></div>
+      <button class="btn blue" type="submit">Connect</button></form></div>`;
+  const addresses = (st.addresses || []).map((a) => `<div class="r"><span class="grow"><b>${esc(a.label)}</b><small>${a.state === 'ok' ? (a.current ? 'In use' : 'Reachable') : a.state === 'untested' ? 'Not checked yet' : esc(a.state)}</small></span>${(st.addresses || []).length > 1 ? `<button class="chip" data-remove-address="${esc(a.id)}">Remove</button>` : ''}</div>`).join('');
+  const sync = st.signedIn ? `<div class="r"><span class="grow"><b>Sync</b><small>${st.lastError ? esc(st.lastError) : st.pendingChanges ? `${st.pendingChanges} change${st.pendingChanges === 1 ? '' : 's'} waiting to be sent` : 'Up to date'}${st.skippedTitles ? ` · ${st.skippedTitles} title${st.skippedTitles === 1 ? '' : 's'} without an IMDb id are not shown` : ''}</small></span></div>` : '';
+  const who = st.signedIn
+    ? `<div class="r"><span class="grow"><b>Signed in as ${esc(st.profile || 'your profile')}</b><small>${esc(st.server)} · your library and watch history sync with this server.</small></span></div>`
+    : `<div class="r"><span class="grow"><b>${esc(st.server)}</b><small>Pair this player to use your library and watch history. Nothing is typed on the TV: scan the code with your phone and approve.</small></span></div>`;
+  return `<div class="set server-card">${who}${sync}${addresses}</div>
+    <div id="pairing" class="pairing" role="status" ${st.pairing ? '' : 'hidden'}></div>
+    <form id="server-add" class="connect-form"><label for="server-url">Add another address for this server</label>
+      <input id="server-url" class="ta" type="url" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="https://….ui.nabu.casa/api/hassio_ingress/…">
+      <div id="server-error" class="form-error" role="alert"></div></form>
+    <div class="row-actions">
+      ${st.signedIn ? '' : '<button class="btn blue" id="pair">Pair this player</button>'}
+      <button class="btn grey" id="server-check">Check connection</button>
+      ${st.signedIn ? '<button class="btn grey" id="pair">Pair again</button><button class="btn grey" id="server-signout">Sign out</button>' : ''}
+      <button class="btn grey" id="server-diagnostics">Export diagnostics</button>
+      <button class="btn grey" id="server-forget">Remove server</button>
+    </div>`;
+}
+
+function bindServerBlock(box) {
+  if (!box) return;
+  const refresh = (st) => { if (box.isConnected) { box.innerHTML = serverBlock(st); bindServerBlock(box); } };
+  const error = (m) => { const e = box.querySelector('#server-error'); if (e) e.textContent = m || ''; else toast(m); };
+  const form = box.querySelector('#server-add');
+  if (form) form.onsubmit = async (event) => {
+    event.preventDefault();
+    const url = box.querySelector('#server-url').value.trim();
+    if (!url) return;
+    const b = form.querySelector('button[type=submit]'); if (b) { b.disabled = true; b.textContent = 'Connecting…'; }
+    try { refresh(await api('/api/server/add', { url })); } catch (e) { error(e.message); if (b) { b.disabled = false; b.textContent = 'Connect'; } }
+  };
+  box.querySelectorAll('[data-remove-address]').forEach((b) => b.onclick = async () => {
+    try { refresh(await api('/api/server/address/remove', { id: b.dataset.removeAddress })); } catch (e) { toast(e.message); }
+  });
+  const on = (id, fn) => { const b = box.querySelector(id); if (b) b.onclick = fn; };
+  on('#server-check', async (event) => { event.currentTarget.disabled = true; try { refresh(await api('/api/server/connect', {})); } catch (e) { toast(e.message); } });
+  on('#server-signout', async () => {
+    if (!confirm('Sign this player out of your Nemesis Server? It stops syncing until you pair it again.')) return;
+    try { LIB = null; SLIB = null; refresh(await api('/api/server/signout', {})); } catch (e) { toast(e.message); }
+  });
+  on('#server-forget', async () => {
+    if (!confirm('Remove this server from the player?')) return;
+    try { LIB = null; SLIB = null; refresh(await api('/api/server/forget', {})); } catch (e) { toast(e.message); }
+  });
+  on('#server-diagnostics', async () => {
+    try {
+      const d = await api('/api/server/diagnostics');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' }));
+      a.download = 'nemesis-server-diagnostics.json'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e) { toast(e.message); }
+  });
+  on('#pair', async () => {
+    const panel = box.querySelector('#pairing');
+    const screen = location.hash;
+    panel.hidden = false;
+    panel.innerHTML = '<p class="muted">Getting a pairing code…</p>';
+    try {
+      const p = await api('/api/server/pair/start', {});
+      if (!panel.isConnected) return;
+      panel.innerHTML = `<div class="pair-grid">
+          ${p.qr ? `<img class="pair-qr" width="240" height="240" src="${esc(p.qr)}" alt="Pairing QR code">` : ''}
+          <div class="pair-text"><h3>Scan with your phone</h3>
+            <p>Or open <b>${esc(p.verificationUri)}</b> and enter</p>
+            <div class="pair-code" aria-label="Pairing code">${esc(p.userCode)}</div>
+            <p class="muted small" id="pair-left"></p>
+            <button class="btn grey" id="pair-cancel">Cancel</button></div></div>`;
+      panel.querySelector('#pair-cancel').onclick = async () => { await api('/api/server/pair/cancel', {}).catch(() => {}); panel.hidden = true; panel.innerHTML = ''; };
+      panel.querySelector('#pair-cancel').focus();
+      while (panel.isConnected && screen === location.hash && !panel.hidden) {
+        const left = Math.max(0, Math.round((p.expiresAt - Date.now()) / 1000));
+        const label = panel.querySelector('#pair-left');
+        if (label) label.textContent = `This code expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        if (!panel.isConnected || screen !== location.hash || panel.hidden) return;
+        const r = await api('/api/server/pair/status', {});
+        if (r.state === 'approved') {
+          LIB = SLIB = null;
+          toast(`Paired as ${r.profile || 'your profile'}`);
+          refresh(await api('/api/server/status'));
+          return;
+        }
+        if (r.state === 'expired' || r.state === 'none') { panel.innerHTML = '<p>This code expired. Choose <b>Pair this player</b> to get a new one.</p>'; return; }
+      }
+    } catch (e) { if (panel.isConnected) panel.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
+  });
+}
+
 // ---------------------------------------------------------------- Embedded providers and library account
 route(/^\/(sources|setup)$/, async (view) => {
   const setup = view === 'setup';
   const c = await api('/api/config');
   if (location.hash !== `#/${view}`) return;
   const hasSources = c.streamProviders.length > 0;
-  const acct = c.signedIn
-    ? `<div class="set"><div class="r"><span class="grow"><b>Signed in as ${esc(c.accountEmail)}</b><small>Your library and watch history sync with your account.</small></span></div></div>
-      <div class="row-actions"><button class="btn grey" id="logout">Sign out</button></div>`
-    : `<button class="btn blue" id="account-qr">Sign in with QR code</button>
-      <div id="account-link" class="account-link" role="status" hidden></div>
-      <form id="connect-form" class="connect-form">
-      <label for="em">Account email</label><input id="em" class="ta" type="email" autocomplete="username" autocapitalize="none" required>
-      <label for="pw">Password</label><div class="password-field"><input id="pw" class="ta" type="password" autocomplete="current-password" required><button type="button" id="show-password" aria-controls="pw">Show password</button></div>
-      <div id="login-error" class="form-error" role="alert"></div>
-      <button class="btn blue" id="login" type="submit">Connect library account</button>
-      <p class="muted small">Your password goes only to the account service. This app keeps your sign-in token.</p>
-      </form>`;
-  const heading = setup ? (c.signedIn ? "Account connected" : "Connect your account") : "Account & sources";
+  const server = await api('/api/server/status').catch(() => ({ configured: false, signedIn: false, addresses: [] }));
+  if (location.hash !== `#/${view}`) return;
+  const acct = `<div id="server-box">${serverBlock(server)}</div>`;
+  const heading = setup ? (c.signedIn ? "Server connected" : "Connect your Nemesis Server") : "Server & sources";
   const setupPanel = setup ? `<section class="setup-panel">
     <img class="welcome-logo" src="/icon-192.png" alt="">
-    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Set up NemeStreams to play and download titles.") : "Connect your library account to sync your library and watch history."}</p>
+    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Set up NemeStreams to play and download titles.") : "Pair this player with your Nemesis Server to sync your library and watch history."}</p>
     ${audioLanguageField(c)}
     ${acct}<div id="out" role="status"></div>
     <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${!hasSources ? '<a class="btn grey" href="#/sources">Manage sources</a>' : ""}</div>
   </section>` : "";
   $('#app').innerHTML = `${pageHeader(heading, { back: setup ? '#/library' : '#/settings' })}<div class="page">${setup ? setupPanel : `
-    <div class="section-title">Library account</div>${acct}<div id="out" style="margin-top:10px"></div>
+    <div class="section-title">Nemesis Server</div>${acct}<div id="out" style="margin-top:10px"></div>
     <div class="section-title">NemeStreams</div>
     <p class="muted small">Enter one direct stream provider link per line. Providers must return playable HTTP links.</p>
     <label class="small muted" for="src">Stream provider links</label>
@@ -2708,64 +2797,7 @@ route(/^\/(sources|setup)$/, async (view) => {
     `}</div>`;
   if (setup) bindAudioLanguage(c);
   const busy = (b, t) => { b.disabled = true; b.textContent = t; };
-  if ($('#account-qr')) $('#account-qr').onclick = async () => {
-    const button = $('#account-qr');
-    const panel = $('#account-link');
-    const screen = location.hash;
-    panel.hidden = false;
-    button.disabled = true;
-    panel.textContent = 'Getting a sign-in code…';
-    try {
-      const { code, link, qrcode } = await api('/api/account/link/start', {});
-      if (!panel.isConnected) return;
-      panel.innerHTML = `<img width="220" height="220" src="${esc(qrcode)}" alt="Sign-in QR code">
-        <p>Scan with your phone and sign in.</p><a class="btn grey" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open sign-in link</a>`;
-      const deadline = Date.now() + 300000;
-      while (panel.isConnected && screen === location.hash && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        if (!panel.isConnected || screen !== location.hash) return;
-        const status = await api('/api/account/link/status', { code });
-        if (status.ok) {
-          LIB = SLIB = null;
-          if (panel.isConnected && screen === location.hash) render();
-          return;
-        }
-        if (status.expired) break;
-      }
-      if (panel.isConnected) panel.textContent = 'This code expired. Start QR sign-in again.';
-    } catch (e) {
-      if (panel.isConnected) panel.textContent = e.message;
-    } finally {
-      if (button.isConnected) button.disabled = false;
-    }
-  };
-  const password = $('#pw');
-  if (password) $('#show-password').onclick = (event) => {
-    password.type = password.type === 'password' ? 'text' : 'password';
-    event.currentTarget.textContent = password.type === 'password' ? 'Show password' : 'Hide password';
-  };
-  if ($('#connect-form')) $('#connect-form').onsubmit = async (event) => {
-    event.preventDefault();
-    const b = $('#login');
-    if (b.disabled) return;
-    const error = $('#login-error');
-    busy(b, 'Connecting…'); error.textContent = '';
-    const currentPage = location.hash;
-    try {
-      await api('/api/account/login', { email: $('#em').value.trim(), password: password.value });
-      LIB = null;
-      SLIB = null;
-      if (location.hash === currentPage) render();
-    } catch (e) {
-      error.textContent = e.message;
-      b.disabled = false;
-      b.textContent = 'Connect library account';
-    }
-  };
-  if ($('#logout')) $('#logout').onclick = async () => {
-    if (!confirm('Sign out of your library account?')) return;
-    try { await api('/api/account/logout', {}); LIB = null; SLIB = null; render(); } catch (e) { toast(e.message); }
-  };
+  bindServerBlock($('#server-box'));
   if (setup) return;
   const streamOutput = $('#stream-output');
   const sourceLinks = () => $('#src').value.split(/\n+/).map((value) => value.trim()).filter(Boolean);

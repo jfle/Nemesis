@@ -373,7 +373,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
 
     fun accountLibraryPreview(): JSONArray {
         val h = history ?: return JSONArray()
-        if (cfg.accountKey == null) return JSONArray()
+        if (!Core.account.signedIn) return JSONArray()
         val items = h.snapshot().ifEmpty { h.all() }
         return JSONArray(items.values.asSequence().filter { it.optString("type") in setOf("movie", "series") }
             .filter { !it.optBoolean("removed") || h.lastWatched(it) > 0 }
@@ -381,7 +381,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     }
 
     fun accountLibrary(force: Boolean = false): JSONArray {
-        val account = cfg.accountKey ?: return JSONArray()
+        val account = Core.account.accountId ?: return JSONArray()
         val key = "account-library:${OnlinePlayback.sourceKey(account)}"
         if (force) client.invalidate(key)
         return client.cached(key, 120_000) {

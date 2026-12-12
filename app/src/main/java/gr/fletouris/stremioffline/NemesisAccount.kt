@@ -1,0 +1,322 @@
+package gr.fletouris.stremioffline
+
+import android.content.Context
+import gr.fletouris.nemesis.core.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** OkHttp implementation of the core HTTP port. Cleartext only reaches private (LAN) addresses. */
+class OkHttpTransport(private val base: OkHttpClient, private val ua: String) : HttpTransport {
+    override fun execute(request: HttpRequest): HttpResponse {
+        if (request.url.startsWith("http://", true) && !EndpointSelector.isPrivate(request.url))
+            throw IOException("Plain HTTP is only used on the local network. Use the server's HTTPS address.")
+        val client = base.newBuilder().callTimeout(request.timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .connectTimeout(minOf(request.timeoutMs.toLong(), 3_000), TimeUnit.MILLISECONDS).build()
+        val body = request.body?.toRequestBody("application/json".toMediaType())
+        val builder = Request.Builder().url(request.url).header("User-Agent", ua)
+        request.headers.forEach { (k, v) -> builder.header(k, v) }
+        builder.method(request.method, body ?: if (request.method in setOf("POST", "PUT", "PATCH")) ByteArray(0).toRequestBody() else null)
+        client.newCall(builder.build()).execute().use { r ->
+            return HttpResponse(r.code, r.headers.toMultimap().mapKeys { it.key.lowercase() }.mapValues { it.value.firstOrNull().orEmpty() },
+                r.body?.string().orEmpty())
+        }
+    }
+}
+
+/**
+ * Device-local storage under no-backup files: never part of Config Master replication, settings backups or
+ * Android backup. Values marked secret are sealed with a key that lives in the Android Keystore.
+ */
+class LocalStore(private val dir: File, private val secret: Set<String>) : KeyValueStore {
+    init { dir.mkdirs() }
+    private fun file(name: String) = File(dir, name.replace(Regex("[^A-Za-z0-9_.-]"), "_"))
+    override fun read(name: String): String? = runCatching {
+        val f = file(name); if (!f.isFile) return null
+        val text = f.readText()
+        if (isSecret(name)) Vault.open(text).ifEmpty { null } else text
+    }.getOrNull()
+    override fun write(name: String, value: String?) {
+        val f = file(name)
+        if (value == null) { f.delete(); return }
+        U.writeAtomic(f, if (isSecret(name)) Vault.seal(value) else value)
+    }
+    private fun isSecret(name: String) = secret.any { name == it || name.startsWith("$it:") }
+}
+
+class KeystoreTokenStore(private val kv: KeyValueStore) : TokenStore {
+    private fun name(k: SessionKey) = "session:${k.instanceId}:${k.profileId}"
+    override fun load(key: SessionKey): StoredSession? = kv.read(name(key))?.let { runCatching {
+        val j = JSONObject(it)
+        StoredSession(key, j.getString("a"), j.getString("r"), j.getLong("at"), j.getLong("ttl"),
+            if (j.isNull("rexp")) null else j.getLong("rexp"), j.str("name"))
+    }.getOrNull() }
+    override fun save(session: StoredSession) = kv.write(name(session.key), JSONObject().put("a", session.accessToken)
+        .put("r", session.refreshToken).put("at", session.accessIssuedAtMs).put("ttl", session.accessTtlMs)
+        .put("rexp", session.refreshExpiresAtMs ?: JSONObject.NULL).put("name", session.profileName ?: JSONObject.NULL).toString())
+    override fun clear(key: SessionKey) = kv.write(name(key), null)
+}
+
+/**
+ * The player's connection to its Nemesis Server: server profile, endpoint choice, device pairing and library sync.
+ * Replaces the Stremio account. Addon URLs, debrid keys and Home Assistant tokens never go to the server.
+ */
+class NemesisAccount(private val context: Context, private val client: AddonClient) {
+    private val kv = LocalStore(File(context.noBackupFilesDir, "nemesis"), setOf("server", "session"))
+    private val syncKv = LocalStore(File(context.noBackupFilesDir, "nemesis-sync"), emptySet())
+    private val tokens = KeystoreTokenStore(kv)
+    private val transport = OkHttpTransport(client.http, client.ua)
+    private val selector = EndpointSelector(transport)
+    @Volatile private var profile: ServerProfile? = kv.read("server")?.let { runCatching { ServerProfile.fromJson(Json.parseToJsonElement(it) as JsonObject) }.getOrNull() }
+    @Volatile private var lastProbes: List<EndpointSelector.Probe> = emptyList()
+    @Volatile private var pairing: Pair<PairingChallenge, Long>? = null
+    @Volatile private var nextPollAt = 0L
+    private val api = NemesisClient(transport, tokens, SystemClock, profile?.lastGood ?: profile?.baseUrls?.firstOrNull() ?: "http://invalid")
+        .also { c -> profile?.let { p -> p.profileId?.let { c.key = SessionKey(p.instanceId, it) } } }
+    private val sync = NemesisSync(api, syncKv, ::videoIds, ::titleMeta, SystemClock) { android.util.Log.i("NemesisSync", it) }
+        .also { it.metadataConfigured = profile?.metadataConfigured == true }
+    @Volatile private var connectedAt = 0L
+
+    /** Identity of the signed-in server profile ("instance:profile"); null when not paired. */
+    val accountId: String? get() = profile?.let { p -> p.profileId?.takeIf { tokens.load(SessionKey(p.instanceId, it)) != null }?.let { "${p.instanceId}:$it" } }
+    val signedIn: Boolean get() = accountId != null
+    val profileName: String? get() = profile?.profileName
+
+    @Synchronized private fun saveProfile(p: ServerProfile?) {
+        profile = p
+        kv.write("server", p?.toJson()?.toString())
+    }
+
+    /** Picks the base URL for this session (last good, LAN, cloud, manual), at most once a minute unless forced. */
+    @Synchronized fun connect(force: Boolean = false): String {
+        val p = profile ?: throw ApiError(400, "Add your Nemesis Server first.")
+        if (!force && System.currentTimeMillis() - connectedAt < 60_000) return api.baseUrl
+        val probes = selector.race(EndpointSelector.ordered(p), p.instanceId)
+        lastProbes = probes
+        val win = probes.firstOrNull { it.ok } ?: throw ApiError(503, "Your Nemesis Server is not reachable on any of its addresses.")
+        api.baseUrl = win.baseUrl
+        connectedAt = System.currentTimeMillis()
+        val meta = win.instance?.metadataConfigured ?: p.metadataConfigured
+        sync.metadataConfigured = meta
+        if (p.lastGood != win.baseUrl || p.metadataConfigured != meta) saveProfile(p.copy(lastGood = win.baseUrl, metadataConfigured = meta))
+        return win.baseUrl
+    }
+
+    /** Adds a server address. The same server reached by another address keeps its pairing (keyed by instanceId). */
+    @Synchronized fun addServer(raw: String): JSONObject {
+        val url = normalize(raw)
+        val probe = selector.probe(url, null)
+        val info = probe.instance ?: throw ApiError(400, "No Nemesis Server answered at this address (${probe.error ?: "unknown error"}).")
+        val current = profile
+        val next = if (current != null && current.instanceId == info.instanceId)
+            current.copy(baseUrls = (current.baseUrls + url).distinct(), lastGood = url, name = info.name, metadataConfigured = info.metadataConfigured)
+        else {
+            if (current != null) signOut()
+            ServerProfile(info.instanceId, info.name, listOf(url), url, null, null, info.metadataConfigured)
+        }
+        saveProfile(next)
+        api.baseUrl = url; connectedAt = System.currentTimeMillis()
+        return status()
+    }
+
+    @Synchronized fun removeAddress(url: String): JSONObject {
+        val p = profile ?: return status()
+        val rest = p.baseUrls.filter { it != url }
+        if (rest.isEmpty()) throw ApiError(400, "A server needs at least one address. Sign out to remove the server.")
+        saveProfile(p.copy(baseUrls = rest, lastGood = p.lastGood.takeIf { it != url }))
+        return status()
+    }
+
+    /** Starts pairing: the TV shows a QR code of the approval page and the code as text. */
+    @Synchronized fun startPairing(): JSONObject {
+        val p = profile ?: throw ApiError(400, "Add your Nemesis Server first.")
+        connect(force = true)
+        val challenge = try { Pairing(api, tokens).start(deviceName(), platform()) }
+            catch (e: RateLimitedException) { throw ApiError(429, "Too many attempts. Try again in ${e.retryAfterSec} seconds.") }
+            catch (e: NemesisException) { throw ApiError(502, e.message ?: "Pairing could not start.") }
+            catch (e: IOException) { throw ApiError(503, "Your Nemesis Server is not reachable.") }
+        pairing = challenge to System.currentTimeMillis()
+        nextPollAt = System.currentTimeMillis() + challenge.intervalSec * 1000L
+        return pairingJson(challenge).put("server", p.name)
+    }
+
+    private fun pairingJson(c: PairingChallenge) = JSONObject().put("userCode", c.userCode)
+        .put("verificationUri", c.verificationUri).put("expiresAt", c.expiresAtMs).put("interval", c.intervalSec)
+        .put("qr", runCatching { RemoteSetup.qrSvg(c.verificationUriComplete) }.getOrNull() ?: JSONObject.NULL)
+        .put("link", c.verificationUriComplete)
+
+    /** One poll, respecting the server's interval and 429 back-off. The UI may call it as often as it likes. */
+    @Synchronized fun pollPairing(): JSONObject {
+        val (challenge, _) = pairing ?: return JSONObject().put("state", "none")
+        val p = profile ?: return JSONObject().put("state", "none")
+        val now = System.currentTimeMillis()
+        if (now >= challenge.expiresAtMs) { pairing = null; return JSONObject().put("state", "expired") }
+        if (now < nextPollAt) return JSONObject().put("state", "pending").put("expiresAt", challenge.expiresAtMs)
+        return try {
+            when (val r = Pairing(api, tokens).poll(challenge, p.instanceId)) {
+                is PairingPoll.Pending -> { nextPollAt = now + r.intervalSec * 1000L; JSONObject().put("state", "pending").put("expiresAt", challenge.expiresAtMs) }
+                is PairingPoll.Approved -> {
+                    pairing = null
+                    // Show the profile that was granted, as the server sees it.
+                    val me = runCatching { api.call("GET", "/api/auth/me").json }.getOrNull()
+                    val name = (me?.get("profile") as? JsonObject)?.get("name")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                        ?: r.session.profileName
+                    sync.clear()
+                    saveProfile(p.copy(profileId = r.session.key.profileId, profileName = name))
+                    JSONObject().put("state", "approved").put("profile", name ?: JSONObject.NULL)
+                }
+            }
+        } catch (e: RateLimitedException) {
+            nextPollAt = now + e.retryAfterSec * 1000L
+            JSONObject().put("state", "pending").put("expiresAt", challenge.expiresAtMs)
+        } catch (e: PairingEndedException) {
+            pairing = null; JSONObject().put("state", "expired")
+        } catch (e: IOException) {
+            nextPollAt = now + 5_000; JSONObject().put("state", "pending").put("offline", true).put("expiresAt", challenge.expiresAtMs)
+        }
+    }
+
+    fun cancelPairing() { pairing = null }
+
+    /** Signs out: revokes this device's session on the server (best effort) and forgets the local tokens and sync state. */
+    @Synchronized fun signOut() {
+        runCatching { if (signedIn) { connect(); api.logout() } }
+        profile?.let { p -> p.profileId?.let { tokens.clear(SessionKey(p.instanceId, it)) } }
+        api.key = null
+        sync.clear()
+        profile?.let { saveProfile(it.copy(profileId = null, profileName = null)) }
+    }
+
+    /** Forgets the server entirely. */
+    @Synchronized fun forgetServer() { signOut(); saveProfile(null); lastProbes = emptyList() }
+
+    fun status(): JSONObject {
+        val p = profile
+        val s = sync.status()
+        return JSONObject().put("configured", p != null).put("signedIn", signedIn)
+            .put("server", p?.name ?: JSONObject.NULL).put("instanceId", p?.instanceId ?: JSONObject.NULL)
+            .put("profile", p?.profileName ?: JSONObject.NULL)
+            // Addresses can hold an ingress capability token: only their kind and host are shown.
+            .put("addresses", JSONArray(p?.baseUrls.orEmpty().map { url ->
+                val probe = lastProbes.firstOrNull { it.baseUrl == url.trimEnd('/') }
+                JSONObject().put("id", url.hashCode().toString(16)).put("label", describe(url)).put("current", url == api.baseUrl && p?.lastGood == url)
+                    .put("state", when { probe == null -> "untested"; probe.ok -> "ok"; else -> probe.error ?: "failed" })
+            }))
+            .put("pendingChanges", s.pending).put("lastError", s.lastError ?: JSONObject.NULL)
+            .put("skippedTitles", s.skippedNoImdb).put("lastSync", if (s.lastPullMs > 0) s.lastPullMs else JSONObject.NULL)
+            .put("pairing", pairing?.first?.let(::pairingJson) ?: JSONObject.NULL)
+    }
+
+    /** Removes the address whose [status] id matches (so the UI never holds the full ingress URL). */
+    fun removeAddressById(id: String): JSONObject =
+        profile?.baseUrls?.firstOrNull { it.hashCode().toString(16) == id }?.let(::removeAddress) ?: status()
+
+    /** Diagnostics for support: no tokens, no full addresses. */
+    fun diagnostics(): JSONObject = status().apply { remove("pairing") }
+        .put("probes", JSONArray(lastProbes.map { JSONObject().put("address", describe(it.baseUrl)).put("ok", it.ok).put("error", it.error ?: JSONObject.NULL) }))
+
+    // ---------------------------------------------------------------- library (the old datastore calls)
+
+    /** The library as Stremio-shaped libraryItems. */
+    fun libraryItems(): JSONArray {
+        if (!signedIn) throw ApiError(400, "Pair this player with your Nemesis Server first.")
+        try {
+            connect()
+            val items = sync.pull()
+            return JSONArray(items.joinToString(",", "[", "]") { it.toString() })
+        } catch (e: SessionDeadException) {
+            signOutLocally()
+            throw ApiError(401, "Your server session ended. Pair this player again.")
+        } catch (e: NemesisException) {
+            throw ApiError(502, e.message ?: "The server could not be read.")
+        } catch (e: IOException) {
+            throw ApiError(503, "Your Nemesis Server is not reachable.")
+        }
+    }
+
+    /** Sends changed libraryItems. Network failures are queued and replayed later; never throws for them. */
+    fun putLibraryItems(items: List<JSONObject>) {
+        if (!signedIn || items.isEmpty()) return
+        runCatching { connect() }
+        sync.push(items.map { Json.parseToJsonElement(it.toString()) as JsonObject })
+    }
+
+    /** Sends queued changes (on app start, foreground and network return). */
+    fun flushSoon() { if (signedIn) Thread { runCatching { connect(); sync.flush() } }.apply { name = "nemesis-flush" }.start() }
+
+    private fun signOutLocally() {
+        profile?.let { p -> p.profileId?.let { tokens.clear(SessionKey(p.instanceId, it)) } }
+        api.key = null
+        profile?.let { saveProfile(it.copy(profileId = null, profileName = null)) }
+    }
+
+    // ---------------------------------------------------------------- ports
+
+    /** Ordered episode ids from Cinemeta's batch call (100 per request), with the per-title meta as fallback. */
+    private fun videoIds(ids: List<String>): Map<String, List<String>> {
+        val out = HashMap<String, List<String>>()
+        val missing = ids.filter { id -> client.cachedOrNull<List<String>>("video-ids:$id")?.also { out[id] = it } == null }
+        for (chunk in missing.chunked(100)) runCatching {
+            val j = client.getJson("https://v3-cinemeta.strem.io/catalog/series/video-ids/imdbIds=${chunk.joinToString(",")}.json", 20_000)
+            val arr = j.optJSONArray("metasDetailed") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                val v = m.optJSONArray("videos") ?: continue
+                val list = (0 until v.length()).mapNotNull { k -> v.opt(k).let { e -> (e as? JSONObject)?.str("id") ?: (e as? String) } }
+                if (list.isNotEmpty()) { out[m.optString("id")] = list; client.cached("video-ids:${m.optString("id")}", 6 * 3_600_000L) { list } }
+            }
+        }
+        for (id in ids.filter { it !in out }.take(40)) runCatching {
+            val videos = client.meta("series", id)?.optJSONArray("videos") ?: return@runCatching
+            val list = (0 until videos.length()).mapNotNull { videos.optJSONObject(it)?.str("id") }
+            if (list.isNotEmpty()) out[id] = list
+        }
+        return out
+    }
+
+    private fun titleMeta(type: String, imdbId: String): TitleMeta? = client.meta(type, imdbId)?.let { TitleMeta(it.optString("name").ifBlank { imdbId }, it.str("poster")) }
+
+    private fun deviceName(): String = runCatching {
+        android.provider.Settings.Global.getString(context.contentResolver, "device_name")
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
+
+    private fun platform(): String {
+        val ui = context.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+        return if (ui?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) "androidtv" else "android"
+    }
+
+    companion object {
+        fun normalize(raw: String): String {
+            var u = raw.trim().trimEnd('/')
+            if (u.isEmpty()) throw ApiError(400, "Enter the server address.")
+            if (!u.contains("://")) u = if (EndpointSelector.isPrivate("http://$u")) "http://$u" else "https://$u"
+            if (!u.startsWith("http://") && !u.startsWith("https://")) throw ApiError(400, "Enter an http or https address.")
+            val uri = runCatching { java.net.URI(u) }.getOrNull() ?: throw ApiError(400, "This address is not valid.")
+            if (uri.host.isNullOrBlank()) throw ApiError(400, "This address is not valid.")
+            if (u.startsWith("http://") && !EndpointSelector.isPrivate(u)) throw ApiError(400, "Use https for addresses outside your home network.")
+            // A LAN address without a port is the add-on's direct port.
+            if (u.startsWith("http://") && uri.port < 0 && (uri.path.isNullOrEmpty() || uri.path == "/")) u = "$u:8787"
+            return u
+        }
+
+        /** "Home network · 192.168.1.5" or "Home Assistant Cloud · …nabu.casa"; never the ingress token. */
+        fun describe(url: String): String {
+            val host = runCatching { java.net.URI(url).host }.getOrNull() ?: "unknown"
+            return when {
+                host.endsWith("ui.nabu.casa") -> "Home Assistant Cloud"
+                EndpointSelector.isPrivate(url) -> "Home network · $host"
+                else -> "Internet · $host"
+            }
+        }
+    }
+}

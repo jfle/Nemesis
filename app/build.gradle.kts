@@ -25,6 +25,7 @@ android {
     packaging { jniLibs { pickFirsts += "**/libc++_shared.so" } }
 }
 dependencies {
+    implementation(project(":nemesis-core"))
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.appcompat:appcompat:1.7.1")

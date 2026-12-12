@@ -41,6 +41,10 @@ class AddonClient(private val cfg: Config) {
         return v
     }
 
+    @Suppress("UNCHECKED_CAST")
+    fun <T> cachedOrNull(key: String, ttlMs: Long = Long.MAX_VALUE): T? =
+        cache[key]?.takeIf { System.currentTimeMillis() - it.at < ttlMs }?.value as? T
+
     fun invalidate(key: String) { cache.remove(key) }
     fun invalidateAll() { cache.clear() }
 
