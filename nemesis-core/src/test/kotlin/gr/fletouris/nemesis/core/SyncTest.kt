@@ -20,7 +20,7 @@ class TranslationTest {
             obj("""{"mediaType":"movie","tmdbId":"603","season":null,"episode":null,"watched":true,"inProgress":false,"plays":2,"durationSeconds":8160,"lastWatchedAt":"2024-02-01T00:00:00Z"}"""),
             obj("""{"mediaType":"movie","tmdbId":"tt3","watched":false,"inProgress":true,"playheadSeconds":600,"durationSeconds":6000,"lastWatchedAt":"2024-03-01T00:00:00Z"}"""),
         )
-        val r = StremioTranslation.translate(items, history, emptyList(), { null })
+        val r = LibraryItemTranslation.translate(items, history, emptyList(), { null })
         val matrix = r.items.first { it.str("_id") == "tt1" }
         assertEquals("The Matrix", matrix.str("name")); assertEquals("136 min", matrix.str("runtime"))
         assertEquals(1, st(matrix).int("flaggedWatched")); assertEquals(2, st(matrix).int("timesWatched"))
@@ -38,7 +38,7 @@ class TranslationTest {
             obj("""{"mediaType":"series","tmdbId":"1399","season":2,"episode":1,"watched":true,"lastWatchedAt":"2024-01-03T00:00:00Z"}"""),
             obj("""{"mediaType":"series","tmdbId":"1399","season":1,"episode":3,"watched":false,"inProgress":true,"playheadSeconds":120,"durationSeconds":3000,"lastWatchedAt":"2024-01-02T00:00:00Z"}"""),
         )
-        val r = StremioTranslation.translate(items, history, emptyList(), { if (it == "tt2") eps else null })
+        val r = LibraryItemTranslation.translate(items, history, emptyList(), { if (it == "tt2") eps else null })
         val show = r.items.single()
         assertEquals(setOf("tt2:1:1", "tt2:2:1"), WatchedField.decode(st(show).str("watched")!!, eps))
         assertEquals("tt2:2:1", st(show).str("video_id")); assertEquals(2, st(show).int("timesWatched"))
@@ -46,14 +46,14 @@ class TranslationTest {
     }
 
     @Test fun pureTmdbItemsAreSkippedAndCounted() {
-        val r = StremioTranslation.translate(listOf(obj("""{"id":"x","mediaType":"movie","tmdbId":"42","title":"No IMDb","state":{}}""")),
+        val r = LibraryItemTranslation.translate(listOf(obj("""{"id":"x","mediaType":"movie","tmdbId":"42","title":"No IMDb","state":{}}""")),
             emptyList(), emptyList(), { null })
         assertTrue(r.items.isEmpty()); assertEquals(1, r.skippedNoImdb)
     }
 
     @Test fun continueWatchingOutsideLibraryBecomesTemp() {
         val cw = listOf(obj("""{"mediaType":"movie","tmdbId":"tt9","watched":false,"inProgress":true,"playheadSeconds":300,"durationSeconds":3000,"lastWatchedAt":"2024-05-01T00:00:00Z"}"""))
-        val r = StremioTranslation.translate(emptyList(), cw, cw, { null }, meta = { _, _ -> TitleMeta("Nine", "https://p/9.jpg") })
+        val r = LibraryItemTranslation.translate(emptyList(), cw, cw, { null }, meta = { _, _ -> TitleMeta("Nine", "https://p/9.jpg") })
         val item = r.items.single()
         assertTrue(item.bool("temp")); assertTrue(item.bool("removed")); assertEquals("Nine", item.str("name"))
         assertEquals(300_000L, st(item).long("timeOffset")); assertNull(r.index["tt9"]!!.itemId)
@@ -208,7 +208,7 @@ class EndpointTest {
     }
 }
 
-/** PLAYER_MIGRATION.md §5.0 and §10: the player's IMDb ids and the server's ids are different namespaces. */
+/** the player's IMDb ids and the server's ids are different namespaces. */
 class IdentityTest {
     private val key = SessionKey("inst", "p1")
 

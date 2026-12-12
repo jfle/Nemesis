@@ -6,7 +6,7 @@ import java.util.zip.Deflater
 import java.util.zip.Inflater
 
 /**
- * Stremio-style watched bit-field: `{anchorVideoId}:{anchorLength}:{base64(zlib(bytes))}`, bits LSB-first,
+ * Watched bit-field: `{anchorVideoId}:{anchorLength}:{base64(zlib(bytes))}`, bits LSB-first,
  * indexed over the series' ordered video list. Ids look like `tt123:season:episode`; the anchor id itself
  * may contain colons, so the field is parsed from the right.
  */

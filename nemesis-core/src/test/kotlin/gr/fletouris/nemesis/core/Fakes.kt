@@ -19,4 +19,4 @@ fun ok(body: String, status: Int = 200, headers: Map<String, String> = emptyMap(
 fun err(status: Int, code: String, detail: String? = null, headers: Map<String, String> = emptyMap()) = HttpResponse(status, headers,
     """{"error":{"code":"$code","message":"m"${if (detail != null) ""","details":{"code":"$detail"}""" else ""}},"requestId":"r"}""")
 fun login(access: String, refresh: String, profile: String = "p1", ttl: Int = 900) =
-    """{"accessToken":"$access","refreshToken":"$refresh","tokenType":"Bearer","expiresIn":$ttl,"refreshExpiresIn":15552000,"profile":{"id":"$profile","name":"Ioannis"}}"""
+    """{"accessToken":"$access","refreshToken":"$refresh","tokenType":"Bearer","expiresIn":$ttl,"refreshExpiresIn":15552000,"profile":{"id":"$profile","name":"Living room"}}"""

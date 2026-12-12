@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <files-path name="private_downloads" path="StremiOffline/"/>
-    <external-files-path name="device_downloads" path="StremiOffline/"/>
-    <external-path name="shared_downloads" path="StremiOffline/"/>
+    <files-path name="private_downloads" path="Nemesis/"/>
+    <external-files-path name="device_downloads" path="Nemesis/"/>
+    <external-path name="shared_downloads" path="Nemesis/"/>
     <cache-path name="online_subtitles" path="online-subtitles/"/>
     <cache-path name="app_updates" path="updates/"/>
 </paths>

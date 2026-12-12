@@ -34,6 +34,7 @@ Most media apps stop working when the internet does, and treat subtitles as an a
 - **Picture tuned to the screen in front of you.** "Best for this device" reads the display and the hardware decoders, so a 1080p tablet doesn't download 4K it can't show and a 4K TV gets the best it can play.
 - **Set it up from your phone.** Scan a QR code on the TV and use every settings screen with a real keyboard. No more typing API keys with a remote.
 - **Part of your smart home.** Native Home Assistant sensors and events let you dim the lights when a film starts, pause from an automation, or see what's on every TV (see [Home Assistant](#home-assistant)).
+- **Your library on your own server.** Pair with [Nemesis Server](https://github.com/jfle/Nemesis-Server), a free Home Assistant add-on, and every TV and tablet shares one library, watch history and resume point per profile. No cloud account, and nothing leaves your home unless you turn on remote access.
 - **One app for the living room.** My Apps puts your other Android apps on the Nemesis menu, with PIN-protected hidden apps, and Config Master backs up and syncs settings across every Nemesis device in the house.
 
 ## Screenshots
@@ -58,7 +59,8 @@ Most media apps stop working when the internet does, and treat subtitles as an a
 - **NemeStreams**, the built-in aggregator: add your stream providers once; Nemesis queries them together, removes duplicates and ranks the results for your device, audio language and subtitles.
 - **NeMetaData** catalogues: TMDB charts, regional streaming-service catalogues, localized titles and artwork, a **complete mini-series** row (finished, single-season shows), and an episode **calendar**.
 - **Three players:** Media3 (ExoPlayer), VLC and mpv, with resume, a **Next episode** countdown and per-title subtitle choices.
-- **Library account sync:** continue watching, watched marks and progress sync both ways, so every device knows where you stopped.
+- **Nemesis Server sync:** library, continue watching, watched episodes, resume points, watchlist, favorites and ratings sync through your own server, even after time offline (changes wait and are sent in order). Pair by scanning a QR code; at home the player uses the home address and away it switches to your remote address on its own.
+- **Profiles, calendar and alerts:** each person has their own profile; a release calendar and a new-episode bell show what's coming for the series you follow.
 - **Google TV integration:** a Watch Next row on the home screen, voice search from the remote, and optional start-at-boot or screen pinning for a dedicated TV.
 
 ### Download
@@ -71,13 +73,14 @@ Most media apps stop working when the internet does, and treat subtitles as an a
 ### Local files and libraries
 - **Play your own videos** from internal storage, USB drives, SD cards and **SMB network shares** (Windows PCs, NAS boxes), in any of the three players.
 - **Local libraries:** add a folder as a library of films, series or both. Nemesis scans it, recognises titles from file and folder names (`The.Matrix.1999.1080p.mkv`, `Show S01E02`, `Show/Season 1/02.mkv`), and shows them with posters, a Continue watching row and a Movies / Series grid.
-- **Same experience as streams:** online subtitles in your language, watch progress synced to your library account, and the full title page with cast and details.
+- **Same experience as streams:** online subtitles in your language, watch progress synced to your Nemesis Server, and the full title page with cast and details.
 - **Fix a match** by searching for the right title, and **browse folders** to play any file, matched or not.
 
 ### Subtitles
 - **Native subtitles first** from OpenSubtitles, matched to your exact release (group, source, edition, frame rate).
 - **Audio-based sync** after every download: the whole audio track is analysed and every subtitle is aligned to the speech. Badges show the result: *Verified in sync*, *Auto-synced −2.5 s*, *Frame rate fixed 25→24 fps*.
-- **AI translation fallback** with up to 10 ordered providers, plus a translation history.
+- **Any language in, your language out:** when nobody made a subtitle in your language, the best one in any other language is translated (same release first, then matching frame rate, then your preferred languages) with up to 10 ordered AI providers, plus a translation history.
+- **Subtitle appearance** with live preview: size, colour, background and outline, for every player.
 - **Fine control while watching:** switch between versions and nudge timing by ±0.5 s; both are remembered per title.
 
 ### Control
@@ -101,31 +104,31 @@ Nemesis Player reports what every screen in the house is doing, and Home Assista
 | `sensor.<device>_last_remote_or_touch_activity` | When the remote or touchscreen was last used |
 | `image.<device>_current_media_poster` | The current poster, as an image entity (with MQTT discovery) |
 
-**Events** for automations: `stremioffline_playback` (play, pause, stop), `stremioffline_media` and `stremioffline_activity`. For example: dim the living-room lights when playback starts and bring them back on pause.
+**Events** for automations: `nemesis_playback` (play, pause, stop), `nemesis_media` and `nemesis_activity`. For example: dim the living-room lights when playback starts and bring them back on pause.
 
-**Control from Home Assistant:** Play, Pause and Stop through the Android TV integration, open a title directly with `stremioffline://play/movie/<imdb-id>` or `stremioffline://play/series/<imdb-id>:<season>:<episode>`, or open the My Apps page.
+**Control from Home Assistant:** Play, Pause and Stop through the Android TV integration, open a title directly with `nemesis://play/movie/<imdb-id>` or `nemesis://play/series/<imdb-id>:<season>:<episode>`, or open the My Apps page.
 
-Sensors are tied to the device name, not its IP address, so they survive DHCP changes. With an MQTT broker, Nemesis also registers itself through MQTT discovery. Details: [docs/INSTALL.md › Home Assistant](docs/INSTALL.md#7-home-assistant-optional).
-
-> The event names and the `stremioffline://` links keep the app's original internal name so that existing automations keep working.
+Sensors are tied to the device name, not its IP address, so they survive DHCP changes. With an MQTT broker, Nemesis also registers itself through MQTT discovery. Details: [INSTALL.md › Home Assistant](INSTALL.md#8-home-assistant-sensors-and-control-optional).
 
 ## Get started
 
-1. **Download** the latest `NemesisPlayer-x.y.z.apk` from [Releases](https://github.com/jfle/Nemesis/releases/latest).
-2. **Install** it on your TV box or tablet (Android 10 or later).
-3. **Open Settings › General › Set up from phone or computer**, scan the QR code and add your stream providers, TMDB key and subtitle settings from your phone.
+1. **Install Nemesis Server** on Home Assistant: add `https://github.com/jfle/Nemesis-Server` in the Add-on Store and install it ([guide](https://github.com/jfle/Nemesis-Server/blob/main/INSTALL.md)).
+2. **Download** `NemesisPlayer-x.y.z.apk` from [Releases](https://github.com/jfle/Nemesis/releases/latest) and install it on your TV box or tablet.
+3. **Pair:** open **Settings › Nemesis Server & NemeStreams**, enter your Home Assistant machine's address and scan the QR code with your phone.
+4. **Add your stream providers** from your phone with **Settings › General › Set up from phone or computer**.
 
-Full step-by-step instructions, including installing on a TV box without a browser: **[docs/INSTALL.md](docs/INSTALL.md)**.
+Full step-by-step instructions, including installing on a TV box without a browser: **[INSTALL.md](INSTALL.md)**.
 
 ## Requirements
 
 - Android 10 or later on an ARM device (arm64-v8a or armeabi-v7a): Android TV / Google TV boxes and sticks, Android tablets and phones.
+- [Nemesis Server](https://github.com/jfle/Nemesis-Server) 1.2.4 or later for library and watch-history sync (a Home Assistant add-on). Without it, downloads, local files and streaming still work.
 - Something to watch: your own stream providers (manifest links), your own video files, or both. Nemesis Player does not include, host or provide any content.
-- Optional: a TMDB API key (catalogues and mini-series), an AI provider key (subtitle translation), a library account (watch-history sync), Home Assistant (smart-home integration).
+- Optional: a TMDB API key (catalogues and mini-series), an AI provider key (subtitle translation), Home Assistant sensors (smart-home automations).
 
 ## What's new
 
-**5.5 adds Categories to Discover and the Library** — built-in Reality, Speed, Restoration and more, plus your own categories with keyword-filled or hand-picked titles. See [CHANGELOG.md](CHANGELOG.md) for every version.
+**6.1 is the first public release.** It installs as its own app (`gr.fletouris.nemesis`), picks your language and country on first start, and comes with this guide. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Legal
 

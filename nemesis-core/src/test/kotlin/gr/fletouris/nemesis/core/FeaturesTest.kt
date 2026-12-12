@@ -135,7 +135,7 @@ class FeaturesTest {
     }
 }
 
-/** Optional TMDB enrichment through the server's metadata (PLAYER_MIGRATION.md section 6). */
+/** Optional TMDB enrichment through the server's metadata. */
 class EnrichmentTest {
     private val key = SessionKey("inst", "p1")
 

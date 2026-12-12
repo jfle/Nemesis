@@ -47,7 +47,7 @@ data class ServerProfile(
 }
 
 /**
- * Picks the base URL to use (PLAYER_MIGRATION.md 3.3): candidates are probed at the same time with short timeouts;
+ * Picks the base URL to use: candidates are probed at the same time with short timeouts;
  * the first in priority order (last good, LAN, cloud, manual) that answers `/health` and reports the expected
  * instance wins. Never keyed by URL: [expectedInstance] null accepts any instance (first setup).
  */
@@ -118,7 +118,7 @@ class EndpointSelector(private val http: HttpTransport, private val timeoutMs: I
 }
 
 /**
- * Library sync against a paired server: the read path builds Stremio-shaped items, the write path diffs changed
+ * Library sync against a paired server: the read path builds the player's library items, the write path diffs changed
  * documents against the last synced snapshot and runs the resulting calls through an ordered, persistent outbox.
  * A document's snapshot only advances after every call for it succeeded.
  */
@@ -156,8 +156,8 @@ class NemesisSync(
         // Let a new device display saved titles before the history pages, episode
         // lists and optional metadata fetches. Never persist this partial view.
         if (onLibrary != null) {
-            val preview = StremioTranslation.translate(items, emptyList(), emptyList(), { null },
-                { type, id -> if (StremioTranslation.isImdb(id)) id else cachedImdb("$type:$id")?.getOrNull() })
+            val preview = LibraryItemTranslation.translate(items, emptyList(), emptyList(), { null },
+                { type, id -> if (LibraryItemTranslation.isImdb(id)) id else cachedImdb("$type:$id")?.getOrNull() })
             onLibrary(preview.items)
         }
         val history = paged("/api/history", emptyMap())
@@ -168,18 +168,18 @@ class NemesisSync(
         // (cached; at most MAX_LOOKUPS_PER_PULL new lookups per pull, the rest follow on later pulls).
         var lookups = 0
         fun lookup(type: String, tmdb: String): String? {
-            val cached = StremioTranslation.isImdb(tmdb) || cachedImdb("$type:$tmdb") != null
+            val cached = LibraryItemTranslation.isImdb(tmdb) || cachedImdb("$type:$tmdb") != null
             if (!cached) { if (!metadataConfigured || lookups >= MAX_LOOKUPS_PER_PULL) return null; lookups++ }
             return resolveImdb(type, tmdb)
         }
-        fun itemImdb(item: JsonObject) = StremioTranslation.imdbOf(item)
+        fun itemImdb(item: JsonObject) = LibraryItemTranslation.imdbOf(item)
             ?: item.str("mediaType")?.let { t -> item.str("tmdbId")?.let { lookup(t, it) } }
         val seriesImdb = (items.filter { it.str("mediaType") == "series" }.mapNotNull(::itemImdb) +
             cw.filter { it.str("mediaType") == "series" }.mapNotNull { e -> e.str("tmdbId")?.let { lookup("series", it) } })
             .distinct()
         val videoIds = runCatching { videos.videoIds(seriesImdb) }.onFailure { log("episode lists unavailable: ${it.javaClass.simpleName}") }
             .getOrDefault(emptyMap()).mapValues { WatchedField.order(it.value) }
-        val result = StremioTranslation.translate(items, history, cw, { videoIds[it] }, ::lookup) { t, id -> runCatching { meta.meta(t, id) }.getOrNull() }
+        val result = LibraryItemTranslation.translate(items, history, cw, { videoIds[it] }, ::lookup) { t, id -> runCatching { meta.meta(t, id) }.getOrNull() }
         // Every history target the server knows also maps imdbId -> server id, so a write for a watched title that
         // is neither in the library nor in Continue watching still lands on the server's existing target.
         val historyIndex = LinkedHashMap<String, ItemRef>()
@@ -288,14 +288,14 @@ class NemesisSync(
     private fun cachedImdb(key: String): Result<String?>? = synchronized(lock) {
         val v = imdbCache[key] ?: return null
         when {
-            StremioTranslation.isImdb(v) -> Result.success(v)
+            LibraryItemTranslation.isImdb(v) -> Result.success(v)
             v.startsWith(MISS) && clock.nowMs() - (v.removePrefix(MISS).toLongOrNull() ?: 0L) < MISS_TTL_MS -> Result.success(null)
             else -> { imdbCache.remove(key); null }
         }
     }
 
     private fun resolveImdb(type: String, tmdbId: String): String? {
-        if (StremioTranslation.isImdb(tmdbId)) return tmdbId
+        if (LibraryItemTranslation.isImdb(tmdbId)) return tmdbId
         val key = "$type:$tmdbId"
         cachedImdb(key)?.let { return it.getOrNull() }
         if (!metadataConfigured) return null
@@ -304,7 +304,7 @@ class NemesisSync(
             val ext = details?.get("externalIds") as? JsonObject
             // The server passes TMDB's external ids through: "imdb_id"; newer servers also send "imdb".
             listOfNotNull(ext?.str("imdb"), ext?.str("imdb_id"), details?.str("imdbId"), details?.str("imdb_id"))
-                .firstOrNull(StremioTranslation::isImdb)
+                .firstOrNull(LibraryItemTranslation::isImdb)
         }
         // A miss (no IMDb id, or 404) is retried after a day; any other failure (offline, 5xx, 429) is not cached.
         if (found.isFailure && (found.exceptionOrNull() as? NemesisException)?.status != 404) return null

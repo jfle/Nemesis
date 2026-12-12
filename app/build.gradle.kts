@@ -1,22 +1,44 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// Release signing. Every published APK must be signed with the same key, or Android refuses to update an
+// installed copy. The key never lives in this repository: point keystore.properties (git-ignored, next to this
+// project's settings.gradle.kts) or NEMESIS_KEYSTORE_* environment variables at it. See docs/DEVELOPMENT.md.
+val signingProps = Properties().apply {
+    rootProject.file("keystore.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
+fun signingValue(prop: String, env: String): String? =
+    (signingProps.getProperty(prop) ?: System.getenv(env))?.takeIf { it.isNotBlank() }
+val releaseStoreFile = signingValue("storeFile", "NEMESIS_KEYSTORE_FILE")
 android {
-    namespace = "gr.fletouris.stremioffline"
+    namespace = "gr.fletouris.nemesis"
     compileSdk = 36
     defaultConfig {
-        applicationId = "gr.fletouris.stremioffline"
+        applicationId = "gr.fletouris.nemesis"
         minSdk = 29
         targetSdk = 36
         versionCode = providers.gradleProperty("nemesisVersionCode").get().toInt()
         versionName = providers.gradleProperty("nemesisVersionName").get()
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+    signingConfigs {
+        if (releaseStoreFile != null) create("release") {
+            storeFile = rootProject.file(releaseStoreFile)
+            storePassword = signingValue("storePassword", "NEMESIS_KEYSTORE_PASSWORD")
+            keyAlias = signingValue("keyAlias", "NEMESIS_KEY_ALIAS")
+            keyPassword = signingValue("keyPassword", "NEMESIS_KEY_PASSWORD")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            // Without a configured key the release build is left unsigned rather than signed with this
+            // machine's debug key, which differs between computers and would break updates.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

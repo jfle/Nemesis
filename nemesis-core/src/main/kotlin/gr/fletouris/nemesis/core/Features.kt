@@ -4,7 +4,7 @@ import kotlinx.serialization.json.*
 import java.io.IOException
 
 /**
- * Owned-data features beyond the library (PLAYER_MIGRATION.md section 6): ratings, favorites, the Watchlist and
+ * Owned-data features beyond the library: ratings, favorites, the Watchlist and
  * new-episode notifications. Every call uses the server's id for the title (mapped from the player's IMDb id).
  */
 class NemesisFeatures(private val client: NemesisClient, private val sync: NemesisSync) {

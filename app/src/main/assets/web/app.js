@@ -12,7 +12,7 @@ const vttUrl = (rel) => `/vtt/${rel.split('/').map(encodeURIComponent).join('/')
 const LANGS = { ell: 'Ελληνικά', eng: 'English' };
 
 async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-StremiOffline': '1' }, body: JSON.stringify(body) });
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Nemesis': '1' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
@@ -251,7 +251,7 @@ function drawDownloads() {
   }
 
   if (!library.length && !active.length) {
-    html += `<div class="empty"><div class="big">${ICON.down}</div><h2>Movies and series you download appear here.</h2><p class="muted">Download with Greek subtitles and watch without internet.</p><a class="btn white" style="margin:20px auto 0;max-width:280px" href="#/search">Find something to download</a></div>`;
+    html += `<div class="empty"><div class="big">${ICON.down}</div><h2>Movies and series you download appear here.</h2><p class="muted">Download with subtitles in your language and watch without internet.</p><a class="btn white" style="margin:20px auto 0;max-width:280px" href="#/search">Find something to download</a></div>`;
   } else if (library.length) {
     html += `<h2 class="section-title">On this device</h2>`;
     for (const t of library) {
@@ -642,7 +642,7 @@ async function playOnline(type, id, pick = false) {
 // Two strips, one job each: the first picks what to browse (movies or series, then a catalog), the second narrows it
 // (genre, year, rating, sort, instant only). Every control is a plain button in a horizontal strip, so the remote moves
 // left/right through a strip and up/down between strips without opening anything; a filter opens a short list in the
-// sheet. Only the filters the chosen catalog supports are shown, as in Stremio's Discover.
+// sheet. Only the filters the chosen catalog supports are shown.
 // Instant: titles are checked against your stream providers for a link cached by your debrid service. Niche catalogs
 // (Greek, factual TV) show only instant titles by default; elsewhere the posters are marked.
 const DISCOVER = { type: 'movie', catalog: 'top', filter: '', genre: '', years: '', minRating: '', sort: '', instant: null };
@@ -983,7 +983,7 @@ function openTitlePage(m) {
   location.hash = `#/title/${m.type}/${m.id}`;
 }
 
-// Leaving the player lands on the movie's or series' details page, as in Stremio, not on the page playback was
+// Leaving the player lands on the movie's or series' details page, not on the page playback was
 // started from (Home, Discover, Search, Library, Downloads). The page opens behind the player as it starts, so Back
 // from the details page still returns to where you were. On TV boxes that close the app while the player runs,
 // MainActivity reopens the same page.
@@ -2001,7 +2001,7 @@ route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
 
   function showPlayErr(msg) {
     if ($('.perr')) return;
-    P.insertAdjacentHTML('beforeend', `<div class="perr"><h2>Can't play here</h2><p class="muted">${esc(msg)}<br>VLC plays every format and loads the Greek subtitles.</p>
+    P.insertAdjacentHTML('beforeend', `<div class="perr"><h2>Can't play here</h2><p class="muted">${esc(msg)}<br>VLC plays every format and loads your subtitles.</p>
       <a class="btn white" href="${vlcIntent(item)}">${ICON.vlc} Open in VLC</a>
       <a class="btn grey" href="https://play.google.com/store/apps/details?id=org.videolan.vlc">Get VLC (free)</a>
       <button class="linkbtn" id="perrback">Back</button></div>`);
@@ -2286,7 +2286,7 @@ let settingsTab = 'general';
 /** "Translate from": the translation source languages in order, each movable and removable. */
 function sourceRows(s) {
   const names = s.translationLanguages || {};
-  const sources = (s.subtitleSources || []).filter(code => code !== (s.translationLanguage || 'ell'));
+  const sources = (s.subtitleSources || []).filter(code => code !== (s.translationLanguage || s.subtitleLanguage || 'eng'));
   if (!sources.length) return ['<div class="r"><span class="grow"><b>No preferred languages</b><small>Any available language is translated, best match first.</small></span></div>'];
   const ordinal = ['Tried first', 'Tried second', 'Tried third'];
   return sources.map((code, i) => `<div class="r source-row"><span class="grow"><b>${i + 1}. <span>${esc(names[code] || code)}</span></b><small>${ordinal[i] || `Tried ${i + 1}th`}</small></span>
@@ -2334,8 +2334,9 @@ function drawSettings() {
   else if (settingsTab === 'subtitles') body = [
     group(t('SETTINGS_SECTION_SUBTITLES'), [
       sel('translationLanguage', 'Subtitle language', 'The language subtitles are shown in. Separate from the interface language.',
-        Object.entries(s.translationLanguages || { ell: 'Greek' }), s.translationLanguage || 'ell'),
+        Object.entries(s.translationLanguages || { ell: 'Greek' }), s.translationLanguage || s.subtitleLanguage || 'eng'),
       sw('autoOnlineSubs', t('SETTINGS_SUBTITLES_AUTO_SELECT'), t('SETTINGS_SUBTITLES_AUTO_DESC'), true),
+      sel('maxSubsPerLang', 'Subtitles kept per language', 'How many matching subtitles are saved with each download, so you can switch if one is off.', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']], s.maxSubsPerLang ?? 2, true),
     ]),
     group('Preferred source languages', [
       '<p class="r setting-note"><span class="grow"><small>Used only when no subtitle in your subtitle language is found in the video, in your downloads or on OpenSubtitles. A subtitle made for this exact release is preferred, then one with the same frame rate, then this order, then any other language.</small></span></p>',
@@ -2394,14 +2395,15 @@ function drawSettings() {
       sel('nightStart', 'Night starts', '', Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]), s.nightStart ?? 1, true),
       sel('nightEnd', 'Night ends', '', Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]), s.nightEnd ?? 7, true),
       sel('storageLimitGb', 'Storage limit', 'Downloads wait once Nemesis Player uses this much space.', [[0, 'No limit'], [16, '16 GB'], [32, '32 GB'], [64, '64 GB'], [100, '100 GB'], [200, '200 GB'], [500, '500 GB']], s.storageLimitGb ?? 0, true),
+      sel('maxConcurrent', 'Downloads at the same time', 'More than one splits your connection between them.', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], s.maxConcurrent ?? 1, true),
     ]),
     `<section class="settings-section"><h2 class="section-title">${t('SETTINGS_DOWNLOAD_QUALITY')}</h2><div class="set">${q.map(([v, ti, d]) => `<button class="r" data-q="${v}"><span class="grow"><b>${ti}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div></section>`,
   ].join('');
   else if (settingsTab === 'integrations') body = [
     group(t('SETTINGS_NAV_INTEGRATIONS'), [sw('episodeAlerts', t('SETTINGS_NEW_EPISODES'), t('SETTINGS_NEW_EPISODES_DESC'), false)]),
     group('Home Assistant', [
-      `<div class="r"><span class="grow"><b>Home Assistant</b><small>Sends play, pause and stop events (event type stremioffline_playback) so automations can dim the lights. Control playback from Home Assistant with its Android TV integration: Play, Pause and Stop keys, and stremioffline://play/movie/tt… or stremioffline://play/series/tt…:1:2 links.</small></span></div>`,
-      `<label class="r setting-select"><span class="grow"><b>Server address</b><small>For example http://192.168.1.128:8123</small></span><input id="ha-url" type="url" autocomplete="off" aria-label="Server address" value="${esc(s.homeAssistantUrl || '')}" placeholder="http://homeassistant.local:8123"></label>`,
+      `<div class="r"><span class="grow"><b>Home Assistant</b><small>Sends play, pause and stop events (event type nemesis_playback) so automations can dim the lights. Control playback from Home Assistant with its Android TV integration: Play, Pause and Stop keys, and nemesis://play/movie/tt… or nemesis://play/series/tt…:1:2 links.</small></span></div>`,
+      `<label class="r setting-select"><span class="grow"><b>Server address</b><small>For example http://192.168.1.10:8123</small></span><input id="ha-url" type="url" autocomplete="off" aria-label="Server address" value="${esc(s.homeAssistantUrl || '')}" placeholder="http://homeassistant.local:8123"></label>`,
       `<label class="r setting-select"><span class="grow"><b>Access token</b><small>A long-lived access token from your Home Assistant profile. Stored on this device only; leave empty to remove.</small></span><input id="ha-token" type="password" autocomplete="off" aria-label="Access token" placeholder="${s.hasHomeAssistantToken ? 'Saved' : 'eyJ…'}"></label>`,
       `<label class="r setting-select"><span class="grow"><b>Device name</b><small>Shown in the events, e.g. Living Room TV</small></span><input id="ha-device" type="text" autocomplete="off" aria-label="Device name" value="${esc(s.homeAssistantDevice || '')}"></label>`,
       s.homeAssistantUrl && s.hasHomeAssistantToken ? `<button class="r setting-action" id="ha-test"><span class="grow"><b>Send a test event</b></span>${ICON.chev}</button>` : '',
@@ -2453,7 +2455,7 @@ function drawSettings() {
       requestAnimationFrame(() => { const el = $(focus); if (el && !el.disabled) navigation.focus(el); else navigation.focus($('#source-add')); });
     } catch (e) { toast(e.message); }
   };
-  const target = s.translationLanguage || 'ell';
+  const target = s.translationLanguage || s.subtitleLanguage || 'eng';
   const current = () => (s.subtitleSources || []).filter(code => code !== target);
   document.querySelectorAll('[data-source-move]').forEach((button) => {
     button.onclick = () => {
@@ -2756,7 +2758,7 @@ route(/^\/ai$/, async () => {
   const MAXP = 10; const SIGN = ['chatgpt', 'xaisignin'];
   const groups = [['Sign in with a plan (no key)', ['chatgpt', 'xaisignin']], ['API key', ['openai', 'gemini', 'xai', 'openrouter', 'deepseek', 'mistral', 'groq', 'together', 'cerebras', 'fireworks']], ['Own server', ['custom']], ['Experimental', ['anthropic']]];
   const kindOf = (id) => c.kinds.find((k) => k.id === id);
-  const modes = [['fallback', 'Automatic', 'Translate when a usable Greek track is unavailable.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
+  const modes = [['fallback', 'Automatic', 'Translate when no usable subtitle in your language is available.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
   let mode = c.mode;
   let localModelFirst = c.localModelFirst !== false;
   let gpt = null;
@@ -2769,8 +2771,8 @@ route(/^\/ai$/, async () => {
       <div class="set">${modes.map(([k, t, d]) => `<button class="r" data-mode="${k}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${mode === k ? 'on' : ''}"></span></button>`).join('')}</div>
       <div class="section-title">Local model</div>
       <label class="r"><span class="grow"><b>Try the local model first</b><small>Turn this off to use your listed providers first.</small></span><input id="local-model-first" type="checkbox" ${localModelFirst ? 'checked' : ''}></label>
-      <label class="small muted">Server address — e.g. http://192.168.1.35:1234/v1 (leave empty for none)</label>
-      <input id="lurl" class="ta" type="text" autocapitalize="none" value="${esc(c.localUrl)}" placeholder="http://192.168.1.35:1234/v1">
+      <label class="small muted">Server address — e.g. http://192.168.1.10:1234/v1 (leave empty for none)</label>
+      <input id="lurl" class="ta" type="text" autocapitalize="none" value="${esc(c.localUrl)}" placeholder="http://192.168.1.10:1234/v1">
       <label class="small muted" style="display:block;margin-top:10px">Model name</label>
       <input id="lmodel" class="ta" type="text" autocapitalize="none" value="${esc(c.localModel)}">
       <div class="row-actions"><button class="btn grey" id="ltest">Test local model</button></div>
@@ -3267,7 +3269,7 @@ async function drawRemoteSetup() {
     set.innerHTML = row(`<span class="grow"><b>Connected to ${esc(s.deviceName)}</b><small>You are changing this device's settings from your browser. Changes apply straight away.</small></span>`)
       + `<button class="r setting-action" id="remote-logout"><span class="grow"><b>Sign out this browser</b><small>You will need the code shown on the TV to connect again.</small></span>${ICON.chev}</button>`;
     $('#remote-logout').onclick = async () => {
-      await fetch('/remote/logout', { method: 'POST', headers: { 'X-StremiOffline': '1' } }).catch(() => {});
+      await fetch('/remote/logout', { method: 'POST', headers: { 'X-Nemesis': '1' } }).catch(() => {});
       location.replace('/remote/pair');
     };
     return;

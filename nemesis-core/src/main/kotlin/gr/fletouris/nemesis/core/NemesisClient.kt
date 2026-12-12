@@ -7,7 +7,7 @@ data class InstanceInfo(val name: String, val version: String, val instanceId: S
 /**
  * Authenticated Nemesis API client for one server instance and (once signed in) one profile.
  * Bearer auth, proactive refresh at 80% of the access TTL, single-flight refresh with rotation,
- * and error mapping per PLAYER_MIGRATION.md section 4.2. Never logs tokens.
+ * and error mapping per the server contract (docs/nemesis-openapi.yaml). Never logs tokens.
  */
 class NemesisClient(
     private val http: HttpTransport,

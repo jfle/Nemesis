@@ -9,7 +9,7 @@ Goal: Android first, with Windows and web players possible later without rewriti
    - Base-URL handling (path-prefix safe joins), endpoint race, `/health` and `/api` probing keyed by `instanceId`.
    - Device pairing: start, poll with `interval` and 429 back-off, single-use token handling.
    - Token lifecycle: single-flight refresh at about 80% of TTL and on 401, refresh-token rotation, error-code handling.
-   - Stremio-shaped library translation and the watched-bitfield codec (moved out of `History.kt`), so Android, Windows (JVM) and any Kotlin/JS target share one implementation.
+   - Library item translation and the watched-bitfield codec (moved out of `History.kt`), so Android, Windows (JVM) and any Kotlin/JS target share one implementation.
    - Write-path diffing, progress coalescing and the offline outbox.
 3. **Platform ports** (interfaces in core, implemented per platform):
    - `HttpTransport` (Android/Windows: OkHttp; web: `fetch`)
