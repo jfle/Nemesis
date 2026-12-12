@@ -5,3 +5,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Nemesis Player"
 include(":app")
+include(":nemesis-core")

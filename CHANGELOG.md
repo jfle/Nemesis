@@ -2,6 +2,27 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.0.3
+
+- Back from a title opened in Discover returns to the same catalog, filters, loaded posters and focused title.
+
+## 6.0.2
+
+- **Reach your server from anywhere** with a DynDNS name or a static public IP: Settings › Server now has a home network address and a remote address side by side. The player uses the home address when it answers and switches to the remote one on its own when you're away (and back again), and shows which address is in use. Remote addresses always use HTTPS.
+- **Servers with their own certificate:** if the remote address uses a self-signed certificate, the player shows its fingerprint once; after you confirm it matches the one your server shows, only that exact certificate is trusted for that address, and a changed certificate is refused. "Forget certificate" lets you confirm a new one.
+
+## 6.0.1
+
+- Titles your server knows only by their TMDB id (including watched titles outside the library) now appear: the player reads the IMDb id under the name the server actually sends (`imdb_id`), and a title it couldn't match is tried again after a day instead of never. Unmatched titles saved by 6.0.0 are looked up again on the first start.
+
+## 6.0.0
+
+- **Nemesis Server replaces the Stremio account.** Pair the player with your own Nemesis Server by scanning a QR code with your phone (nothing is typed on the TV; tablets can approve on the same device). Library, watch history, Continue watching and resume points sync through the server, also offline (changes wait and are sent once, in order). The server is reached on the home network, through Home Assistant Cloud or any address you add, whichever answers first. The old Stremio sign-in is removed from the device and never sent anywhere.
+- **Watchlist, favorites and ratings** on every title page, a **Your Watchlist** row and a **new-episodes bell** on Home, and the release calendar from the server. Changes made on another device or in the server's web console show up live.
+- **Subtitles in any language get translated.** When no subtitle exists in your language, the best available one in any language is translated (same release first, then matching frame rate, then your preferred languages). Timing checks and "a wrong subtitle is dropped, never fixed" stay.
+- **New look, TV first.** Dark cinematic design with a light theme option, ambient artwork light, redesigned subtitle menus and appearance with live preview. The menu is now an overlay, so pages use the whole screen.
+- **Remote control:** Up and Down stay inside the episodes column (and any side panel); Discover loads more titles on its own as you reach the end, keeping your place.
+
 ## 5.5.0
 
 - **Categories are part of Discover and the Library.** Movies and Series stay as media types; a new **Categories** strip sits beside them with **Reality**, **Speed**, **Restoration**, **Auctions & storage** and **Science & nature**. A title can belong to several categories: Baggage Battles is Reality and Auctions; Pimp My Ride is Reality and Speed; Restoration Garage is Reality, Speed and Restoration.

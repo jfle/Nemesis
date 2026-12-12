@@ -173,6 +173,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
 
     // Upcoming episodes from saved series, with metadata fetched in parallel.
     fun calendar(): JSONArray {
+        // The Nemesis Server's calendar (TMDB air dates, already-watched episodes left out) when it has one.
+        Core.nemesis.calendar(60)?.let { return it }
         val followed = history?.all()?.values.orEmpty().filter { !it.optBoolean("removed") && it.optString("type") == "series" }
         val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
         val since = java.time.Instant.now().minusSeconds(86_400 * 2)
@@ -373,7 +375,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
 
     fun accountLibraryPreview(): JSONArray {
         val h = history ?: return JSONArray()
-        if (cfg.accountKey == null) return JSONArray()
+        if (!Core.account.signedIn) return JSONArray()
         val items = h.snapshot().ifEmpty { h.all() }
         return JSONArray(items.values.asSequence().filter { it.optString("type") in setOf("movie", "series") }
             .filter { !it.optBoolean("removed") || h.lastWatched(it) > 0 }
@@ -381,7 +383,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     }
 
     fun accountLibrary(force: Boolean = false): JSONArray {
-        val account = cfg.accountKey ?: return JSONArray()
+        val account = Core.account.accountId ?: return JSONArray()
         val key = "account-library:${OnlinePlayback.sourceKey(account)}"
         if (force) client.invalidate(key)
         return client.cached(key, 120_000) {

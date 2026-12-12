@@ -20,6 +20,7 @@ object Core {
     lateinit var browse: Browse; private set
     lateinit var progress: Progress; private set
     lateinit var account: LibraryAccount; private set
+    lateinit var nemesis: NemesisAccount; private set
     lateinit var syncer: SubSyncer; private set
     lateinit var history: History; private set
     lateinit var intros: IntroSkip; private set
@@ -69,7 +70,9 @@ object Core {
         gpt.onReauthorized = ai.translator::chatGptReconnected
         browse = Browse(cfg, client, library, cands, dl, genres)
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
-        account = LibraryAccount(cfg, client)
+        nemesis = NemesisAccount(app, client)
+        account = LibraryAccount(nemesis)
+        nemesis.flushSoon()
         history = History(cfg, account, client, data) { progress }
         browse.history = history
         intros = IntroSkip(data, client, library)
@@ -120,7 +123,7 @@ object Core {
         val prefs = app.getSharedPreferences("library-cleanup", Context.MODE_PRIVATE)
         val local = history.purgeLocalShortPlays()
         if (local > 0) dl.notice("Ignored $local test stream${if (local == 1) "" else "s"} watched for under three minutes")
-        if (cfg.accountKey == null || prefs.getBoolean("test-streams-v1", false)) return
+        if (!account.signedIn || prefs.getBoolean("test-streams-v1", false)) return
         val removed = history.purgeShortPlays().optInt("account")
         if (removed > 0) dl.notice("Removed $removed test stream${if (removed == 1) "" else "s"} from your account history")
         prefs.edit().putBoolean("test-streams-v1", true).apply()

@@ -44,8 +44,8 @@ class Config(private val ctx: Context) {
     @Volatile var contentRules = ContentRules()
     /**
      * Subtitles: [translationLanguage] is the subtitle language (stored under its old name; Greek when unset), the only
-     * language looked for and shown. [subtitleSources] are the languages a translation may be made from, in order,
-     * used only when no subtitle in the subtitle language exists. [showSourceFallback]: show the source subtitle
+     * language looked for and shown. [subtitleSources] are the preferred languages to translate from, in order,
+     * used only when no subtitle in the subtitle language exists. Any other language is still used after them. [showSourceFallback]: show the source subtitle
      * untranslated when no translation can be made.
      */
     @Volatile var translationLanguage: String? = null
@@ -80,9 +80,9 @@ class Config(private val ctx: Context) {
     var smartDownloads = true
     var deleteWatched = false
     @Volatile var episodeAlerts = false
-    // Library account (only the auth token is kept, never the password)
-    var accountKey: String? = null; private set
-    var accountEmail: String? = null; private set
+    // The library account is the paired Nemesis Server (NemesisAccount). Its tokens live in the Keystore-sealed
+    // no-backup store and are never part of these settings, Config Master replication or backups. A Stremio
+    // auth key left by an older version is dropped when the settings are next saved.
     val sourceTimeoutMs = 45_000L   // aggregator addons search many scrapers; cold searches can take 20 s+
     val subtitleTimeoutMs = 300_000L
 
@@ -100,6 +100,9 @@ class Config(private val ctx: Context) {
     @Synchronized fun load() {
         val j = U.readJson(file) ?: return
         read(j)
+        // Cutover to Nemesis Server: a Stremio sign-in saved by an older version is never read again; rewrite the
+        // file once so the old key does not stay on disk (or reach Config Master and backups from it).
+        if (listOf("accountKey", "accountEmail", "stremioAuthKey", "stremioEmail").any(j::has)) runCatching { save() }
     }
 
     @Synchronized internal fun restoreBackup(snapshot: JSONObject) {
@@ -162,7 +165,6 @@ class Config(private val ctx: Context) {
         smartDownloads = j.optBoolean("smartDownloads", smartDownloads)
         episodeAlerts = j.optBoolean("episodeAlerts", false)
         deleteWatched = j.optBoolean("deleteWatched", deleteWatched)
-        accountKey = j.str("accountKey") ?: j.str(U.LEGACY_ACCOUNT_KEY); accountEmail = j.str("accountEmail") ?: j.str(U.LEGACY_EMAIL_KEY)
     }
 
     @Synchronized fun sharedSnapshot(): JSONObject = toJson().apply {
@@ -176,10 +178,6 @@ class Config(private val ctx: Context) {
         save()
     }
 
-    @Synchronized fun setAccount(key: String, email: String) { accountKey = key; accountEmail = email; save() }
-    @Synchronized fun clearAccount() {
-        accountKey = null; accountEmail = null; save()
-    }
 
     /** Re-evaluate the folder after the user grants storage access. */
     @Synchronized fun refreshDir() {
@@ -221,7 +219,6 @@ class Config(private val ctx: Context) {
         put("appsPinSalt", appsPinSalt ?: JSONObject.NULL); put("appsPinHash", appsPinHash ?: JSONObject.NULL)
         put("quality", quality); put("v3", true)
         put("preferCompatible", preferCompatible); put("smartDownloads", smartDownloads); put("deleteWatched", deleteWatched)
-        put("accountKey", accountKey ?: JSONObject.NULL); put("accountEmail", accountEmail ?: JSONObject.NULL)
     }
 
     /** What the UI may see (no auth token). */
@@ -230,12 +227,12 @@ class Config(private val ctx: Context) {
     private fun legacySources(values: List<String>) = sources(values).filter { it != subtitleLanguage }.ifEmpty { listOf("eng") }
 
     @Synchronized fun publicJson(): JSONObject = toJson().apply {
-        remove("accountKey"); remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
+        remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
         remove("mqttPassword"); put("hasMqttPassword", mqttPassword != null)
         remove("myApps"); remove("myAppsHidden"); remove("appsPinSalt"); remove("appsPinHash")   // only through /api/apps
         put("hasAppsPin", appsPinHash != null)
         put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null)
-        put("hasTmdbKey", tmdbKey != null); put("signedIn", accountKey != null)
+        put("hasTmdbKey", tmdbKey != null)
         put("audioOptions", JSONObject(AudioLanguages.options))
         put("audioOrder", JSONArray(AudioLanguages.allowed(audioLanguage)))
     }

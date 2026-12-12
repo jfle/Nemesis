@@ -158,8 +158,6 @@ object U {
     fun readJson(f: File): JSONObject? = runCatching { JSONObject(f.readText()) }.getOrNull()
 
     // Names used in files saved before 5.1; read once, then saved under the new names.
-    const val LEGACY_ACCOUNT_KEY = "stremioAuthKey"
-    const val LEGACY_EMAIL_KEY = "stremioEmail"
     const val LEGACY_PROGRESS_KEY = "stremioProgressSync"
     private const val LEGACY_ID_KEY = "stremioId"
 

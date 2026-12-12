@@ -106,7 +106,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             .put("settings", c.publicJson().put("quality", c.quality).put("smartDownloads", c.smartDownloads).put("deleteWatched", c.deleteWatched)
                 .put("player", c.player).put("autoOnlineSubs", c.autoOnlineSubs).put("safeAutoStreams", c.safeAutoStreams).put("seekSeconds", c.seekSeconds).put("progressiveSeek", c.progressiveSeek).put("introSkip", c.introSkip).put("episodeAlerts", c.episodeAlerts).put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
                 .put("audioOrder", JSONArray(AudioLanguages.allowed(c.audioLanguage)))
-                .put("preferCompatible", c.preferCompatible).put("deviceCaps", runCatching { DeviceProbe.describe(DeviceProbe.caps(Core.app)) }.getOrNull() ?: JSONObject.NULL).put("localModel", Core.ai.translator.localStatus() ?: JSONObject.NULL).put("hasSources", c.streamProviders.isNotEmpty()).put("signedIn", c.accountKey != null).put("accountEmail", c.accountEmail ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
+                .put("preferCompatible", c.preferCompatible).put("deviceCaps", runCatching { DeviceProbe.describe(DeviceProbe.caps(Core.app)) }.getOrNull() ?: JSONObject.NULL).put("localModel", Core.ai.translator.localStatus() ?: JSONObject.NULL).put("hasSources", c.streamProviders.isNotEmpty()).put("signedIn", Core.account.signedIn).put("accountEmail", Core.nemesis.profileName ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
     }
 
     private fun route(s: IHTTPSession): Response {
@@ -155,10 +155,20 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                         .filter { Regex("tt\\d{1,10}").matches(it) }.distinct().take(24)
                     return json(Core.browse.instantAvailability(type, ids))
                 }
+                p == "/api/server/status" -> return json(Core.nemesis.status())
+                p == "/api/server/diagnostics" -> return json(Core.nemesis.diagnostics())
+                p == "/api/server/title" -> {
+                    val type = s.parameters["type"]?.firstOrNull().orEmpty()
+                    val id = s.parameters["id"]?.firstOrNull().orEmpty()
+                    if (type !in setOf("movie", "series") || !Regex("tt\\d{1,10}").matches(id)) throw ApiError(400, "Unknown title.")
+                    return json(Core.nemesis.titleState(type, id))
+                }
+                p == "/api/server/watchlist" -> return json(JSONObject().put("items", Core.nemesis.watchlistItems()))
+                p == "/api/server/notifications" -> return json(Core.nemesis.notifications(s.parameters["unread"]?.firstOrNull() == "true"))
                 p == "/api/account-library" -> return json(JSONObject()
                     .put("items", if (s.parameters["preview"] != null) Core.browse.accountLibraryPreview()
                         else Core.browse.accountLibrary(s.parameters["refresh"] != null))
-                    .put("signedIn", Core.cfg.accountKey != null))
+                    .put("signedIn", Core.account.signedIn))
                 p == "/api/calendar" -> return json(JSONObject().put("items", Core.browse.calendar()))
                 p == "/api/continue" -> return json(JSONObject().put("items", Core.browse.continueWatching()))
                 p == "/api/apps" -> {
@@ -307,20 +317,32 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/config-replication/pull" -> return json(ConfigReplication.pull(
                 restore = b.optBoolean("restore"), download = b.optBoolean("download")))
             "/api/update/install" -> { Updater.install(); return json(Updater.status()) }
-            "/api/account/login" -> {
-                val old = Core.cfg.accountEmail
-                val result = Core.account.login(b.optString("email"), b.optString("password"))
-                if (old != Core.cfg.accountEmail) Core.history.clear()
+            // Nemesis Server: address, pairing and sign-out (replaces the Stremio account routes).
+            "/api/server/add" -> return json(Core.nemesis.addServer(b.optString("url"), b.str("trust")))
+            "/api/server/address/forget-certificate" -> return json(Core.nemesis.forgetCertificate(b.optString("id")))
+            "/api/server/address/remove" -> return json(Core.nemesis.removeAddressById(b.optString("id")))
+            "/api/server/connect" -> { runCatching { Core.nemesis.connect(force = true) }; return json(Core.nemesis.status()) }
+            "/api/server/pair/start" -> return json(Core.nemesis.startPairing())
+            "/api/server/pair/status" -> {
+                val result = Core.nemesis.pollPairing()
+                if (result.optString("state") == "approved") { Core.history.clear(); Thread { runCatching { Core.history.all(force = true) } }.start() }
                 return json(result)
             }
-            "/api/account/logout" -> { Core.account.logout(); Core.history.clear(); return json(JSONObject().put("ok", true)) }
-            "/api/account/link/start" -> return json(Core.account.startLink())
-            "/api/account/link/status" -> {
-                val old = Core.cfg.accountEmail
-                val result = Core.account.finishLink(b.optString("code"))
-                if (old != Core.cfg.accountEmail) Core.history.clear()
-                return json(result)
+            "/api/server/rate", "/api/server/favorite", "/api/server/watchlist" -> {
+                val type = b.optString("type"); val id = b.optString("id")
+                if (type !in setOf("movie", "series") || !Regex("tt\\d{1,10}").matches(id)) throw ApiError(400, "Unknown title.")
+                when (p) {
+                    "/api/server/rate" -> Core.nemesis.rate(type, id, if (b.isNull("rating")) null else b.optDouble("rating").takeIf { it in 0.5..10.0 }
+                        ?: throw ApiError(400, "Ratings go from half a star to 10."))
+                    "/api/server/favorite" -> Core.nemesis.favorite(type, id, b.optBoolean("on"))
+                    else -> Core.nemesis.watchlist(type, id, b.optBoolean("on"), b.str("title"), b.str("poster"))
+                }
+                return json(Core.nemesis.titleState(type, id))
             }
+            "/api/server/notifications/read" -> { Core.nemesis.markRead(b.str("id")); return json(Core.nemesis.notifications(false)) }
+            "/api/server/pair/cancel" -> { Core.nemesis.cancelPairing(); return json(Core.nemesis.status()) }
+            "/api/server/signout" -> { Core.nemesis.signOut(); Core.history.clear(); return json(Core.nemesis.status()) }
+            "/api/server/forget" -> { Core.nemesis.forgetServer(); Core.history.clear(); return json(Core.nemesis.status()) }
             "/api/plugins/streams/test" -> {
                 val urls = b.optJSONArray("urls") ?: JSONArray()
                 val out = JSONArray()

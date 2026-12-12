@@ -137,7 +137,7 @@ object RemoteSetup {
             .firstOrNull { it.isSiteLocalAddress }?.hostAddress
     }.getOrNull()
 
-    private fun qrSvg(text: String): String {
+    internal fun qrSvg(text: String): String {
         val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0,
             mapOf(EncodeHintType.MARGIN to 2, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M))
         val path = StringBuilder()

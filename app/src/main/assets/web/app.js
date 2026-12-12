@@ -18,6 +18,21 @@ async function api(path, body) {
   return j;
 }
 
+// 6.0: light or dark theme (a device preference, kept in this browser) and ambient light from the artwork on screen.
+const THEME_KEY = 'nemesis-theme';
+function applyTheme(choice = localStorage.getItem(THEME_KEY) || 'dark') {
+  const light = choice === 'light' || (choice === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f3f4f8' : '#07070b');
+}
+applyTheme();
+matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => applyTheme());
+function setAmbient(url) {
+  const b = document.body;
+  if (url && /^(https?:|\/)/.test(url)) { b.style.setProperty('--ambient', `url("${url.replace(/["\\\n]/g, '')}")`); b.classList.add('has-ambient'); }
+  else b.classList.remove('has-ambient');
+}
+
 const ICON = {
   info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg>',
   calendar: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-14 5h2m3 0h2m3 0h1"/></svg>',
@@ -42,6 +57,10 @@ const ICON = {
   eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   film: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
   vlc: '<svg viewBox="0 0 24 24"><path d="M12 3l7 17H5z"/><path d="M8 13h8"/></svg>',
+  heart: '<svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0112 7.4 4.3 4.3 0 0119.5 10c0 5.4-7.5 10-7.5 10z"/></svg>',
+  bookmark: '<svg viewBox="0 0 24 24"><path d="M6.5 3.5h11v17L12 16.5l-5.5 4z"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15zM10 20.5a2.2 2.2 0 004 0"/></svg>',
 };
 
 function ring(pct, state) {
@@ -139,6 +158,7 @@ const route = (re, fn) => routes.push([re, fn]);
 async function render() {
   clearInterval(pollTimer);
   CARD.clear();
+  setAmbient(null);
   const h = location.hash.replace(/^#/, '') || '/home';
   document.body.classList.toggle('playing', h.startsWith('/play/'));
   const tab = h.split('/')[1];
@@ -165,7 +185,27 @@ async function render() {
   }
   location.hash = '#/home';
 }
-window.addEventListener('hashchange', async () => {
+let discoverSnapshot = null;
+const discoverKey = 'nemesis.discover.origin';
+function backFromDetails() {
+  const saved = JSON.parse(sessionStorage.getItem(discoverKey) || 'null');
+  if (saved && saved.title === location.hash) {
+    if (history.state?.fromDiscover && history.length > 1) history.back();
+    else location.replace('#/discover');
+  } else if (history.length > 1) history.back();
+  else location.replace('#/' + (window.titleSource || 'home'));
+}
+window.backFromDetails = backFromDetails;
+window.addEventListener('hashchange', async (event) => {
+  const prev = new URL(event.oldURL).hash;
+  if (prev === '#/discover' && location.hash.startsWith('#/title/')) {
+    sessionStorage.setItem(discoverKey, JSON.stringify({title:location.hash, filters:DISCOVER}));
+    history.replaceState({...history.state, fromDiscover:true}, '');
+    window.titleSource = 'discover';
+  } else if (!['#/title/','#/person/','#/play/'].some(x=>location.hash.startsWith(x)) && location.hash !== '#/discover') {
+    sessionStorage.removeItem(discoverKey);
+    discoverSnapshot = null;
+  }
   const destination = location.hash;
   navigation.close(null);
   closeSheet();
@@ -424,16 +464,25 @@ function vlcIntent(item) {
 // ---------------------------------------------------------------- Home and release calendar
 route(/^\/home$/, async () => {
   window.titleSource = 'home';
-  $('#app').innerHTML = `${pageHeader(t('NAV_HOME'), { brand: true, action: `<a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a>` })}
-    <div class="page"><div id="home-feature"></div><div id="home-setup"></div><div id="home-continue"></div><section class="home-discover"><div class="section-heading">
+  $('#app').innerHTML = `${pageHeader(t('NAV_HOME'), { brand: true, action: `<button class="header-action icon-only bell" id="notif-bell" hidden aria-label="Notifications" title="New episodes">${ICON.bell}</button><a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a>` })}
+    <div class="page"><div id="home-feature"></div><div id="home-setup"></div><div id="home-continue"></div><div id="home-watchlist"></div><section class="home-discover"><div class="section-heading">
       <h2>Discover</h2><a class="inline-action" href="#/discover">Explore catalogs${ICON.chev}</a>
     </div><div id="home-rows"><p class="muted">Loading titles…</p></div></section></div>`;
   const setup = $('#home-setup');
   const continuation = $('#home-continue');
   const discovery = $('#home-rows');
+  $('#notif-bell').onclick = notificationsSheet;
   await Promise.all([
     api('/api/config').then((cfg) => {
-      if (setup.isConnected && !cfg.signedIn) setup.innerHTML = '<p><a class="btn blue" href="#/setup">Connect your library account</a></p>';
+      if (setup.isConnected && !cfg.signedIn) setup.innerHTML = '<p><a class="btn blue" href="#/setup">Connect your Nemesis Server</a></p>';
+      if (!cfg.signedIn) return;
+      paintBell();
+      return api('/api/server/watchlist').then(({ items }) => {
+        const box = $('#home-watchlist');
+        const titles = items.filter((i) => i.imdbId && (i.mediaType === 'movie' || i.mediaType === 'series'))
+          .map((i) => ({ id: i.imdbId, type: i.mediaType, name: i.title || '', poster: i.poster || `/art/${i.imdbId}/poster.jpg` }));
+        if (box?.isConnected && titles.length) box.innerHTML = shelf('Your Watchlist', titles.map(tile).join(''), 'h2');
+      });
     }).catch(() => {}),
     api('/api/continue').then(({ items }) => {
       if (continuation.isConnected && items.length) continuation.innerHTML =
@@ -444,6 +493,7 @@ route(/^\/home$/, async () => {
       const featuredRow = rows.find(row => row.items[0]?.background);
       if (featuredRow) {
         const title = featuredRow.items[0];
+        setAmbient(title.background);
         $('#home-feature').innerHTML = `<article class="home-feature">
           <img src="${esc(title.background)}" alt="" onerror="this.remove()">
           <div class="feature-copy"><span class="feature-meta">${esc([featuredRow.title, title.year].filter(Boolean).join(' · '))}</span>
@@ -469,7 +519,7 @@ route(/^\/calendar$/, async () => {
     const cfg = await api('/api/config');
     if (!box.isConnected) return;
     if (!cfg.signedIn) {
-      box.innerHTML = '<p>Connect your library account to see upcoming episodes from saved series.</p><a class="btn blue" href="#/setup">Connect account</a>';
+      box.innerHTML = '<p>Pair with your Nemesis Server to see upcoming episodes from saved series.</p><a class="btn blue" href="#/setup">Connect server</a>';
       return;
     }
     const { items } = await api('/api/calendar');
@@ -609,6 +659,11 @@ const instantKey = (m) => `${m.type}:${m.id}`;
 
 route(/^\/discover$/, async () => {
   window.titleSource = 'discover';
+  const origin = JSON.parse(sessionStorage.getItem(discoverKey) || 'null');
+  const saved = discoverSnapshot;
+  discoverSnapshot = null;
+  if (origin) Object.assign(DISCOVER, origin.filters);
+  sessionStorage.removeItem(discoverKey);
   $('#app').innerHTML = `${pageHeader('Discover', { brand: true, action: `<a class="header-action" href="#/categories" aria-label="Manage categories">Categories</a>` })}<div class="page"><div id="discover-filters"></div><div id="discover-results" aria-live="polite"><p class="muted">Loading catalogs…</p></div></div>`;
   const controls = $('#discover-filters');
   const box = $('#discover-results');
@@ -632,6 +687,7 @@ route(/^\/discover$/, async () => {
   let loading = false;
   let checking = 0;     // request whose instant check is running
   let providers = true; // false when no stream provider is set up
+  let autoMore = null;  // watches the Load more button for endless results
   let autoLoads = 0;    // pages fetched automatically to fill an instant-only grid
 
   const current = () => catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog);
@@ -807,7 +863,21 @@ route(/^\/discover$/, async () => {
     $('#more-discover', box)?.addEventListener('click', () => loadPage(false));
     if (focusFrom !== null) box.querySelectorAll('.poster')[focusFrom]?.focus();
     else restore();
+    // Endless results: the next page loads before you reach the end (scrolling, or the remote on the last rows),
+    // and the focused title keeps its focus, so Down simply continues into the new rows.
+    autoMore?.disconnect();
+    const more = $('#more-discover', box);
+    if (more && !loading && 'IntersectionObserver' in window) {
+      autoMore = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) loadPage(false, true); }, { rootMargin: '0px 0px 700px 0px' });
+      autoMore.observe(more);
+    }
   }
+  box.addEventListener('focusin', (event) => {
+    if (loading || offset === null || !event.target.matches?.('.poster')) return;
+    const posters = [...box.querySelectorAll('.discover-grid .poster')];
+    const at = posters.indexOf(event.target);
+    if (at >= 0 && at >= posters.length - 12) loadPage(false, true);
+  });
 
   async function loadPage(reset, automatic = false) {
     if (reset) { request++; results = []; offset = 0; autoLoads = 0; loading = false; }
@@ -885,8 +955,22 @@ route(/^\/discover$/, async () => {
     }
   }
 
+  function saveGrid(event) {
+    const card = event.target.closest?.('.poster');
+    if (!card) return;
+    discoverSnapshot = { results: results.slice(), offset, providers, href: card.hash,
+      y: scrollY, filters: JSON.stringify(DISCOVER) };
+  }
+  for (const event of ['focusin','click','keydown','contextmenu']) box.addEventListener(event, saveGrid, true);
   drawFilters();
-  await loadPage(true);
+  if (saved && saved.filters === JSON.stringify(DISCOVER)) {
+    results = saved.results; offset = saved.offset; providers = saved.providers;
+    drawResults();
+    const card = [...box.querySelectorAll('.poster')].find(a => a.hash === saved.href);
+    card?.focus({preventScroll:true});
+    window.scrollTo(0, saved.y);
+    checkInstant(++request);
+  } else await loadPage(true);
 });
 
 // ---------------------------------------------------------------- Title sheet (every poster, everywhere)
@@ -1376,7 +1460,7 @@ route(/^\/library$/, async () => {
   if (SLIB) drawLibrary();
   const preview = await api('/api/account-library?preview=1');
   if (!refreshButton.isConnected) return;
-  if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Connect your library account to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
+  if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Pair this player with your Nemesis Server to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
   if (!SLIB) { SLIB = preview; drawLibrary(); }
   const refresh = forceLibraryRefresh;
   forceLibraryRefresh = false;
@@ -1467,13 +1551,113 @@ async function addToCategory(T) {
   });
 }
 
+// ---------------------------------------------------------------- Nemesis Server: Watchlist, favorites, ratings
+const SRV_TITLE = new Map(); // "type/id" -> { rating, favorite, watchlist }
+const starText = (r) => (r == null ? '' : `${Number.isInteger(r) ? r : r.toFixed(1)}/10`);
+function serverActs(T) {
+  const st = SRV_TITLE.get(`${T.type}/${T.id}`) || {};
+  return [
+    `<button class="mact${st.watchlist ? ' on' : ''}" data-srv="watchlist" aria-pressed="${!!st.watchlist}">${ICON.bookmark}<span>${st.watchlist ? 'On Watchlist' : 'Watchlist'}</span></button>`,
+    `<button class="mact${st.favorite ? ' on' : ''}" data-srv="favorite" aria-pressed="${!!st.favorite}">${ICON.heart}<span>${st.favorite ? 'Favorite' : 'Add to favorites'}</span></button>`,
+    `<button class="mact${st.rating != null ? ' on' : ''}" data-srv="rate">${ICON.star}<span>${st.rating != null ? `Your rating ${starText(st.rating)}` : 'Rate'}</span></button>`,
+  ];
+}
+function paintServerActs(T) {
+  const st = SRV_TITLE.get(`${T.type}/${T.id}`) || {};
+  const html = serverActs(T);
+  ['watchlist', 'favorite', 'rate'].forEach((kind, i) => {
+    const old = $(`#app [data-srv="${kind}"]`); if (!old) return;
+    const tmp = document.createElement('div'); tmp.innerHTML = html[i];
+    const fresh = tmp.firstElementChild;
+    old.className = fresh.className; old.innerHTML = fresh.innerHTML;
+    if (fresh.hasAttribute('aria-pressed')) old.setAttribute('aria-pressed', fresh.getAttribute('aria-pressed'));
+  });
+  return st;
+}
+function bindServerActs(T) {
+  const key = `${T.type}/${T.id}`;
+  const save = async (path, body, msg) => {
+    try { SRV_TITLE.set(key, await api(path, { type: T.type, id: T.id, ...body })); paintServerActs(T); if (msg) toast(msg); }
+    catch (e) { toast(e.message); }
+  };
+  $('#app [data-srv="watchlist"]')?.addEventListener('click', () => {
+    const on = !SRV_TITLE.get(key)?.watchlist;
+    save('/api/server/watchlist', { on, title: T.name, poster: T.poster }, on ? 'Added to your Watchlist' : 'Removed from your Watchlist');
+  });
+  $('#app [data-srv="favorite"]')?.addEventListener('click', () => {
+    const on = !SRV_TITLE.get(key)?.favorite;
+    save('/api/server/favorite', { on }, on ? 'Added to favorites' : 'Removed from favorites');
+  });
+  $('#app [data-srv="rate"]')?.addEventListener('click', () => rateSheet(T, (rating) =>
+    save('/api/server/rate', { rating }, rating == null ? 'Rating removed' : `Rated ${starText(rating)}`).then(closeSheet)));
+  api(`/api/server/title?type=${T.type}&id=${encodeURIComponent(T.id)}`)
+    .then((st) => { SRV_TITLE.set(key, st); if (location.hash.includes(T.id)) paintServerActs(T); }).catch(() => {});
+}
+function rateSheet(T, done) {
+  const cur = SRV_TITLE.get(`${T.type}/${T.id}`)?.rating;
+  const pick = cur == null ? 0 : Math.round(cur);
+  sheet(`<h3>Rate ${esc(T.name)}</h3><p class="sheet-copy muted">Kept on your Nemesis Server, for this profile only.${cur != null ? ` Current rating: ${starText(cur)}.` : ''}</p>
+    <div class="rate-row" role="radiogroup" aria-label="Rating out of 10">${Array.from({ length: 10 }, (_, i) => i + 1).map((n) =>
+      `<button class="rate-star${n <= pick ? ' on' : ''}" role="radio" aria-checked="${n === pick}" data-rate="${n}" aria-label="${n} out of 10">${ICON.star}<span>${n}</span></button>`).join('')}</div>
+    ${cur != null ? `<button class="opt" data-rate-clear>${ICON.x}<span>Remove rating</span></button>` : ''}`);
+  const stars = [...actionSheet.querySelectorAll('[data-rate]')];
+  const light = (n) => stars.forEach((b) => b.classList.toggle('on', +b.dataset.rate <= n));
+  stars.forEach((b) => {
+    b.onclick = () => done(+b.dataset.rate);
+    b.onfocus = b.onmouseenter = () => light(+b.dataset.rate);
+  });
+  actionSheet.querySelector('.rate-row').onmouseleave = () => light(pick);
+  actionSheet.querySelector('[data-rate-clear]')?.addEventListener('click', () => done(null));
+  (stars[Math.max(0, pick - 1)] || stars[0]).focus({ preventScroll: true });
+}
+
+// New-episode notifications from the server: a bell on Home with the unread count.
+async function paintBell() {
+  const bell = $('#notif-bell'); if (!bell) return;
+  try {
+    const { unreadCount } = await api('/api/server/notifications?unread=true');
+    if (!bell.isConnected) return;
+    bell.hidden = false;
+    bell.querySelector('.count')?.remove();
+    if (unreadCount) bell.insertAdjacentHTML('beforeend', `<b class="count">${unreadCount > 99 ? '99+' : unreadCount}</b>`);
+    bell.setAttribute('aria-label', unreadCount ? `Notifications, ${unreadCount} new` : 'Notifications');
+  } catch { /* not paired, or the server is away: no bell */ }
+}
+async function notificationsSheet() {
+  let data;
+  try { data = await api('/api/server/notifications'); } catch (e) { toast(e.message); return; }
+  const when = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  const list = data.notifications || [];
+  sheet(`<h3>New episodes</h3>${list.length ? `<div class="notif-list">${list.map((n) => `<button class="opt notif${n.readAt ? '' : ' unread'}" data-notif="${esc(n.id)}" data-show="${esc(n.imdbId || '')}">${ICON.bell}<span>${esc(n.title || '')}<span class="sub">${esc([n.message || code(n.season, n.episode), when.format(new Date(n.createdAt))].join(' · '))}</span></span></button>`).join('')}</div>
+      ${data.unreadCount ? `<button class="opt" data-read-all>${ICON.ok}<span>Mark all as read</span></button>` : ''}`
+    : '<p class="sheet-copy muted">Nothing new. New episodes of series in your library show up here.</p>'}`);
+  actionSheet.querySelectorAll('[data-notif]').forEach((b) => {
+    b.onclick = async () => {
+      api('/api/server/notifications/read', { id: b.dataset.notif }).then(paintBell).catch(() => {});
+      if (b.dataset.show) { closeSheet(); location.hash = `#/title/series/${b.dataset.show}`; }
+      else b.classList.remove('unread');
+    };
+  });
+  actionSheet.querySelector('[data-read-all]')?.addEventListener('click', async () => {
+    try { await api('/api/server/notifications/read', {}); closeSheet(); paintBell(); toast('All caught up'); } catch (e) { toast(e.message); }
+  });
+}
+
+// The server reported a change (another device, the web console): redraw what is on screen.
+window.serverChanged = () => {
+  SLIB = null; forceLibraryRefresh = true; SRV_TITLE.clear();
+  if (!actionSheet.hidden) return;
+  if (/^#\/(home)?$|^#\/library|^#\/title\//.test(location.hash || '#/')) render();
+};
+
 function drawTitle(T) {
   const scrollY = window.scrollY;
   const bg = T.background || T.poster || '';
+  setAmbient(bg);
   const watchedMovie = T.watch?.status === 'watched';
   // Details: full-screen artwork behind, details on the left, seasons and episodes on the right.
   let html = `<div class="mbg">${bg ? `<img src="${esc(bg)}" alt="" onerror="this.src!=='${esc(T.poster || '')}'&&'${esc(T.poster || '')}'?this.src='${esc(T.poster || '')}':this.remove()">` : ''}</div>
-    <div class="mdetails${T.type === 'series' ? ' has-episodes' : ''}"><div class="mtop"><button class="back" aria-label="${t('BACK')}" onclick="history.length>1?history.back():location.hash='#/search'">${ICON.back}</button></div><div class="mcols"><section class="mleft tpage">`;
+    <div class="mdetails${T.type === 'series' ? ' has-episodes' : ''}"><div class="mtop"><button class="back" aria-label="${t('BACK')}" onclick="window.backFromDetails()">${ICON.back}</button></div><div class="mcols"><section class="mleft tpage">`;
   html += `<h1 class="mtitle">${T.logo ? `<img class="mlogo" src="${esc(T.logo)}" alt="${esc(T.name)}" onerror="this.replaceWith(document.createTextNode(this.alt))">` : esc(T.name)}</h1>`;
   html += `<div class="metaline">${T.runtime ? `<span>${esc(T.runtime)}</span>` : ''}${T.year ? `<span>${esc(T.year)}</span>` : ''}${T.rating ? `<span class="imdb"><b>IMDb</b>${esc(T.rating)}</span>` : ''}${T.online ? '' : `<span class="pill">${t('OFFLINE')}</span>`}${watchedMovie ? `<span class="pill seen">${ICON.ok} ${t('WATCHED')}</span>` : T.watch && T.watch.status === 'progress' ? `<span class="pill">${t('PCT_WATCHED', { n: T.watch.pct })}</span>` : ''}${T.type === 'series' && T.watchedCount ? `<span class="pill seen">${t('N_WATCHED', { n: T.watchedCount })}</span>` : ''}</div>`;
   if ((T.genres || []).length) html += `<div class="mgenres">${T.genres.slice(0, 4).map((g) => `<span>${esc(g)}</span>`).join('')}</div>`;
@@ -1488,6 +1672,7 @@ function drawTitle(T) {
   if (T.trailer) acts.push(`<button class="mact" data-trailer="${esc(T.trailer)}">${ICON.film}<span>${t('TRAILER')}</span></button>`);
   if (LIB?.settings.signedIn && T.type === 'movie') acts.push(`<button class="mact${watchedMovie ? ' on' : ''}" data-library-action="${watchedMovie ? 'unwatched' : 'watched'}">${ICON.eye}<span>${watchedMovie ? t('MARK_UNWATCHED') : t('MARK_WATCHED')}</span></button>`);
   if (LIB?.settings.signedIn && T.canDismiss) acts.push(`<button class="mact" data-library-action="dismiss">${ICON.x}<span>${t('DISMISS')}</span></button>`);
+  if (LIB?.settings.signedIn) acts.push(...serverActs(T));
 
   if (T.type === 'movie') {
     const d = T.download;
@@ -1577,6 +1762,7 @@ function drawTitle(T) {
   if (panel && upnext && !drawTitle.scrolled?.[T.id]) { (drawTitle.scrolled ||= {})[T.id] = true; panel.scrollTop = Math.max(0, upnext.offsetTop - 120); }
 
   $('#app').querySelectorAll('[data-library-action]').forEach((button) => { button.onclick = () => changeLibrary(T.id, T.type, button.dataset.libraryAction); });
+  if (LIB?.settings.signedIn) bindServerActs(T);
   $('#app').querySelectorAll('[data-category-add]').forEach((button) => { button.onclick = () => addToCategory(T); });
   $('#app').querySelectorAll('[data-watch-episode]').forEach((button) => { button.onclick = () => changeLibrary(button.dataset.watchEpisode, 'series', button.dataset.watched === 'true' ? 'unwatched' : 'watched'); });
   $('#app').querySelectorAll('[data-play-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.playOnline); });
@@ -2032,7 +2218,7 @@ let settingsTab = 'general';
 function sourceRows(s) {
   const names = s.translationLanguages || {};
   const sources = (s.subtitleSources || []).filter(code => code !== (s.translationLanguage || 'ell'));
-  if (!sources.length) return ['<div class="r"><span class="grow"><b>No source languages</b><small>Subtitles are not translated.</small></span></div>'];
+  if (!sources.length) return ['<div class="r"><span class="grow"><b>No preferred languages</b><small>Any available language is translated, best match first.</small></span></div>'];
   const ordinal = ['Tried first', 'Tried second', 'Tried third'];
   return sources.map((code, i) => `<div class="r source-row"><span class="grow"><b>${i + 1}. <span>${esc(names[code] || code)}</span></b><small>${ordinal[i] || `Tried ${i + 1}th`}</small></span>
     <span class="row-actions"><button class="chip-move" data-source-move="${code}" data-dir="-1" aria-label="Move ${esc(names[code] || code)} up"${i === 0 ? ' disabled' : ''}>↑</button><button class="chip-move" data-source-move="${code}" data-dir="1" aria-label="Move ${esc(names[code] || code)} down"${i === sources.length - 1 ? ' disabled' : ''}>↓</button><button class="chip-move" data-source-remove="${code}" aria-label="Remove ${esc(names[code] || code)}">✕</button></span></div>`);
@@ -2066,6 +2252,7 @@ function drawSettings() {
     group(t('SETTINGS_GROUP_LANGUAGE_DISPLAY'), [
       sel('uiLanguage', t('SETTINGS_INTERFACE_LANGUAGE'), '', Object.entries(UI_LANGUAGE_NAMES), s.uiLanguage || 'en'),
       sel('uiZoom', t('SETTINGS_UI_ZOOM'), t('SETTINGS_UI_ZOOM_DESC'), [[60, '60%'], [70, '70%'], [80, '80%'], [90, '90%'], [100, '100%'], [115, '115%'], [130, '130%']], s.uiZoom || 100, true),
+      `<div class="r"><span class="grow"><b>Theme</b><small>Dark suits a TV in a dim room. Applies to this device.</small></span><span class="theme-picker" role="group" aria-label="Theme">${[['dark', 'Dark'], ['light', 'Light'], ['system', 'System']].map(([k, label]) => `<button data-theme-choice="${k}" aria-pressed="${(localStorage.getItem(THEME_KEY) || 'dark') === k}">${label}</button>`).join('')}</span></div>`,
       sw('showTitles', t('SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS'), '', false),
       sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
       sw('launchOnBoot', 'Open Nemesis Player at startup', 'Try to open the app after Android finishes starting.', false),
@@ -2081,18 +2268,19 @@ function drawSettings() {
         Object.entries(s.translationLanguages || { ell: 'Greek' }), s.translationLanguage || 'ell'),
       sw('autoOnlineSubs', t('SETTINGS_SUBTITLES_AUTO_SELECT'), t('SETTINGS_SUBTITLES_AUTO_DESC'), true),
     ]),
-    group('Translate from', [
-      '<p class="r setting-note"><span class="grow"><small>Used only when no subtitle in your subtitle language is found in the stream or on OpenSubtitles. A subtitle made for this exact release is preferred, then this order. No other language is used.</small></span></p>',
+    group('Preferred source languages', [
+      '<p class="r setting-note"><span class="grow"><small>Used only when no subtitle in your subtitle language is found in the video, in your downloads or on OpenSubtitles. A subtitle made for this exact release is preferred, then one with the same frame rate, then this order, then any other language.</small></span></p>',
       ...sourceRows(s),
       `<button class="r setting-action" id="source-add"><span class="grow"><b>Add a language</b></span>${ICON.plus}</button>`,
       sw('showSourceFallback', 'Show the source subtitle if there is no translation', 'Also shown while the first part is being translated.', true),
     ]),
     group('Subtitle appearance', [
+      subPreview(),
       sel('subSize', t('SETTINGS_SUBTITLES_SIZE'), '', [[0, t('SIZE_SMALL')], [1, t('SIZE_MEDIUM')], [2, t('SIZE_LARGE')], [3, t('SIZE_XL')], [4, t('SIZE_XXL')]], s.subSize ?? 1, true),
       sel('subColor', t('SETTINGS_SUBTITLES_COLOR'), '', [['#FFFFFF', t('SETTINGS_SUBTITLES_COLOR_WHITE')], ['#FFFF00', t('SETTINGS_SUBTITLES_COLOR_YELLOW')], ['#00FFFF', t('SETTINGS_SUBTITLES_COLOR_CYAN')], ['#00FF00', t('SETTINGS_SUBTITLES_COLOR_GREEN')], ['#FF00FF', t('SETTINGS_SUBTITLES_COLOR_MAGENTA')]], s.subColor || '#FFFFFF'),
+      `<div class="r swatch-row"><span class="grow"><b>Quick colours</b><small>Choose a colour, the preview above changes with it.</small></span><span class="swatches" role="group" aria-label="Subtitle colour">${[['#FFFFFF', 'White'], ['#FFFF00', 'Yellow'], ['#00FFFF', 'Cyan'], ['#00FF00', 'Green'], ['#FF00FF', 'Magenta']].map(([c, n]) => `<button class="swatch" data-swatch="${c}" aria-label="${n}" aria-pressed="${(s.subColor || '#FFFFFF').toUpperCase() === c}" style="--sw:${c}"></button>`).join('')}</span></div>`,
       sel('subBackground', t('SETTINGS_SUBTITLES_BACKGROUND'), '', [['none', t('BG_NONE')], ['semi', t('BG_SEMI')], ['solid', t('BG_SOLID')]], s.subBackground || 'semi'),
       sel('subOutline', t('SETTINGS_SUBTITLES_EDGES'), '', [['none', t('EDGE_NONE')], ['shadow', t('SETTINGS_SUBTITLES_EDGES_SHADOW')], ['outline', t('EDGE_OUTLINE')]], s.subOutline || 'shadow'),
-      subPreview(),
       link('#/ai', t('SETTINGS_AI_SUBS'), t('SETTINGS_AI_SUBS_DESC')),
     ]),
   ].join('');
@@ -2116,7 +2304,7 @@ function drawSettings() {
   ].join('');
   else if (settingsTab === 'streaming') body = [
     group(t('SETTINGS_NAV_STREAMING'), [
-      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? esc(s.accountEmail) : 'Library and watch history'),
+      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? esc(s.accountEmail) : 'Nemesis Server, library and watch history'),
       sw('progressSync', t('SETTINGS_SYNC_PROGRESS'), t('SETTINGS_SYNC_PROGRESS_DESC'), true),
     ]),
   ].join('');
@@ -2183,6 +2371,10 @@ function drawSettings() {
   });
   if (settingsTab === 'general') drawRemoteSetup();
   if (settingsTab === 'rules') drawStreamRules();
+  document.querySelectorAll('[data-theme-choice]').forEach((b) => b.onclick = () => {
+    localStorage.setItem(THEME_KEY, b.dataset.themeChoice); applyTheme();
+    document.querySelectorAll('[data-theme-choice]').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+  });
   $('#screen-pin')?.addEventListener('click', () => window.Android.setScreenPinned(!window.Android.isScreenPinned()));
   bindAudioLanguage(s);
   const saveSources = async (list, focus) => {
@@ -2216,6 +2408,11 @@ function drawSettings() {
     document.querySelectorAll('#sheet [data-add-source]').forEach((option) => {
       option.onclick = () => { closeSheet(); saveSources([...current(), option.dataset.addSource], `[data-source-remove="${option.dataset.addSource}"]`); };
     });
+  });
+  document.querySelectorAll('[data-swatch]').forEach((b) => b.onclick = () => {
+    const select = $('select[data-cfg="subColor"]');
+    if (!select || select.value === b.dataset.swatch) return;
+    select.value = b.dataset.swatch; select.onchange?.();
   });
   document.querySelectorAll('select[data-cfg]').forEach((select) => {
     select.onchange = async () => {
@@ -2657,34 +2854,160 @@ route(/^\/ai$/, async () => {
   draw();
 });
 
+// ---------------------------------------------------------------- Nemesis Server (library account)
+/** The server card: add an address, pair with a QR code, then status, addresses, sign out and diagnostics. */
+function serverBlock(st) {
+  if (!st.configured) return `<div class="set server-card">
+      <div class="r"><span class="grow"><b>Add your Nemesis Server</b><small>At home, enter its address on your network (for example 192.168.1.10). Away from home, use its Home Assistant Cloud address, or a DynDNS name or public IP with its HTTPS port (for example myhome.dyndns.org:8443). Your library and watch history live there.</small></span></div>
+      <form id="server-add" class="connect-form"><label for="server-url">Server address</label>
+      <input id="server-url" class="ta" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="192.168.1.10:8787" required>
+      <div id="server-error" class="form-error" role="alert"></div>
+      <button class="btn blue" type="submit">Connect</button></form></div>
+    <div id="server-cert" class="set server-card cert-card" hidden></div>`;
+  const addresses = (st.addresses || []).map((a) => `<div class="r address${a.current ? ' in-use' : ''}"><span class="grow"><b>${esc(a.label)}</b><small>${a.current ? '<span class="tag next">In use</span> ' : ''}${a.pinned ? 'Own certificate (pinned) · ' : ''}${a.state === 'ok' ? (a.current ? 'Connected' : 'Reachable') : a.state === 'untested' ? 'Not checked yet' : a.state === 'certificate not trusted' ? 'Certificate not trusted or changed' : esc(a.state)}</small></span>
+    ${a.pinned ? `<button class="chip" data-forget-cert="${esc(a.id)}">Forget certificate</button>` : ''}${(st.addresses || []).length > 1 ? `<button class="chip" data-remove-address="${esc(a.id)}">Remove</button>` : ''}</div>`).join('');
+  const sync = st.signedIn ? `<div class="r"><span class="grow"><b>Sync</b><small>${st.lastError ? esc(st.lastError) : st.pendingChanges ? `${st.pendingChanges} change${st.pendingChanges === 1 ? '' : 's'} waiting to be sent` : 'Up to date'}${st.skippedTitles ? ` · ${st.skippedTitles} title${st.skippedTitles === 1 ? '' : 's'} without an IMDb id are not shown` : ''}</small></span></div>` : '';
+  const who = st.signedIn
+    ? `<div class="r"><span class="grow"><b>Signed in as ${esc(st.profile || 'your profile')}</b><small>${esc(st.server)} · your library and watch history sync with this server.</small></span></div>`
+    : `<div class="r"><span class="grow"><b>${esc(st.server)}</b><small>Pair this player to use your library and watch history. Nothing is typed on the TV: scan the code with your phone and approve.</small></span></div>`;
+  return `<div class="set server-card">${who}${sync}${addresses}</div>
+    <div id="pairing" class="pairing" role="status" ${st.pairing ? '' : 'hidden'}></div>
+    <div class="set server-card"><div class="r"><span class="grow"><b>Addresses</b><small>The player uses your home network address when it answers and switches to a remote address on its own when you are away.</small></span></div>
+    <form id="server-add" class="connect-form address-forms"><label for="server-url">Home network address</label>
+      <input id="server-url" class="ta" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="192.168.1.10:8787">
+      <button class="btn grey" type="submit">Add</button></form>
+    <form id="server-add-remote" class="connect-form address-forms"><label for="server-url-remote">Remote address (DynDNS name or public IP, HTTPS)</label>
+      <input id="server-url-remote" class="ta" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="myhome.dyndns.org:8443">
+      <button class="btn grey" type="submit">Add</button></form>
+      <div id="server-error" class="form-error" role="alert"></div></div>
+    <div id="server-cert" class="set server-card cert-card" hidden></div>
+    <div class="row-actions">
+      ${st.signedIn ? '' : '<button class="btn blue" id="pair">Pair this player</button>'}
+      <button class="btn grey" id="server-check">Check connection</button>
+      ${st.signedIn ? '<button class="btn grey" id="pair">Pair again</button><button class="btn grey" id="server-signout">Sign out</button>' : ''}
+      <button class="btn grey" id="server-diagnostics">Export diagnostics</button>
+      <button class="btn grey" id="server-forget">Remove server</button>
+    </div>`;
+}
+
+function bindServerBlock(box) {
+  if (!box) return;
+  const refresh = (st) => { if (box.isConnected) { box.innerHTML = serverBlock(st); bindServerBlock(box); } };
+  const error = (m) => { const e = box.querySelector('#server-error'); if (e) e.textContent = m || ''; else toast(m); };
+  // Adding an address. A remote server with its own (self-signed) certificate answers with its fingerprint first:
+  // the user compares it with the one the server shows, and only then is that exact certificate trusted.
+  const add = async (url, button, trust) => {
+    const label = button?.textContent;
+    if (button) { button.disabled = true; button.textContent = 'Connecting…'; }
+    try {
+      const st = await api('/api/server/add', trust ? { url, trust } : { url });
+      if (st.certificate) return askCertificate(url, st.certificate, button, label);
+      refresh(st);
+    } catch (e) { error(e.message); if (button?.isConnected) { button.disabled = false; button.textContent = label; } }
+  };
+  const askCertificate = (url, c, button, label) => {
+    if (button) { button.disabled = false; button.textContent = label; }
+    const card = box.querySelector('#server-cert');
+    card.hidden = false;
+    card.innerHTML = `<div class="r"><span class="grow"><b>Trust this server’s certificate?</b><small>${esc(c.address)} uses its own certificate instead of one from a public authority. Check that this fingerprint is the same as the one in your Nemesis Server’s settings. If it is, the player trusts only this certificate for this address, and refuses it if it ever changes.</small></span></div>
+      <code class="fingerprint" aria-label="Certificate fingerprint">${esc(c.fingerprint)}</code>
+      <p class="muted small">${esc(c.subject || '')}${c.expires ? ` · valid until ${esc(new Date(c.expires).toLocaleDateString())}` : ''}</p>
+      <div class="row-actions"><button class="btn blue" id="cert-trust">They match, trust it</button><button class="btn grey" id="cert-cancel">Cancel</button></div>`;
+    card.querySelector('#cert-trust').onclick = (event) => { card.hidden = true; add(url, event.currentTarget, c.fingerprint); };
+    card.querySelector('#cert-cancel').onclick = () => { card.hidden = true; card.innerHTML = ''; };
+    card.querySelector('#cert-trust').focus();
+  };
+  [['#server-add', '#server-url'], ['#server-add-remote', '#server-url-remote']].forEach(([f, i]) => {
+    const form = box.querySelector(f);
+    if (form) form.onsubmit = (event) => {
+      event.preventDefault();
+      const url = box.querySelector(i).value.trim();
+      if (url) add(url, form.querySelector('button[type=submit]'));
+    };
+  });
+  box.querySelectorAll('[data-forget-cert]').forEach((b) => b.onclick = async () => {
+    if (!confirm('Forget the trusted certificate for this address? The player asks again the next time you add it.')) return;
+    try { refresh(await api('/api/server/address/forget-certificate', { id: b.dataset.forgetCert })); } catch (e) { toast(e.message); }
+  });
+  box.querySelectorAll('[data-remove-address]').forEach((b) => b.onclick = async () => {
+    try { refresh(await api('/api/server/address/remove', { id: b.dataset.removeAddress })); } catch (e) { toast(e.message); }
+  });
+  const on = (id, fn) => { const b = box.querySelector(id); if (b) b.onclick = fn; };
+  on('#server-check', async (event) => { event.currentTarget.disabled = true; try { refresh(await api('/api/server/connect', {})); } catch (e) { toast(e.message); } });
+  on('#server-signout', async () => {
+    if (!confirm('Sign this player out of your Nemesis Server? It stops syncing until you pair it again.')) return;
+    try { LIB = null; SLIB = null; refresh(await api('/api/server/signout', {})); } catch (e) { toast(e.message); }
+  });
+  on('#server-forget', async () => {
+    if (!confirm('Remove this server from the player?')) return;
+    try { LIB = null; SLIB = null; refresh(await api('/api/server/forget', {})); } catch (e) { toast(e.message); }
+  });
+  on('#server-diagnostics', async () => {
+    try {
+      const d = await api('/api/server/diagnostics');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' }));
+      a.download = 'nemesis-server-diagnostics.json'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e) { toast(e.message); }
+  });
+  on('#pair', async () => {
+    const panel = box.querySelector('#pairing');
+    const screen = location.hash;
+    panel.hidden = false;
+    panel.innerHTML = '<p class="muted">Getting a pairing code…</p>';
+    try {
+      const p = await api('/api/server/pair/start', {});
+      if (!panel.isConnected) return;
+      panel.innerHTML = `<div class="pair-grid">
+          ${p.qr ? `<img class="pair-qr" width="240" height="240" src="${esc(p.qr)}" alt="Pairing QR code">` : ''}
+          <div class="pair-text"><h3>Scan with your phone</h3>
+            <p>Or open <b>${esc(p.verificationUri)}</b> and enter</p>
+            <div class="pair-code" aria-label="Pairing code">${esc(p.userCode)}</div>
+            <p class="muted small" id="pair-left"></p>
+            ${p.link && !document.body.classList.contains('tv') ? `<a class="btn blue" id="pair-here" href="${esc(p.link)}" target="_blank" rel="noopener">Approve on this device</a>` : ''}
+            <button class="btn grey" id="pair-cancel">Cancel</button></div></div>`;
+      // Tablet or phone: the approval page opens in the browser; this screen keeps polling and finishes on its own.
+      panel.querySelector('#pair-cancel').onclick = async () => { await api('/api/server/pair/cancel', {}).catch(() => {}); panel.hidden = true; panel.innerHTML = ''; };
+      panel.querySelector('#pair-cancel').focus();
+      while (panel.isConnected && screen === location.hash && !panel.hidden) {
+        const left = Math.max(0, Math.round((p.expiresAt - Date.now()) / 1000));
+        const label = panel.querySelector('#pair-left');
+        if (label) label.textContent = `This code expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        if (!panel.isConnected || screen !== location.hash || panel.hidden) return;
+        const r = await api('/api/server/pair/status', {});
+        if (r.state === 'approved') {
+          LIB = SLIB = null;
+          toast(`Paired as ${r.profile || 'your profile'}`);
+          refresh(await api('/api/server/status'));
+          return;
+        }
+        if (r.state === 'expired' || r.state === 'none') { panel.innerHTML = '<p>This code expired. Choose <b>Pair this player</b> to get a new one.</p>'; return; }
+      }
+    } catch (e) { if (panel.isConnected) panel.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
+  });
+}
+
 // ---------------------------------------------------------------- Embedded providers and library account
 route(/^\/(sources|setup)$/, async (view) => {
   const setup = view === 'setup';
   const c = await api('/api/config');
   if (location.hash !== `#/${view}`) return;
   const hasSources = c.streamProviders.length > 0;
-  const acct = c.signedIn
-    ? `<div class="set"><div class="r"><span class="grow"><b>Signed in as ${esc(c.accountEmail)}</b><small>Your library and watch history sync with your account.</small></span></div></div>
-      <div class="row-actions"><button class="btn grey" id="logout">Sign out</button></div>`
-    : `<button class="btn blue" id="account-qr">Sign in with QR code</button>
-      <div id="account-link" class="account-link" role="status" hidden></div>
-      <form id="connect-form" class="connect-form">
-      <label for="em">Account email</label><input id="em" class="ta" type="email" autocomplete="username" autocapitalize="none" required>
-      <label for="pw">Password</label><div class="password-field"><input id="pw" class="ta" type="password" autocomplete="current-password" required><button type="button" id="show-password" aria-controls="pw">Show password</button></div>
-      <div id="login-error" class="form-error" role="alert"></div>
-      <button class="btn blue" id="login" type="submit">Connect library account</button>
-      <p class="muted small">Your password goes only to the account service. This app keeps your sign-in token.</p>
-      </form>`;
-  const heading = setup ? (c.signedIn ? "Account connected" : "Connect your account") : "Account & sources";
+  const server = await api('/api/server/status').catch(() => ({ configured: false, signedIn: false, addresses: [] }));
+  if (location.hash !== `#/${view}`) return;
+  const acct = `<div id="server-box">${serverBlock(server)}</div>`;
+  const heading = setup ? (c.signedIn ? "Server connected" : "Connect your Nemesis Server") : "Server & sources";
   const setupPanel = setup ? `<section class="setup-panel">
     <img class="welcome-logo" src="/icon-192.png" alt="">
-    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Set up NemeStreams to play and download titles.") : "Connect your library account to sync your library and watch history."}</p>
+    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Set up NemeStreams to play and download titles.") : "Pair this player with your Nemesis Server to sync your library and watch history."}</p>
     ${audioLanguageField(c)}
     ${acct}<div id="out" role="status"></div>
     <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${!hasSources ? '<a class="btn grey" href="#/sources">Manage sources</a>' : ""}</div>
   </section>` : "";
   $('#app').innerHTML = `${pageHeader(heading, { back: setup ? '#/library' : '#/settings' })}<div class="page">${setup ? setupPanel : `
-    <div class="section-title">Library account</div>${acct}<div id="out" style="margin-top:10px"></div>
+    <div class="section-title">Nemesis Server</div>${acct}<div id="out" style="margin-top:10px"></div>
     <div class="section-title">NemeStreams</div>
     <p class="muted small">Enter one direct stream provider link per line. Providers must return playable HTTP links.</p>
     <label class="small muted" for="src">Stream provider links</label>
@@ -2708,64 +3031,7 @@ route(/^\/(sources|setup)$/, async (view) => {
     `}</div>`;
   if (setup) bindAudioLanguage(c);
   const busy = (b, t) => { b.disabled = true; b.textContent = t; };
-  if ($('#account-qr')) $('#account-qr').onclick = async () => {
-    const button = $('#account-qr');
-    const panel = $('#account-link');
-    const screen = location.hash;
-    panel.hidden = false;
-    button.disabled = true;
-    panel.textContent = 'Getting a sign-in code…';
-    try {
-      const { code, link, qrcode } = await api('/api/account/link/start', {});
-      if (!panel.isConnected) return;
-      panel.innerHTML = `<img width="220" height="220" src="${esc(qrcode)}" alt="Sign-in QR code">
-        <p>Scan with your phone and sign in.</p><a class="btn grey" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open sign-in link</a>`;
-      const deadline = Date.now() + 300000;
-      while (panel.isConnected && screen === location.hash && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        if (!panel.isConnected || screen !== location.hash) return;
-        const status = await api('/api/account/link/status', { code });
-        if (status.ok) {
-          LIB = SLIB = null;
-          if (panel.isConnected && screen === location.hash) render();
-          return;
-        }
-        if (status.expired) break;
-      }
-      if (panel.isConnected) panel.textContent = 'This code expired. Start QR sign-in again.';
-    } catch (e) {
-      if (panel.isConnected) panel.textContent = e.message;
-    } finally {
-      if (button.isConnected) button.disabled = false;
-    }
-  };
-  const password = $('#pw');
-  if (password) $('#show-password').onclick = (event) => {
-    password.type = password.type === 'password' ? 'text' : 'password';
-    event.currentTarget.textContent = password.type === 'password' ? 'Show password' : 'Hide password';
-  };
-  if ($('#connect-form')) $('#connect-form').onsubmit = async (event) => {
-    event.preventDefault();
-    const b = $('#login');
-    if (b.disabled) return;
-    const error = $('#login-error');
-    busy(b, 'Connecting…'); error.textContent = '';
-    const currentPage = location.hash;
-    try {
-      await api('/api/account/login', { email: $('#em').value.trim(), password: password.value });
-      LIB = null;
-      SLIB = null;
-      if (location.hash === currentPage) render();
-    } catch (e) {
-      error.textContent = e.message;
-      b.disabled = false;
-      b.textContent = 'Connect library account';
-    }
-  };
-  if ($('#logout')) $('#logout').onclick = async () => {
-    if (!confirm('Sign out of your library account?')) return;
-    try { await api('/api/account/logout', {}); LIB = null; SLIB = null; render(); } catch (e) { toast(e.message); }
-  };
+  bindServerBlock($('#server-box'));
   if (setup) return;
   const streamOutput = $('#stream-output');
   const sourceLinks = () => $('#src').value.split(/\n+/).map((value) => value.trim()).filter(Boolean);
@@ -2817,7 +3083,7 @@ route(/^\/(sources|setup)$/, async (view) => {
 });
 
 // Android back button + app resume hooks
-window.appBack = () => { if (navigation.close()) return true; if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/home') return false; history.back(); return true; };
+window.appBack = () => { if (navigation.close()) return true; if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/home') return false; if (h.startsWith('#/title/')) backFromDetails(); else history.back(); return true; };
 window.appResume = () => { if (/^#\/(downloads|settings)$|^#\/title\//.test(location.hash)) render(); };
 
 // ---------------------------------------------------------------- boot
