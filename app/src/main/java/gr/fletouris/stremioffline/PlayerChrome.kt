@@ -36,47 +36,103 @@ internal fun subtitleLanguage(lang: String?): String = when (AudioLanguages.code
     else -> AudioLanguages.display(lang)
 }
 
-internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> Unit>>, title: String = "Subtitles") {
-    val accent = PLAYER_ACCENT
+/**
+ * The player's menus (subtitles, sync, appearance): a dark glass panel with large rows for the remote. The focused
+ * row lights up in the accent with a white edge; [details] adds a second line, [selected] marks the current choice,
+ * [header] sits above the rows (the appearance preview).
+ */
+internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> Unit>>, title: String = "Subtitles",
+                              details: List<String?> = emptyList(), selected: Int = -1, header: View? = null) {
+    fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
+    fun shape(fill: Int, stroke: Int = 0) = GradientDrawable().apply {
+        cornerRadius = dp(14).toFloat(); setColor(fill); if (stroke != 0) setStroke(dp(2), stroke)
+    }
     val rows = ListView(context).apply {
-        divider = GradientDrawable().apply { setColor(0x207B5BF5); setSize(1, dp(context, 1)) }
-        dividerHeight = dp(context, 1)
+        divider = null; dividerHeight = dp(4)
         isVerticalScrollBarEnabled = false
+        selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+        setPadding(dp(12), dp(4), dp(12), dp(8)); clipToPadding = false
+        header?.let { addHeaderView(it, null, false) }
         adapter = object : android.widget.BaseAdapter() {
             override fun getCount() = items.size
             override fun getItem(position: Int) = items[position]
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
                 val label = el(items[position].first)
-                val text = (convertView as? TextView) ?: TextView(context).apply {
-                    textSize = 16f
+                val row = (convertView as? LinearLayout) ?: LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(20), dp(15), dp(20), dp(15))
-                    minHeight = dp(54)
+                    setPadding(dp(18), dp(12), dp(18), dp(12))
+                    minimumHeight = dp(58)
+                    background = StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_pressed), shape(0x55FFFFFF))
+                        addState(intArrayOf(android.R.attr.state_focused), shape(PLAYER_ACCENT_DIM, Color.WHITE))
+                        addState(intArrayOf(android.R.attr.state_selected), shape(PLAYER_ACCENT_DIM, Color.WHITE))
+                        addState(intArrayOf(), shape(0x0FFFFFFF))
+                    }
+                    addView(TextView(context).apply { textSize = 17f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
+                    addView(TextView(context).apply { textSize = 13f; setTextColor(0xB3FFFFFF.toInt()) })
                 }
-                text.text = label
-                text.setTextColor(if (label.equals(el("Off"), true)) accent else Color.WHITE)
-                return text
+                val main = row.getChildAt(0) as TextView
+                val sub = row.getChildAt(1) as TextView
+                main.text = if (position == selected) "✓  $label" else label
+                main.setTextColor(when { position == selected -> PLAYER_ACCENT_LIGHT; label.equals(el("Off"), true) -> PLAYER_ACCENT_LIGHT; else -> Color.WHITE })
+                val detail = details.getOrNull(position)
+                sub.text = detail.orEmpty(); sub.visibility = if (detail.isNullOrBlank()) View.GONE else View.VISIBLE
+                return row
             }
-            private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
         }
     }
-    val dialog = AlertDialog.Builder(context).setTitle(el(title))
+    val heading = TextView(context).apply {
+        text = el(title); textSize = 22f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(28), dp(24), dp(28), dp(10))
+    }
+    val dialog = AlertDialog.Builder(context).setCustomTitle(heading)
         .setView(rows).setNegativeButton(el("Close"), null).create()
-    rows.setOnItemClickListener { _, _, position, _ -> dialog.dismiss(); items[position].second() }
+    rows.setOnItemClickListener { _, _, position, _ ->
+        val index = position - rows.headerViewsCount
+        if (index in items.indices) { dialog.dismiss(); items[index].second() }
+    }
     dialog.show()
-    dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
-        setColor(0xFF171821.toInt()); cornerRadius = 20 * context.resources.displayMetrics.density
-        setStroke(dp(context, 1), 0x337B5BF5)
+    dialog.window?.setBackgroundDrawable(GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xF2181826.toInt(), 0xF20B0B12.toInt())).apply {
+        cornerRadius = dp(26).toFloat(); setStroke(dp(1), 0x29FFFFFF)
     })
+    dialog.window?.setDimAmount(0.55f)
+    dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply { setTextColor(Color.WHITE); isAllCaps = false; textSize = 16f }
+    if (selected >= 0) rows.post { rows.setSelection(selected + rows.headerViewsCount); rows.requestFocus() }
 }
 
 internal fun showSubtitleSyncOptions(context: Context, automatic: () -> Unit, manual: () -> Unit) {
     showSubtitleMenu(context, listOf("Sync automatically" to automatic, "Adjust delay manually" to manual),
-        StreamSubSync.MENU_LABEL)
+        StreamSubSync.MENU_LABEL, details = listOf(tr("Matches the subtitle to the speech", "Ταιριάζει τον υπότιτλο με την ομιλία"),
+            tr("Move the subtitle earlier or later yourself", "Μετακινήστε τον υπότιτλο νωρίτερα ή αργότερα")))
 }
 
 private fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density).toInt()
+
+/** A sample line styled exactly like the player's subtitles, over a dark cinematic frame. */
+private fun subtitlePreview(context: Context): View {
+    val cfg = Core.cfg
+    fun dp(v: Int) = dp(context, v)
+    val sizes = floatArrayOf(16f, 19f, 23f, 27f, 31f)
+    val sample = TextView(context).apply {
+        text = tr("I'll be there in a minute.", "Θα είμαι εκεί σε ένα λεπτό.")
+        textSize = sizes[cfg.subSize.coerceIn(0, 4)]
+        setTextColor(runCatching { Color.parseColor(cfg.subColor) }.getOrDefault(Color.WHITE))
+        gravity = Gravity.CENTER
+        setPadding(dp(8), dp(2), dp(8), dp(2))
+        when (cfg.subBackground) { "solid" -> setBackgroundColor(Color.BLACK); "semi" -> setBackgroundColor(0x99000000.toInt()); else -> background = null }
+        when (cfg.subOutline) { "outline" -> setShadowLayer(4f, 0f, 0f, Color.BLACK); "shadow" -> setShadowLayer(3f, 2f, 2f, Color.BLACK); else -> setShadowLayer(0f, 0f, 0f, 0) }
+    }
+    return FrameLayout(context).apply {
+        setPadding(dp(12), dp(4), dp(12), dp(12))
+        addView(FrameLayout(context).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF3B2A40.toInt(), 0xFF1A2438.toInt(), 0xFF0C1220.toInt())).apply { cornerRadius = dp(16).toFloat() }
+            addView(sample, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(18) })
+        }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(150)))
+    }
+}
 
 internal fun showSubtitleAppearance(context: Context, changed: () -> Unit) {
     val cfg = Core.cfg
@@ -84,27 +140,31 @@ internal fun showSubtitleAppearance(context: Context, changed: () -> Unit) {
     val choices = listOf(
         Choice("Size", "subSize", arrayOf("Small", "Medium", "Large", "Extra large", "Largest"), (0..4).toList(), cfg.subSize),
         Choice("Text color", "subColor", arrayOf("White", "Yellow", "Cyan", "Green", "Magenta"),
-            listOf("#FFFFFF", "#FFFF00", "#00FFFF", "#00FF00", "#FF00FF"), cfg.subColor),
+            listOf("#FFFFFF", "#FFFF00", "#00FFFF", "#00FF00", "#FF00FF"), cfg.subColor.uppercase()),
         Choice("Background", "subBackground", arrayOf("None", "Semi-transparent", "Black"), listOf("none", "semi", "solid"), cfg.subBackground),
         Choice("Outline", "subOutline", arrayOf("None", "Shadow", "Outline"), listOf("none", "shadow", "outline"), cfg.subOutline)
     )
+    fun current(c: Choice) = c.values.indexOf(c.selected).takeIf { it >= 0 }?.let { el(c.labels[it]) }
     showSubtitleMenu(context, choices.map { choice ->
         choice.title to {
-            AlertDialog.Builder(context).setTitle(el(choice.title))
-                .setSingleChoiceItems(elAll(choice.labels), choice.values.indexOf(choice.selected)) { dialog, index ->
-                    cfg.update(JSONObject().put(choice.key, choice.values[index]))
-                    changed()
-                    dialog.dismiss()
-                }.setNegativeButton(el("Cancel"), null).show()
-            Unit
+            // Each choice reopens the appearance menu, so the preview shows the result straight away.
+            showSubtitleMenu(context, choice.labels.mapIndexed { index, label -> label to {
+                cfg.update(JSONObject().put(choice.key, choice.values[index]))
+                changed()
+                showSubtitleAppearance(context, changed)
+            } }, choice.title, selected = choice.values.indexOf(choice.selected), header = subtitlePreview(context))
         }
     } + ("Reset appearance" to {
         cfg.update(JSONObject().put("subSize", 1).put("subColor", "#FFFFFF").put("subBackground", "semi").put("subOutline", "shadow"))
         changed()
-    }))
+        showSubtitleAppearance(context, changed)
+    }), "Subtitle appearance", details = choices.map(::current) + tr("Medium, white, semi-transparent, shadow", "Μεσαίο, λευκό, ημιδιαφανές, σκιά"),
+        header = subtitlePreview(context))
 }
 
-internal const val PLAYER_ACCENT = 0xFF7B5BF5.toInt()
+internal const val PLAYER_ACCENT = 0xFF7B68FF.toInt()
+internal const val PLAYER_ACCENT_DIM = 0x667B68FF
+internal const val PLAYER_ACCENT_LIGHT = 0xFFB3A8FF.toInt()
 
 /** Pill-shaped text button, used for floating actions (Skip intro, Next episode, Play on TV). */
 internal fun playerControl(context: Context, label: String, action: () -> Unit): Button {
@@ -115,9 +175,9 @@ internal fun playerControl(context: Context, label: String, action: () -> Unit):
         setStroke(dp(width).coerceAtLeast(1), stroke)
     }
     val shape = StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_pressed), surface(0xFF5B45C2.toInt(), Color.WHITE))
-        addState(intArrayOf(android.R.attr.state_focused), surface(PLAYER_ACCENT, Color.WHITE, 2))
-        addState(intArrayOf(), surface(0xCC1B1A2B.toInt(), 0x66FFFFFF))
+        addState(intArrayOf(android.R.attr.state_pressed), surface(0xFFDADAE6.toInt(), Color.WHITE))
+        addState(intArrayOf(android.R.attr.state_focused), surface(Color.WHITE, Color.WHITE, 2))
+        addState(intArrayOf(), surface(0xB3141420.toInt(), 0x40FFFFFF))
     }
     return Button(context).apply {
         text = label
@@ -130,7 +190,8 @@ internal fun playerControl(context: Context, label: String, action: () -> Unit):
         gravity = Gravity.CENTER
         textSize = 14f
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(0xFFF5F8FF.toInt())
+        setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+            intArrayOf(0xFF0B0B10.toInt(), 0xFF0B0B10.toInt(), 0xFFF5F8FF.toInt())))
         background = shape
         setOnClickListener { action() }
     }
@@ -298,9 +359,10 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
             setPadding(pad, pad, pad, pad)
             background = StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_pressed), circle(0x55FFFFFF, 0))
-                addState(intArrayOf(android.R.attr.state_focused), circle(0x40FFFFFF, Color.WHITE))
+                addState(intArrayOf(android.R.attr.state_focused), circle(0xF2FFFFFF.toInt(), 0))
                 addState(intArrayOf(), circle(0x00000000, 0))
             }
+            imageTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(0xFF0B0B10.toInt(), Color.WHITE))
             isFocusable = true
             layoutParams = LinearLayout.LayoutParams(size, size).apply { marginEnd = dp(6) }
             setOnClickListener { action() }

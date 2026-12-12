@@ -18,6 +18,21 @@ async function api(path, body) {
   return j;
 }
 
+// 6.0: light or dark theme (a device preference, kept in this browser) and ambient light from the artwork on screen.
+const THEME_KEY = 'nemesis-theme';
+function applyTheme(choice = localStorage.getItem(THEME_KEY) || 'dark') {
+  const light = choice === 'light' || (choice === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f3f4f8' : '#07070b');
+}
+applyTheme();
+matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => applyTheme());
+function setAmbient(url) {
+  const b = document.body;
+  if (url && /^(https?:|\/)/.test(url)) { b.style.setProperty('--ambient', `url("${url.replace(/["\\\n]/g, '')}")`); b.classList.add('has-ambient'); }
+  else b.classList.remove('has-ambient');
+}
+
 const ICON = {
   info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg>',
   calendar: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-14 5h2m3 0h2m3 0h1"/></svg>',
@@ -139,6 +154,7 @@ const route = (re, fn) => routes.push([re, fn]);
 async function render() {
   clearInterval(pollTimer);
   CARD.clear();
+  setAmbient(null);
   const h = location.hash.replace(/^#/, '') || '/home';
   document.body.classList.toggle('playing', h.startsWith('/play/'));
   const tab = h.split('/')[1];
@@ -444,6 +460,7 @@ route(/^\/home$/, async () => {
       const featuredRow = rows.find(row => row.items[0]?.background);
       if (featuredRow) {
         const title = featuredRow.items[0];
+        setAmbient(title.background);
         $('#home-feature').innerHTML = `<article class="home-feature">
           <img src="${esc(title.background)}" alt="" onerror="this.remove()">
           <div class="feature-copy"><span class="feature-meta">${esc([featuredRow.title, title.year].filter(Boolean).join(' · '))}</span>
@@ -1470,6 +1487,7 @@ async function addToCategory(T) {
 function drawTitle(T) {
   const scrollY = window.scrollY;
   const bg = T.background || T.poster || '';
+  setAmbient(bg);
   const watchedMovie = T.watch?.status === 'watched';
   // Details: full-screen artwork behind, details on the left, seasons and episodes on the right.
   let html = `<div class="mbg">${bg ? `<img src="${esc(bg)}" alt="" onerror="this.src!=='${esc(T.poster || '')}'&&'${esc(T.poster || '')}'?this.src='${esc(T.poster || '')}':this.remove()">` : ''}</div>
@@ -2066,6 +2084,7 @@ function drawSettings() {
     group(t('SETTINGS_GROUP_LANGUAGE_DISPLAY'), [
       sel('uiLanguage', t('SETTINGS_INTERFACE_LANGUAGE'), '', Object.entries(UI_LANGUAGE_NAMES), s.uiLanguage || 'en'),
       sel('uiZoom', t('SETTINGS_UI_ZOOM'), t('SETTINGS_UI_ZOOM_DESC'), [[60, '60%'], [70, '70%'], [80, '80%'], [90, '90%'], [100, '100%'], [115, '115%'], [130, '130%']], s.uiZoom || 100, true),
+      `<div class="r"><span class="grow"><b>Theme</b><small>Dark suits a TV in a dim room. Applies to this device.</small></span><span class="theme-picker" role="group" aria-label="Theme">${[['dark', 'Dark'], ['light', 'Light'], ['system', 'System']].map(([k, label]) => `<button data-theme-choice="${k}" aria-pressed="${(localStorage.getItem(THEME_KEY) || 'dark') === k}">${label}</button>`).join('')}</span></div>`,
       sw('showTitles', t('SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS'), '', false),
       sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
       sw('launchOnBoot', 'Open Nemesis Player at startup', 'Try to open the app after Android finishes starting.', false),
@@ -2088,11 +2107,12 @@ function drawSettings() {
       sw('showSourceFallback', 'Show the source subtitle if there is no translation', 'Also shown while the first part is being translated.', true),
     ]),
     group('Subtitle appearance', [
+      subPreview(),
       sel('subSize', t('SETTINGS_SUBTITLES_SIZE'), '', [[0, t('SIZE_SMALL')], [1, t('SIZE_MEDIUM')], [2, t('SIZE_LARGE')], [3, t('SIZE_XL')], [4, t('SIZE_XXL')]], s.subSize ?? 1, true),
       sel('subColor', t('SETTINGS_SUBTITLES_COLOR'), '', [['#FFFFFF', t('SETTINGS_SUBTITLES_COLOR_WHITE')], ['#FFFF00', t('SETTINGS_SUBTITLES_COLOR_YELLOW')], ['#00FFFF', t('SETTINGS_SUBTITLES_COLOR_CYAN')], ['#00FF00', t('SETTINGS_SUBTITLES_COLOR_GREEN')], ['#FF00FF', t('SETTINGS_SUBTITLES_COLOR_MAGENTA')]], s.subColor || '#FFFFFF'),
+      `<div class="r swatch-row"><span class="grow"><b>Quick colours</b><small>Choose a colour, the preview above changes with it.</small></span><span class="swatches" role="group" aria-label="Subtitle colour">${[['#FFFFFF', 'White'], ['#FFFF00', 'Yellow'], ['#00FFFF', 'Cyan'], ['#00FF00', 'Green'], ['#FF00FF', 'Magenta']].map(([c, n]) => `<button class="swatch" data-swatch="${c}" aria-label="${n}" aria-pressed="${(s.subColor || '#FFFFFF').toUpperCase() === c}" style="--sw:${c}"></button>`).join('')}</span></div>`,
       sel('subBackground', t('SETTINGS_SUBTITLES_BACKGROUND'), '', [['none', t('BG_NONE')], ['semi', t('BG_SEMI')], ['solid', t('BG_SOLID')]], s.subBackground || 'semi'),
       sel('subOutline', t('SETTINGS_SUBTITLES_EDGES'), '', [['none', t('EDGE_NONE')], ['shadow', t('SETTINGS_SUBTITLES_EDGES_SHADOW')], ['outline', t('EDGE_OUTLINE')]], s.subOutline || 'shadow'),
-      subPreview(),
       link('#/ai', t('SETTINGS_AI_SUBS'), t('SETTINGS_AI_SUBS_DESC')),
     ]),
   ].join('');
@@ -2183,6 +2203,10 @@ function drawSettings() {
   });
   if (settingsTab === 'general') drawRemoteSetup();
   if (settingsTab === 'rules') drawStreamRules();
+  document.querySelectorAll('[data-theme-choice]').forEach((b) => b.onclick = () => {
+    localStorage.setItem(THEME_KEY, b.dataset.themeChoice); applyTheme();
+    document.querySelectorAll('[data-theme-choice]').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+  });
   $('#screen-pin')?.addEventListener('click', () => window.Android.setScreenPinned(!window.Android.isScreenPinned()));
   bindAudioLanguage(s);
   const saveSources = async (list, focus) => {
@@ -2216,6 +2240,11 @@ function drawSettings() {
     document.querySelectorAll('#sheet [data-add-source]').forEach((option) => {
       option.onclick = () => { closeSheet(); saveSources([...current(), option.dataset.addSource], `[data-source-remove="${option.dataset.addSource}"]`); };
     });
+  });
+  document.querySelectorAll('[data-swatch]').forEach((b) => b.onclick = () => {
+    const select = $('select[data-cfg="subColor"]');
+    if (!select || select.value === b.dataset.swatch) return;
+    select.value = b.dataset.swatch; select.onchange?.();
   });
   document.querySelectorAll('select[data-cfg]').forEach((select) => {
     select.onchange = async () => {
