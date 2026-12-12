@@ -1,0 +1,7 @@
+LibVLC for Android (org.videolan.android:libvlc-all:3.7.5)
+Copyright VideoLAN and LibVLC contributors.
+Licensed under the GNU Lesser General Public License version 2.1.
+License: LGPL-2.1.txt in this directory.
+Android source and build scripts: https://code.videolan.org/videolan/libvlcjni
+VLC engine source: https://code.videolan.org/videolan/vlc
+Published artifact: https://central.sonatype.com/artifact/org.videolan.android/libvlc-all/3.7.5
