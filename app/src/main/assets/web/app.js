@@ -2756,7 +2756,7 @@ route(/^\/ai$/, async () => {
   if (location.hash !== '#/ai') return;
   let list = c.providers.map((p) => ({ ...p }));
   const MAXP = 10;
-  const groups = [['API key', ['openai', 'gemini', 'xai', 'openrouter', 'deepseek', 'mistral', 'groq', 'together', 'cerebras', 'fireworks']], ['Own server', ['custom']], ['Experimental', ['anthropic']]];
+  const groups = [['API key', ['openai', 'gemini', 'xai', 'openrouter', 'deepseek', 'mistral', 'groq', 'together', 'cerebras', 'fireworks']], ['Add-ons and own servers', ['custom']], ['Experimental', ['anthropic']]];
   const kindOf = (id) => c.kinds.find((k) => k.id === id);
   const modes = [['fallback', 'Automatic', 'Translate when no usable subtitle in your language is available.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
   let mode = c.mode;
@@ -2796,7 +2796,7 @@ route(/^\/ai$/, async () => {
   const keep = () => { const v = { u: $('#lurl').value, m: $('#lmodel').value }; return v; };
   const bind = () => {
     $('#local-model-first').onchange = (event) => { localModelFirst = event.target.checked; };
-    const hint = () => { const k = kindOf($('#nkind').value); $('#nhint').innerHTML = k.id === 'anthropic' ? 'Experimental. Needs a paid API key — a Claude subscription cannot be used here. Get a key at console.anthropic.com' : k.keyUrl ? `Get a key at ${esc(new URL(k.keyUrl).host)}` : 'For an OpenAI-compatible server (leave the key empty if it needs none)'; $('#nmodel').placeholder = k.model ? `Model (default ${k.model})` : 'Model (optional — automatic)'; $('#nurl').placeholder = `Server address (default ${k.baseUrl})`; };
+    const hint = () => { const k = kindOf($('#nkind').value); $('#nhint').innerHTML = k.id === 'anthropic' ? 'Experimental. Needs a paid API key — a Claude subscription cannot be used here. Get a key at console.anthropic.com' : k.keyUrl ? `Get a key at ${esc(new URL(k.keyUrl).host)}` : 'Any OpenAI-compatible address: a translation add-on you installed, or a model server you run. Nemesis only calls the address you enter. Leave the key empty if it needs none.'; $('#nmodel').placeholder = k.model ? `Model (default ${k.model})` : 'Model (optional — automatic)'; $('#nurl').placeholder = `Server address (default ${k.baseUrl})`; };
     $('#nkind').onchange = hint; hint();
     document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { const v = keep(); mode = b.dataset.mode; draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; }; });
     document.querySelectorAll('[data-a]').forEach((b) => {
@@ -3039,7 +3039,7 @@ route(/^\/(sources|setup)$/, async (view) => {
       const result = await api('/api/plugins/streams/import', { config });
       $('#src').value = [...new Set([...sourceLinks(), ...result.providers])].join('\n');
       streamOutput.textContent = result.providers.length
-        ? `Found ${result.providers.length} stream provider link(s). Save providers to apply. ${result.skipped ? `${result.skipped} entries require manual setup.` : ''}`
+        ? `Found ${result.providers.length} stream provider link(s). Save providers to apply. ${result.skipped ? `${result.skipped} entries have no install link: open each add-on's own configure page and paste the install link it gives you.` : ''}`
         : 'No direct stream provider links were found in this export.';
     } catch (e) { streamOutput.textContent = 'Could not import this AIOStreams export.'; }
   };

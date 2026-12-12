@@ -241,8 +241,11 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
     private fun chat(p: Prov, system: String, user: String, keys: List<String>, quick: Boolean = false): String {
         val endpoint = p.baseUrl.toHttpUrlOrNull() ?: throw AiError("Enter a valid translation provider URL")
         val loopback = endpoint.host in setOf("localhost", "127.0.0.1", "::1")
+        // Add-ons and own servers on the home network (for example a Home Assistant add-on) may use plain http.
+        val homeNetwork = p.kind == "custom" && (endpoint.host.endsWith(".local") ||
+            Regex("^(10|192\\.168|172\\.(1[6-9]|2\\d|3[01]))\\.").containsMatchIn(endpoint.host))
         if (endpoint.username.isNotEmpty() || endpoint.password.isNotEmpty()) throw AiError("Enter credentials in the provider settings")
-        if (!p.local && !endpoint.isHttps && !loopback) throw AiError("Cloud translation providers require HTTPS")
+        if (!p.local && !endpoint.isHttps && !loopback && !homeNetwork) throw AiError("Cloud translation providers require HTTPS")
         return when (p.type) {
             "anthropic" -> chatAnthropic(p, system, user)
             "gemini" -> chatGemini(p, system, user)

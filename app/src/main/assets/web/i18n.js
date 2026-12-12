@@ -333,7 +333,7 @@ const EL_TEXT = new Map(Object.entries({
   'When to translate': 'Πότε γίνεται μετάφραση', 'Only when I ask': 'Μόνο όταν το ζητώ', 'Never translate on this tablet.': 'Ποτέ μετάφραση σε αυτό το tablet.',
   'After a download, if the Pi has no Greek subtitle (or is off), translate here.': 'Μετά από λήψη, αν το Pi δεν έχει ελληνικό υπότιτλο (ή είναι κλειστό), μετάφραση εδώ.',
   'Add a provider': 'Προσθήκη παρόχου', 'Add to list': 'Προσθήκη στη λίστα', 'API key': 'Κλειδί API', 'Model name': 'Όνομα μοντέλου', 'Test local model': 'Δοκιμή τοπικού μοντέλου',
-  'Local model (always first)': 'Τοπικό μοντέλο (πάντα πρώτο)', 'Own server': 'Δικός σας server',
+  'Local model (always first)': 'Τοπικό μοντέλο (πάντα πρώτο)', 'Add-ons and own servers': 'Πρόσθετα και δικοί σας servers',
   'Enter an API key first.': 'Βάλτε πρώτα κλειδί API.',
   'Discover includes US movie and series catalogs from eight streaming services.': 'Η Ανακάλυψη περιλαμβάνει καταλόγους ΗΠΑ από οκτώ υπηρεσίες streaming.',
   // Player choices and menu

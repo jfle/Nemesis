@@ -4,8 +4,10 @@ Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/release
 
 ## 6.1.1
 
-- **AI translation uses official API keys only.** The ChatGPT plan and Grok plan sign-ins are removed, along with any sign-in tokens they stored on the device. If you used one, add an OpenAI or xAI API key under Settings → AI subtitles; other providers keep working unchanged.
-- **Stream source import no longer builds add-on links.** Importing a stream-source export now adds only the manifest addresses you configured yourself. Presets that only stored service credentials are skipped and counted as such.
+Nemesis now works like an add-on host: it ships no third-party content sources or unofficial sign-ins, and you add those yourself from the add-on's own page.
+
+- **Stream providers come only from install links you add.** Importing a stream-source export adds the manifest addresses it contains. Entries that only hold service credentials are no longer turned into add-on links; open that add-on's own configure page and paste the install link it gives you.
+- **AI translation uses API keys or AI add-ons.** The built-in ChatGPT plan and Grok plan sign-ins are removed, along with the sign-in tokens they stored. Add an OpenAI or xAI API key, or point "AI add-on or own server" at any OpenAI-compatible address, which now also accepts plain http on your home network (for example a Home Assistant add-on).
 
 ## 6.1.0: first public release
 
