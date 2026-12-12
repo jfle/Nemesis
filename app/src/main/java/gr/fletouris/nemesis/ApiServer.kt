@@ -360,7 +360,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     }
                     val issue = when {
                         m.has("_error") -> "Provider could not be reached."
-                        EmbeddedStreams.isWrapper(m) -> "AIOStreams-type wrappers can't be used: add the stream providers directly in NemeStreams."
+                        EmbeddedStreams.isWrapper(m) -> "Metadata and subtitle wrappers serve no streams: add a stream add-on instead."
                         !hasStreams -> "This provider does not serve streams."
                         else -> null
                     }

@@ -27,11 +27,14 @@ internal object EmbeddedStreams {
             Regex("^/api/[a-z]+/aio/").containsMatchIn(url.encodedPath.lowercase())
     }
 
+    /**
+     * Metadata and subtitle wrappers that serve no streams of their own. Stream aggregators such as AIOStreams are
+     * regular stream add-ons and are not wrappers.
+     */
     fun isWrapper(manifest: JSONObject): Boolean {
         val id = manifest.optString("id").lowercase()
         val name = manifest.optString("name").lowercase()
-        return "aiostreams" in id || "aiometadata" in id || "ai-greek-subs" in id || "subtitles-greek" in id ||
-            name.startsWith("aiostreams") || name.startsWith("aiometadata")
+        return "aiometadata" in id || "ai-greek-subs" in id || "subtitles-greek" in id || name.startsWith("aiometadata")
     }
 
     data class SourceImport(val providers: List<String>, val skipped: Int)

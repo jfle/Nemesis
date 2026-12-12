@@ -105,7 +105,7 @@ class AiTranslatorTest {
         try {
             val st = store(local.base, a.base to "ka", b.base to "kb").apply { localModelFirst = true }   // optional order since 4.8.2
             val tr = AiTranslator(st)
-            assertEquals(listOf("Local model", "AI add-on or own server (OpenAI-compatible)", "AI add-on or own server (OpenAI-compatible)"), tr.chain().map { it.label })
+            assertEquals(listOf("Local model", "Own server (OpenAI-compatible)", "Own server (OpenAI-compatible)"), tr.chain().map { it.label })
 
             var r = tr.translate(cues, "Greek")
             assertEquals("LOC Line 1", r.cues[0].text); assertEquals(0, a.chatCalls)
@@ -141,7 +141,7 @@ class LocalSessionTest {
             st.update(JSONObject().put("localUrl", "http://127.0.0.1:$port/v1").put("providers", org.json.JSONArray().put(JSONObject().put("kind", "custom").put("baseUrl", cloud.base).put("key", "k"))))
             val tr = AiTranslator(st)
             val t0 = System.currentTimeMillis()
-            assertEquals(listOf("AI add-on or own server (OpenAI-compatible)"), tr.chain().map { it.label })
+            assertEquals(listOf("Own server (OpenAI-compatible)"), tr.chain().map { it.label })
             val r = tr.translate((1..8).map { Cue(it * 3000L, it * 3000L + 2000, "Line $it") }, "Greek")
             assertEquals("CLOUD Line 1", r.cues[0].text)
             assertTrue("took ${System.currentTimeMillis() - t0} ms", System.currentTimeMillis() - t0 < 5000)

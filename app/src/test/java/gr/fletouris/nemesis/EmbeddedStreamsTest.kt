@@ -11,7 +11,8 @@ class EmbeddedStreamsTest {
         // Self-hosted providers on any port are fine.
         assertEquals("http://192.168.1.2:8444/manifest.json", EmbeddedStreams.manifestUrl("http://192.168.1.2:8444/"))
         assertEquals("https://provider.example/abc/manifest.json", EmbeddedStreams.manifestUrl("addon://provider.example/abc/manifest.json"))
-        assertTrue(EmbeddedStreams.isWrapper(JSONObject().put("id", "org.aiostreams")))
+        // Stream aggregators such as AIOStreams are regular stream add-ons.
+        assertFalse(EmbeddedStreams.isWrapper(JSONObject().put("id", "org.aiostreams").put("name", "AIOStreams")))
         assertTrue(EmbeddedStreams.isWrapper(JSONObject().put("name", "AIOMetadata (Greek setup)")))
         assertFalse(EmbeddedStreams.isWrapper(JSONObject().put("name", "Direct provider")))
     }
