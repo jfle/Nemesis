@@ -382,7 +382,17 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             .map { libraryCard(it, h, fetchGenres = false) }.sortedByDescending { it.optLong("lastWatched") }.toList())
     }
 
-    fun accountLibrary(force: Boolean = false): JSONArray {
+    // A live event needs the new history, not every series' episode list.
+    private val libraryLock = Any()
+    fun refreshHistory() {
+        val account = Core.account.accountId ?: return
+        history?.all(force = true)
+        synchronized(libraryLock) {
+            client.invalidate("account-library:${OnlinePlayback.sourceKey(account)}")
+        }
+    }
+
+    fun accountLibrary(force: Boolean = false): JSONArray = synchronized(libraryLock) {
         val account = Core.account.accountId ?: return JSONArray()
         val key = "account-library:${OnlinePlayback.sourceKey(account)}"
         if (force) client.invalidate(key)
@@ -470,13 +480,14 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     /** "Continue watching": movies in progress and series with an unwatched next episode, most recent first. */
     fun continueWatching(): JSONArray {
         val h = history ?: return JSONArray()
-        val items = h.all(force = true).values.filter { !it.optBoolean("removed") || it.optJSONObject("state")?.str("lastWatched") != null }
+        val items = h.all().values.filter { !it.optBoolean("removed") || it.optJSONObject("state")?.str("lastWatched") != null }
             .filter { !h.isShortPlay(it) }
             .filter { h.lastWatched(it.optString("_id")) > 0 && !h.isDismissed(it.optString("_id")) }
             .sortedByDescending { h.lastWatched(it.optString("_id")) }.take(30)
         val res = arrayOfNulls<JSONObject>(items.size)
-        items.mapIndexed { i, it ->
-            Thread {
+        val workers = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val jobs = items.mapIndexed { i, it ->
+            workers.submit {
                 res[i] = runCatching {
                     val id = it.optString("_id"); val type = it.optString("type")
                     val card = JSONObject().put("id", id).put("type", type).put("name", it.optString("name"))
@@ -495,8 +506,10 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                             .put("epTitle", ep?.optString("title") ?: "").put("pct", ep?.opt("pct") ?: JSONObject.NULL).put("download", stateFor(next))
                     } else null
                 }.getOrNull()
-            }.also { t -> t.start() }
-        }.forEach { it.join() }
+            }
+        }
+        workers.shutdown()
+        jobs.forEach { it.get() }
         return JSONArray(res.filterNotNull())
     }
 

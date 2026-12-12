@@ -1244,11 +1244,18 @@ const typeName = (type) => (type === 'series' ? t('TYPE_SERIES') : t('TYPE_MOVIE
 
 // Watch status for catalog posters (Discover, Home, Search): from the account library, the quick preview first
 // (movies watched / in progress, series started), then the full library (series watched or episodes left).
-let WATCH = null; let watchLoading = null; let watchFull = false;
-function watchOf(id) {
-  const items = (watchFull && SLIB?.items) || WATCH;
-  return items ? items.find((x) => x.id === id) || null : null;
+let WATCH = null; let watchLoading = null;
+let watchRevision = 0;
+function resetAccountCache() {
+  ++libraryRevision; ++watchRevision;
+  SLIB = WATCH = watchLoading = null;
+  libraryLoadedAt = 0;
 }
+function indexWatch(items) {
+  WATCH = new Map(items.map(item => [item.id, item]));
+  markPosters();
+}
+function watchOf(id) { return WATCH?.get(id) || null; }
 function watchMark(m) {
   const w = watchOf(m.id);
   if (!w) return '';
@@ -1267,15 +1274,12 @@ function markPosters(root = document) {
 }
 async function loadWatchMarks(force = false) {
   if (!force && (WATCH || watchLoading)) return watchLoading;
-  watchLoading = (async () => {
-    try {
-      const preview = await api('/api/account-library?preview=1');
-      if (!preview.signedIn) { WATCH = []; watchFull = false; return; }
-      WATCH = preview.items; markPosters();
-      if (!SLIB || force) SLIB = await api('/api/account-library');
-      watchFull = true; markPosters();
-    } catch { /* offline or not signed in: posters simply show no watch status */ } finally { watchLoading = null; }
-  })();
+  const revision = ++watchRevision;
+  watchLoading = api('/api/account-library?preview=1').then(preview => {
+    if (revision === watchRevision) indexWatch(preview.signedIn ? preview.items : []);
+  }).catch(() => {}).finally(() => {
+    if (revision === watchRevision) watchLoading = null;
+  });
   return watchLoading;
 }
 
@@ -1445,8 +1449,18 @@ function drawLibrary() {
     };
   });
 }
+let libraryRevision = 0, libraryLoadedAt = 0;
 async function loadAccountLib(refresh) {
-  try { SLIB = await api(`/api/account-library${refresh ? '?refresh=1' : ''}`); drawLibrary(); } catch (e) { const box = $('#libbody'); if (box && !SLIB) box.innerHTML = `<div class="empty"><div class="big">${ICON.err}</div><h2>Couldn't load your library</h2><p class="muted">${esc(e.message)}</p></div>`; }
+  try {
+    const revision = ++libraryRevision;
+    const library = await api(`/api/account-library${refresh ? '?refresh=1' : ''}`);
+    if (revision !== libraryRevision) return;
+    SLIB = library;
+    libraryLoadedAt = Date.now();
+    ++watchRevision; watchLoading = null;
+    indexWatch(library.items);
+    drawLibrary();
+  } catch (e) { const box = $('#libbody'); if (box && !SLIB) box.innerHTML = `<div class="empty"><div class="big">${ICON.err}</div><h2>Couldn't load your library</h2><p class="muted">${esc(e.message)}</p></div>`; }
 }
 route(/^\/library$/, async () => {
   window.titleSource = 'library';
@@ -1457,11 +1471,14 @@ route(/^\/library$/, async () => {
   $('#app').innerHTML = `${pageHeader('My Library', { brand: true, action: `<button class="header-action" id="librefresh" aria-label="Refresh library" title="Refresh library">${ICON.refresh}</button>` })}<div class="page" id="libbody">${SLIB ? '' : '<div class="lgrid" aria-label="Loading library">' + '<div class="lcard sk"><div class="lc-img"></div></div>'.repeat(12) + '</div>'}</div>`;
   const refreshButton = $('#librefresh');
   refreshButton.onclick = () => { toast('Refreshing your library…'); loadAccountLib(true); };
-  if (SLIB) drawLibrary();
+  if (SLIB) {
+    drawLibrary();
+    if (!forceLibraryRefresh && Date.now() - libraryLoadedAt < 120000) return;
+  }
   const preview = await api('/api/account-library?preview=1');
   if (!refreshButton.isConnected) return;
   if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Pair this player with your Nemesis Server to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
-  if (!SLIB) { SLIB = preview; drawLibrary(); }
+  if (!SLIB) { libraryLoadedAt = 0; SLIB = preview; drawLibrary(); }
   const refresh = forceLibraryRefresh;
   forceLibraryRefresh = false;
   await loadAccountLib(refresh);
@@ -1645,7 +1662,9 @@ async function notificationsSheet() {
 
 // The server reported a change (another device, the web console): redraw what is on screen.
 window.serverChanged = () => {
-  SLIB = null; forceLibraryRefresh = true; SRV_TITLE.clear();
+  ++libraryRevision;
+  SLIB = null; libraryLoadedAt = 0; SRV_TITLE.clear();
+  loadWatchMarks(true);
   if (!actionSheet.hidden) return;
   if (/^#\/(home)?$|^#\/library|^#\/title\//.test(location.hash || '#/')) render();
 };
@@ -2936,11 +2955,11 @@ function bindServerBlock(box) {
   on('#server-check', async (event) => { event.currentTarget.disabled = true; try { refresh(await api('/api/server/connect', {})); } catch (e) { toast(e.message); } });
   on('#server-signout', async () => {
     if (!confirm('Sign this player out of your Nemesis Server? It stops syncing until you pair it again.')) return;
-    try { LIB = null; SLIB = null; refresh(await api('/api/server/signout', {})); } catch (e) { toast(e.message); }
+    try { LIB = null; resetAccountCache(); refresh(await api('/api/server/signout', {})); } catch (e) { toast(e.message); }
   });
   on('#server-forget', async () => {
     if (!confirm('Remove this server from the player?')) return;
-    try { LIB = null; SLIB = null; refresh(await api('/api/server/forget', {})); } catch (e) { toast(e.message); }
+    try { LIB = null; resetAccountCache(); refresh(await api('/api/server/forget', {})); } catch (e) { toast(e.message); }
   });
   on('#server-diagnostics', async () => {
     try {
@@ -2978,7 +2997,7 @@ function bindServerBlock(box) {
         if (!panel.isConnected || screen !== location.hash || panel.hidden) return;
         const r = await api('/api/server/pair/status', {});
         if (r.state === 'approved') {
-          LIB = SLIB = null;
+          LIB = null; resetAccountCache();
           toast(`Paired as ${r.profile || 'your profile'}`);
           refresh(await api('/api/server/status'));
           return;

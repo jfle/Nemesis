@@ -207,7 +207,7 @@ class MainActivity : AppCompatActivity() {
         // Live updates from the Nemesis Server while the player is on screen: refetch, then let the page redraw.
         Core.nemesis.flushSoon()
         Core.nemesis.startLive {
-            runCatching { Core.browse.accountLibrary(force = true) }
+            runCatching { Core.browse.refreshHistory() }
             runOnUiThread { if (foreground) web.evaluateJavascript("window.serverChanged && window.serverChanged()", null) }
         }
     }
