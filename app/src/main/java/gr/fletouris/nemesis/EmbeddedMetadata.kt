@@ -23,6 +23,10 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         val years: Boolean = true,
         /** Niche catalogs whose titles are often not cached by debrid services: show only instant titles by default. */
         val instantDefault: Boolean = false,
+        /** Manifest URL of the add-on that serves this catalog; null for built-in catalogs. */
+        val addon: String? = null,
+        /** The add-on catalog accepts a skip value, so it can load more pages. */
+        val pages: Boolean = true,
     ) {
         fun json() = JSONObject().put("type", type).put("id", id).put("name", name)
             .put("options", JSONArray(options)).put("required", required)
@@ -167,18 +171,23 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                     add(Catalog(type, category.id, category.name, description = category.description,
                         group = "my-categories", instantDefault = true))
                 }
+                addAll(addonCatalogs(type))
             }
         }
     }
 
-    private fun availableServices(type: String): List<Pair<Service, String>> {
-        val names = runCatching { watchProviders(type, tmdbType(type)) }.getOrDefault(emptyList())
-            .mapNotNull { it.str("provider_name") }
-        return services.mapNotNull { service ->
-            val name = service.names.firstOrNull { it in names } ?: return@mapNotNull null
-            service to name
-        }
+    /**
+     * Catalogs from the add-ons you installed, read from each add-on's manifest (the Stremio add-on protocol).
+     * Catalogs that need input other than a genre or skip value (for example search) are left out.
+     */
+    internal fun addonCatalogs(type: String): List<Catalog> {
+        val providers = cfg.streamProviders
+        if (providers.isEmpty()) return emptyList()
+        val tasks = providers.map { url -> Callable { url to client.manifest(url) } }
+        val manifests = workers.invokeAll(tasks, 8, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+        return manifests.flatMap { (url, manifest) -> addonCatalogs(url, manifest, type) }
     }
+
 
     private fun watchProviders(type: String, kind: String): List<JSONObject> =
         client.cached("tmdb-services:${cacheKey()}:$type", 86_400_000) {
@@ -197,6 +206,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             val category = Categories.find(catalog.id)
             fillCatalogPage(skip, scanLimit = 5, target = 24) { offset ->
                 val page = when {
+                    catalog.addon != null -> addonPage(catalog, filter, offset, filters)
                     category != null -> categoryPage(category, offset, catalog.type)
                     catalog.id == MINISERIES.id -> miniseriesPage(filter, offset, filters)
                     catalog.id.startsWith("tmdb.") || serviceId != null -> tmdbPage(catalog, offset, filters, serviceId)
@@ -287,6 +297,23 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         val candidates = response.filter { catalog.id != "rated" || it.optDouble("imdbRating") >= 7.5 }
         val next = skip + CINEMETA_PAGE_SIZE
         return Page(cinemetaResults(catalog.type, candidates), next.takeIf { response.isNotEmpty() && it <= 10_000 })
+    }
+
+    /** One page of an add-on catalog: `<add-on>/catalog/<type>/<id>[/genre=…&skip=…].json`. */
+    private fun addonPage(catalog: Catalog, filter: String, skip: Int, filters: DiscoverFilters): Page {
+        val addon = catalog.addon ?: return Page(emptyList(), null)
+        if (skip > 0 && !catalog.pages) return Page(emptyList(), null)
+        fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+        val genre = if (catalog.required) filter else filters.genre.takeIf { it in catalog.genres }.orEmpty()
+        val extra = buildList {
+            if (genre.isNotEmpty()) add("genre=" + enc(genre))
+            if (skip > 0) add("skip=$skip")
+        }.joinToString("&")
+        val id = catalog.id.substringAfter('.').substringAfter('.')
+        val url = "${client.base(addon)}/catalog/${catalog.type}/${enc(id).replace("%3A", ":")}${if (extra.isEmpty()) "" else "/$extra"}.json"
+        val metas = objects(client.getJson(url, 10_000).optJSONArray("metas"))
+        val next = (skip + metas.size).takeIf { catalog.pages && metas.isNotEmpty() && it <= 10_000 }
+        return Page(cinemetaResults(catalog.type, metas), next)
     }
 
     /** The editorial picks first, then (with a TMDB key) the most popular series tagged with the theme's keywords. */
@@ -541,6 +568,40 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         path?.takeIf { it.startsWith("/") }?.let { "https://image.tmdb.org/t/p/$size$it" }
 
     companion object {
+        /** Catalogs one add-on manifest offers for [type]; the id is unique per add-on so two add-ons can't clash. */
+        internal fun addonCatalogs(url: String, manifest: JSONObject, type: String): List<Catalog> {
+            if (manifest.has("_error") || EmbeddedStreams.isWrapper(manifest)) return emptyList()
+            val addonName = manifest.optString("name").ifBlank { "Add-on" }
+            val prefix = "addon." + Integer.toHexString(url.hashCode()) + "."
+            val catalogs = manifest.optJSONArray("catalogs") ?: return emptyList()
+            return (0 until catalogs.length()).mapNotNull { catalogs.optJSONObject(it) }.mapNotNull { c ->
+                if (c.optString("type") != type) return@mapNotNull null
+                val id = c.optString("id").takeIf { it.isNotBlank() && Regex("^[\\w.:%-]{1,120}$").matches(it) } ?: return@mapNotNull null
+                val extras = (0 until (c.optJSONArray("extra")?.length() ?: 0)).mapNotNull { c.optJSONArray("extra")?.optJSONObject(it) }
+                val required = extras.filter { it.optBoolean("isRequired") }.map { it.optString("name") } +
+                    (0 until (c.optJSONArray("extraRequired")?.length() ?: 0)).map { c.optJSONArray("extraRequired")!!.optString(it) }
+                if (required.any { it != "genre" }) return@mapNotNull null
+                val genreExtra = extras.firstOrNull { it.optString("name") == "genre" }
+                val genres = (0 until (genreExtra?.optJSONArray("options")?.length() ?: 0))
+                    .mapNotNull { genreExtra?.optJSONArray("options")?.optString(it)?.takeIf(String::isNotBlank) }
+                val skip = extras.any { it.optString("name") == "skip" } ||
+                    (0 until (c.optJSONArray("extraSupported")?.length() ?: 0)).any { c.optJSONArray("extraSupported")!!.optString(it) == "skip" }
+                val name = c.optString("name").ifBlank { id }
+                val genreRequired = "genre" in required
+                Catalog(type, prefix + id, name, options = if (genreRequired) genres else emptyList(), required = genreRequired,
+                    filterLabel = if (genreRequired) "Genre" else null, description = "From $addonName.", group = "addons",
+                    genres = if (genreRequired) emptyList() else genres, addon = url, pages = skip)
+            }
+        }
+
+    private fun availableServices(type: String): List<Pair<Service, String>> {
+        val names = runCatching { watchProviders(type, tmdbType(type)) }.getOrDefault(emptyList())
+            .mapNotNull { it.str("provider_name") }
+        return services.mapNotNull { service ->
+            val name = service.names.firstOrNull { it in names } ?: return@mapNotNull null
+            service to name
+        }
+
         private const val CINEMETA = "https://v3-cinemeta.strem.io"
         private const val TMDB = "https://api.themoviedb.org/3"
         private const val CINEMETA_PAGE_SIZE = 50

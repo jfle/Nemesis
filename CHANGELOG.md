@@ -4,10 +4,11 @@ Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/release
 
 ## 6.1.1
 
-Nemesis now works like an add-on host: it ships no third-party content sources or unofficial sign-ins, and you add those yourself from the add-on's own page.
+Nemesis now follows the Stremio add-on model: it ships no content sources or unofficial sign-ins, and it supports the same add-on types Stremio does (streams, subtitles, catalogs), installed from each add-on's own link.
 
 - **Stream providers come only from install links you add.** Importing a stream-source export adds the manifest addresses it contains. Entries that only hold service credentials are no longer turned into add-on links; open that add-on's own configure page and paste the install link it gives you.
-- **AI translation uses API keys or AI add-ons.** The built-in ChatGPT plan and Grok plan sign-ins are removed, along with the sign-in tokens they stored. Add an OpenAI or xAI API key, or point "AI add-on or own server" at any OpenAI-compatible address, which now also accepts plain http on your home network (for example a Home Assistant add-on).
+- **AI translation uses official API keys.** The built-in ChatGPT plan and Grok plan sign-ins are removed, along with the sign-in tokens they stored. Add an OpenAI or xAI API key instead. "Own server (OpenAI-compatible)" now also accepts plain http on your home network.
+- **Stremio catalog add-ons.** Add-ons that serve movie or series catalogs show them in Discover under Add-ons, with their genres and endless scrolling. Stream and subtitle add-ons already worked from their install link, including `stremio://` links.
 
 ## 6.1.0: first public release
 
