@@ -185,7 +185,27 @@ async function render() {
   }
   location.hash = '#/home';
 }
-window.addEventListener('hashchange', async () => {
+let discoverSnapshot = null;
+const discoverKey = 'nemesis.discover.origin';
+function backFromDetails() {
+  const saved = JSON.parse(sessionStorage.getItem(discoverKey) || 'null');
+  if (saved && saved.title === location.hash) {
+    if (history.state?.fromDiscover && history.length > 1) history.back();
+    else location.replace('#/discover');
+  } else if (history.length > 1) history.back();
+  else location.replace('#/' + (window.titleSource || 'home'));
+}
+window.backFromDetails = backFromDetails;
+window.addEventListener('hashchange', async (event) => {
+  const prev = new URL(event.oldURL).hash;
+  if (prev === '#/discover' && location.hash.startsWith('#/title/')) {
+    sessionStorage.setItem(discoverKey, JSON.stringify({title:location.hash, filters:DISCOVER}));
+    history.replaceState({...history.state, fromDiscover:true}, '');
+    window.titleSource = 'discover';
+  } else if (!['#/title/','#/person/','#/play/'].some(x=>location.hash.startsWith(x)) && location.hash !== '#/discover') {
+    sessionStorage.removeItem(discoverKey);
+    discoverSnapshot = null;
+  }
   const destination = location.hash;
   navigation.close(null);
   closeSheet();
@@ -639,6 +659,11 @@ const instantKey = (m) => `${m.type}:${m.id}`;
 
 route(/^\/discover$/, async () => {
   window.titleSource = 'discover';
+  const origin = JSON.parse(sessionStorage.getItem(discoverKey) || 'null');
+  const saved = discoverSnapshot;
+  discoverSnapshot = null;
+  if (origin) Object.assign(DISCOVER, origin.filters);
+  sessionStorage.removeItem(discoverKey);
   $('#app').innerHTML = `${pageHeader('Discover', { brand: true, action: `<a class="header-action" href="#/categories" aria-label="Manage categories">Categories</a>` })}<div class="page"><div id="discover-filters"></div><div id="discover-results" aria-live="polite"><p class="muted">Loading catalogs…</p></div></div>`;
   const controls = $('#discover-filters');
   const box = $('#discover-results');
@@ -930,8 +955,22 @@ route(/^\/discover$/, async () => {
     }
   }
 
+  function saveGrid(event) {
+    const card = event.target.closest?.('.poster');
+    if (!card) return;
+    discoverSnapshot = { results: results.slice(), offset, providers, href: card.hash,
+      y: scrollY, filters: JSON.stringify(DISCOVER) };
+  }
+  for (const event of ['focusin','click','keydown','contextmenu']) box.addEventListener(event, saveGrid, true);
   drawFilters();
-  await loadPage(true);
+  if (saved && saved.filters === JSON.stringify(DISCOVER)) {
+    results = saved.results; offset = saved.offset; providers = saved.providers;
+    drawResults();
+    const card = [...box.querySelectorAll('.poster')].find(a => a.hash === saved.href);
+    card?.focus({preventScroll:true});
+    window.scrollTo(0, saved.y);
+    checkInstant(++request);
+  } else await loadPage(true);
 });
 
 // ---------------------------------------------------------------- Title sheet (every poster, everywhere)
@@ -1618,7 +1657,7 @@ function drawTitle(T) {
   const watchedMovie = T.watch?.status === 'watched';
   // Details: full-screen artwork behind, details on the left, seasons and episodes on the right.
   let html = `<div class="mbg">${bg ? `<img src="${esc(bg)}" alt="" onerror="this.src!=='${esc(T.poster || '')}'&&'${esc(T.poster || '')}'?this.src='${esc(T.poster || '')}':this.remove()">` : ''}</div>
-    <div class="mdetails${T.type === 'series' ? ' has-episodes' : ''}"><div class="mtop"><button class="back" aria-label="${t('BACK')}" onclick="history.length>1?history.back():location.hash='#/search'">${ICON.back}</button></div><div class="mcols"><section class="mleft tpage">`;
+    <div class="mdetails${T.type === 'series' ? ' has-episodes' : ''}"><div class="mtop"><button class="back" aria-label="${t('BACK')}" onclick="window.backFromDetails()">${ICON.back}</button></div><div class="mcols"><section class="mleft tpage">`;
   html += `<h1 class="mtitle">${T.logo ? `<img class="mlogo" src="${esc(T.logo)}" alt="${esc(T.name)}" onerror="this.replaceWith(document.createTextNode(this.alt))">` : esc(T.name)}</h1>`;
   html += `<div class="metaline">${T.runtime ? `<span>${esc(T.runtime)}</span>` : ''}${T.year ? `<span>${esc(T.year)}</span>` : ''}${T.rating ? `<span class="imdb"><b>IMDb</b>${esc(T.rating)}</span>` : ''}${T.online ? '' : `<span class="pill">${t('OFFLINE')}</span>`}${watchedMovie ? `<span class="pill seen">${ICON.ok} ${t('WATCHED')}</span>` : T.watch && T.watch.status === 'progress' ? `<span class="pill">${t('PCT_WATCHED', { n: T.watch.pct })}</span>` : ''}${T.type === 'series' && T.watchedCount ? `<span class="pill seen">${t('N_WATCHED', { n: T.watchedCount })}</span>` : ''}</div>`;
   if ((T.genres || []).length) html += `<div class="mgenres">${T.genres.slice(0, 4).map((g) => `<span>${esc(g)}</span>`).join('')}</div>`;
@@ -3044,7 +3083,7 @@ route(/^\/(sources|setup)$/, async (view) => {
 });
 
 // Android back button + app resume hooks
-window.appBack = () => { if (navigation.close()) return true; if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/home') return false; history.back(); return true; };
+window.appBack = () => { if (navigation.close()) return true; if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/home') return false; if (h.startsWith('#/title/')) backFromDetails(); else history.back(); return true; };
 window.appResume = () => { if (/^#\/(downloads|settings)$|^#\/title\//.test(location.hash)) render(); };
 
 // ---------------------------------------------------------------- boot
