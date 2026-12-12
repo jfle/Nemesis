@@ -30,7 +30,7 @@ object AiKinds {
         "together" to Kind("Together AI", "openai", "https://api.together.xyz/v1", "meta-llama/Llama-3.3-70B-Instruct-Turbo", "https://api.together.ai/settings/api-keys"),
         "cerebras" to Kind("Cerebras", "openai", "https://api.cerebras.ai/v1", "llama-3.3-70b", "https://cloud.cerebras.ai"),
         "fireworks" to Kind("Fireworks AI", "openai", "https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/llama-v3p3-70b-instruct", "https://fireworks.ai/account/api-keys"),
-        "custom" to Kind("Own server (OpenAI-compatible)", "openai", "http://192.168.1.10:1234/v1", LOCAL_MODEL, ""),
+        "custom" to Kind("AI add-on or own server (OpenAI-compatible)", "openai", "http://192.168.1.10:1234/v1", LOCAL_MODEL, ""),
     )
     val languages = mapOf("ell" to "Greek", "eng" to "English", "bul" to "Bulgarian", "hrv" to "Croatian", "cze" to "Czech", "dut" to "Dutch", "fra" to "French",
         "deu" to "German", "hun" to "Hungarian", "ita" to "Italian", "pol" to "Polish", "por" to "Portuguese", "rum" to "Romanian", "rus" to "Russian",

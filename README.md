@@ -123,7 +123,6 @@ Sensors follow the device name, not its IP address, so they survive DHCP changes
 
 - **NeMetaData** catalogues: popular and trending, TMDB charts, **regional streaming-service catalogues**, localized titles and artwork, a **complete mini-series** row, genres, years, decades and ratings.
 - **Endless Discover** that loads as you scroll and returns you to the same place.
-- **Works with Stremio add-ons**: paste any add-on's install link. Stream add-ons feed NemeStreams, and catalog add-ons appear in Discover.
 - **NemeStreams** aggregator: add the stream providers you use once. Results are combined, de-duplicated and **ranked for your device, audio language and subtitle fit**, with an **Instant only** switch for cached links.
 - **Stream rules**: cached only, resolution, HDR / Dolby Vision, REMUX, HEVC / AV1, file size, audio languages, release groups and keywords, for playback and downloads.
 - **Prefer compatible files** so the TV gets formats it decodes in hardware.
@@ -145,7 +144,7 @@ Sensors follow the device name, not its IP address, so they survive DHCP changes
 
 - **Release-matched** subtitles from OpenSubtitles and more (group, source, edition, frame rate, file hash).
 - **Audio-based sync** after a download: the whole audio track is analysed and every cue is aligned to the speech, including frame-rate stretches (25 ↔ 23.976) and cut ad breaks. Badges show *Verified in sync*, *Auto-synced −2.5 s* or *Frame rate fixed*.
-- **Translation from any language** with up to **10 ordered AI providers** using your own API key: OpenAI, Claude, Gemini, xAI Grok, DeepSeek, Mistral, Groq, Together, Cerebras, Fireworks, OpenRouter, or a **local model** on your own computer. A **translation history** is kept, and you can also **translate with Claude Pro** by exporting and importing an SRT.
+- **Translation from any language** with up to **10 ordered AI providers** using your own API key or an **AI add-on**: OpenAI, Claude, Gemini, xAI Grok, DeepSeek, Mistral, Groq, Together, Cerebras, Fireworks, OpenRouter, or a **local model** on your own computer. A **translation history** is kept, and you can also **translate with Claude Pro** by exporting and importing an SRT.
 - **Preferred source languages**, how many subtitles to keep per language, and an option to show the source subtitle while a translation is prepared.
 - **Appearance** with live preview (size, colour, background, edges), and **per-title timing nudges** of ±0.5 s that are remembered.
 </details>

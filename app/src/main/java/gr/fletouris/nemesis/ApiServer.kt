@@ -358,22 +358,14 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                         val res = resources.opt(i)
                         res == "stream" || (res is JSONObject && res.optString("name") == "stream")
                     }
-                    val catalogs = (0 until (m.optJSONArray("catalogs")?.length() ?: 0))
-                        .count { m.optJSONArray("catalogs")?.optJSONObject(it)?.optString("type") in setOf("movie", "series") }
                     val issue = when {
                         m.has("_error") -> "Provider could not be reached."
                         EmbeddedStreams.isWrapper(m) -> "AIOStreams-type wrappers can't be used: add the stream providers directly in NemeStreams."
-                        !hasStreams && catalogs == 0 -> "This add-on serves neither streams nor movie or series catalogs."
+                        !hasStreams -> "This provider does not serve streams."
                         else -> null
                     }
-                    val detail = when {
-                        issue != null -> issue
-                        hasStreams && catalogs > 0 -> "Streams, and $catalogs catalog(s) in Discover."
-                        hasStreams -> "Stream provider is available."
-                        else -> "Catalog add-on: $catalogs catalog(s) in Discover."
-                    }
                     out.put(JSONObject().put("ok", issue == null).put("name", m.optString("name", U.redact(u)))
-                        .put("detail", detail))
+                        .put("detail", issue ?: "Stream provider is available."))
                 }
                 return json(JSONObject().put("results", out))
             }

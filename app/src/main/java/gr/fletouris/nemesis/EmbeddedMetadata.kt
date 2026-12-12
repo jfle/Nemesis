@@ -23,10 +23,6 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         val years: Boolean = true,
         /** Niche catalogs whose titles are often not cached by debrid services: show only instant titles by default. */
         val instantDefault: Boolean = false,
-        /** Manifest URL of the add-on that serves this catalog; null for built-in catalogs. */
-        val addon: String? = null,
-        /** The add-on catalog accepts a skip value, so it can load more pages. */
-        val pages: Boolean = true,
     ) {
         fun json() = JSONObject().put("type", type).put("id", id).put("name", name)
             .put("options", JSONArray(options)).put("required", required)
@@ -171,21 +167,8 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                     add(Catalog(type, category.id, category.name, description = category.description,
                         group = "my-categories", instantDefault = true))
                 }
-                addAll(addonCatalogs(type))
             }
         }
-    }
-
-    /**
-     * Catalogs from the add-ons you installed, read from each add-on's manifest (the Stremio add-on protocol).
-     * Catalogs that need input other than a genre or skip value (for example search) are left out.
-     */
-    internal fun addonCatalogs(type: String): List<Catalog> {
-        val providers = cfg.streamProviders
-        if (providers.isEmpty()) return emptyList()
-        val tasks = providers.map { url -> Callable { url to client.manifest(url) } }
-        val manifests = workers.invokeAll(tasks, 8, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
-        return manifests.flatMap { (url, manifest) -> addonCatalogs(url, manifest, type) }
     }
 
     private fun availableServices(type: String): List<Pair<Service, String>> {
@@ -195,59 +178,6 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             val name = service.names.firstOrNull { it in names } ?: return@mapNotNull null
             service to name
         }
-
-        private const val CINEMETA = "https://v3-cinemeta.strem.io"
-        private const val TMDB = "https://api.themoviedb.org/3"
-        private const val CINEMETA_PAGE_SIZE = 50
-        const val DISCOVER_PAGE_TARGET = 50
-        private const val CATALOG_SCAN_LIMIT = 12
-
-        // Keep TMDB's unfiltered offset. Include all matches from the last page so the next request cannot skip any.
-        internal fun fillCatalogPage(
-            skip: Int, scanLimit: Int = CATALOG_SCAN_LIMIT, target: Int = DISCOVER_PAGE_TARGET, fetch: (Int) -> Page,
-        ): Page {
-            val items = linkedMapOf<String, JSONObject>()
-            var nextSkip: Int? = skip
-            repeat(scanLimit) {
-                val offset = nextSkip ?: return Page(items.values.toList(), null)
-                val page = try {
-                    fetch(offset)
-                } catch (error: Exception) {
-                    if (items.isEmpty() || error is InterruptedException) throw error
-                    return Page(items.values.toList(), offset)
-                }
-                for (item in page.items) items.putIfAbsent(item.getString("id"), item)
-                nextSkip = page.nextSkip?.takeIf { it > offset }
-                if (items.size >= target) return Page(items.values.toList(), nextSkip)
-            }
-            return Page(items.values.toList(), nextSkip)
-        }
-
-        private val ADULT_HISTORY_KEYWORDS = setOf(
-            "erotica", "erotic", "erotic thriller", "eroticism", "softcore", "sexploitation",
-            "hardcore pornography", "pornographic film", "softcore pornography", "hardcore sex", "explicit sex",
-        )
-
-        /** Discover catalog and Home row for complete mini-series; the option is the maximum number of episodes. */
-        val MINISERIES = Catalog("series", "tmdb.miniseries", "Limited series",
-            listOf("Up to 10 episodes", "Up to 6 episodes", "Up to 8 episodes", "Up to 12 episodes", "Up to 15 episodes"),
-            required = true, filterLabel = "Episodes", description = "Completed, single-season series.")
-
-        val POPULAR = Catalog("movie", "top", "Popular", description = "Popular titles from Cinemeta.")
-        val RATED = Catalog("movie", "rated", "Rated 7.5+", description = "Popular titles with an IMDb rating of 7.5 or higher.")
-        /** TMDB genre ids under the Cinemeta genre names used across Discover. */
-        private val TMDB_MOVIE_GENRES = linkedMapOf("Action" to 28, "Adventure" to 12, "Animation" to 16,
-            "Comedy" to 35, "Crime" to 80, "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Fantasy" to 14,
-            "History" to 36, "Horror" to 27, "Music" to 10402, "Mystery" to 9648, "Romance" to 10749, "Sci-Fi" to 878,
-            "Thriller" to 53, "War" to 10752, "Western" to 37)
-        private val TMDB_TV_GENRES = linkedMapOf("Action & Adventure" to 10759, "Animation" to 16,
-            "Comedy" to 35, "Crime" to 80, "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Kids" to 10762,
-            "Mystery" to 9648, "Reality-TV" to 10764, "Sci-Fi & Fantasy" to 10765, "Soap" to 10766,
-            "War & Politics" to 10768, "Western" to 37)
-        internal fun tmdbGenres(type: String): Map<String, Int> = if (type == "series") TMDB_TV_GENRES else TMDB_MOVIE_GENRES
-
-        private val FALLBACK_GENRES = listOf("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary",
-            "Drama", "Family", "Fantasy", "History", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller")
     }
 
     private fun watchProviders(type: String, kind: String): List<JSONObject> =
@@ -267,7 +197,6 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             val category = Categories.find(catalog.id)
             fillCatalogPage(skip, scanLimit = 5, target = 24) { offset ->
                 val page = when {
-                    catalog.addon != null -> addonPage(catalog, filter, offset, filters)
                     category != null -> categoryPage(category, offset, catalog.type)
                     catalog.id == MINISERIES.id -> miniseriesPage(filter, offset, filters)
                     catalog.id.startsWith("tmdb.") || serviceId != null -> tmdbPage(catalog, offset, filters, serviceId)
@@ -358,23 +287,6 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         val candidates = response.filter { catalog.id != "rated" || it.optDouble("imdbRating") >= 7.5 }
         val next = skip + CINEMETA_PAGE_SIZE
         return Page(cinemetaResults(catalog.type, candidates), next.takeIf { response.isNotEmpty() && it <= 10_000 })
-    }
-
-    /** One page of an add-on catalog: `<add-on>/catalog/<type>/<id>[/genre=…&skip=…].json`. */
-    private fun addonPage(catalog: Catalog, filter: String, skip: Int, filters: DiscoverFilters): Page {
-        val addon = catalog.addon ?: return Page(emptyList(), null)
-        if (skip > 0 && !catalog.pages) return Page(emptyList(), null)
-        fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
-        val genre = if (catalog.required) filter else filters.genre.takeIf { it in catalog.genres }.orEmpty()
-        val extra = buildList {
-            if (genre.isNotEmpty()) add("genre=" + enc(genre))
-            if (skip > 0) add("skip=$skip")
-        }.joinToString("&")
-        val id = catalog.id.substringAfter('.').substringAfter('.')
-        val url = "${client.base(addon)}/catalog/${catalog.type}/${enc(id).replace("%3A", ":")}${if (extra.isEmpty()) "" else "/$extra"}.json"
-        val metas = objects(client.getJson(url, 10_000).optJSONArray("metas"))
-        val next = (skip + metas.size).takeIf { catalog.pages && metas.isNotEmpty() && it <= 10_000 }
-        return Page(cinemetaResults(catalog.type, metas), next)
     }
 
     /** The editorial picks first, then (with a TMDB key) the most popular series tagged with the theme's keywords. */
@@ -629,30 +541,57 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         path?.takeIf { it.startsWith("/") }?.let { "https://image.tmdb.org/t/p/$size$it" }
 
     companion object {
-        /** Catalogs one add-on manifest offers for [type]; the id is unique per add-on so two add-ons can't clash. */
-        internal fun addonCatalogs(url: String, manifest: JSONObject, type: String): List<Catalog> {
-            if (manifest.has("_error") || EmbeddedStreams.isWrapper(manifest)) return emptyList()
-            val addonName = manifest.optString("name").ifBlank { "Add-on" }
-            val prefix = "addon." + Integer.toHexString(url.hashCode()) + "."
-            val catalogs = manifest.optJSONArray("catalogs") ?: return emptyList()
-            return (0 until catalogs.length()).mapNotNull { catalogs.optJSONObject(it) }.mapNotNull { c ->
-                if (c.optString("type") != type) return@mapNotNull null
-                val id = c.optString("id").takeIf { it.isNotBlank() && Regex("^[\\w.:%-]{1,120}$").matches(it) } ?: return@mapNotNull null
-                val extras = (0 until (c.optJSONArray("extra")?.length() ?: 0)).mapNotNull { c.optJSONArray("extra")?.optJSONObject(it) }
-                val required = extras.filter { it.optBoolean("isRequired") }.map { it.optString("name") } +
-                    (0 until (c.optJSONArray("extraRequired")?.length() ?: 0)).map { c.optJSONArray("extraRequired")!!.optString(it) }
-                if (required.any { it != "genre" }) return@mapNotNull null
-                val genreExtra = extras.firstOrNull { it.optString("name") == "genre" }
-                val genres = (0 until (genreExtra?.optJSONArray("options")?.length() ?: 0))
-                    .mapNotNull { genreExtra?.optJSONArray("options")?.optString(it)?.takeIf(String::isNotBlank) }
-                val skip = extras.any { it.optString("name") == "skip" } ||
-                    (0 until (c.optJSONArray("extraSupported")?.length() ?: 0)).any { c.optJSONArray("extraSupported")!!.optString(it) == "skip" }
-                val name = c.optString("name").ifBlank { id }
-                val genreRequired = "genre" in required
-                Catalog(type, prefix + id, name, options = if (genreRequired) genres else emptyList(), required = genreRequired,
-                    filterLabel = if (genreRequired) "Genre" else null, description = "From $addonName.", group = "addons",
-                    genres = if (genreRequired) emptyList() else genres, addon = url, pages = skip)
+        private const val CINEMETA = "https://v3-cinemeta.strem.io"
+        private const val TMDB = "https://api.themoviedb.org/3"
+        private const val CINEMETA_PAGE_SIZE = 50
+        const val DISCOVER_PAGE_TARGET = 50
+        private const val CATALOG_SCAN_LIMIT = 12
+
+        // Keep TMDB's unfiltered offset. Include all matches from the last page so the next request cannot skip any.
+        internal fun fillCatalogPage(
+            skip: Int, scanLimit: Int = CATALOG_SCAN_LIMIT, target: Int = DISCOVER_PAGE_TARGET, fetch: (Int) -> Page,
+        ): Page {
+            val items = linkedMapOf<String, JSONObject>()
+            var nextSkip: Int? = skip
+            repeat(scanLimit) {
+                val offset = nextSkip ?: return Page(items.values.toList(), null)
+                val page = try {
+                    fetch(offset)
+                } catch (error: Exception) {
+                    if (items.isEmpty() || error is InterruptedException) throw error
+                    return Page(items.values.toList(), offset)
+                }
+                for (item in page.items) items.putIfAbsent(item.getString("id"), item)
+                nextSkip = page.nextSkip?.takeIf { it > offset }
+                if (items.size >= target) return Page(items.values.toList(), nextSkip)
             }
+            return Page(items.values.toList(), nextSkip)
         }
 
+        private val ADULT_HISTORY_KEYWORDS = setOf(
+            "erotica", "erotic", "erotic thriller", "eroticism", "softcore", "sexploitation",
+            "hardcore pornography", "pornographic film", "softcore pornography", "hardcore sex", "explicit sex",
+        )
+
+        /** Discover catalog and Home row for complete mini-series; the option is the maximum number of episodes. */
+        val MINISERIES = Catalog("series", "tmdb.miniseries", "Limited series",
+            listOf("Up to 10 episodes", "Up to 6 episodes", "Up to 8 episodes", "Up to 12 episodes", "Up to 15 episodes"),
+            required = true, filterLabel = "Episodes", description = "Completed, single-season series.")
+
+        val POPULAR = Catalog("movie", "top", "Popular", description = "Popular titles from Cinemeta.")
+        val RATED = Catalog("movie", "rated", "Rated 7.5+", description = "Popular titles with an IMDb rating of 7.5 or higher.")
+        /** TMDB genre ids under the Cinemeta genre names used across Discover. */
+        private val TMDB_MOVIE_GENRES = linkedMapOf("Action" to 28, "Adventure" to 12, "Animation" to 16,
+            "Comedy" to 35, "Crime" to 80, "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Fantasy" to 14,
+            "History" to 36, "Horror" to 27, "Music" to 10402, "Mystery" to 9648, "Romance" to 10749, "Sci-Fi" to 878,
+            "Thriller" to 53, "War" to 10752, "Western" to 37)
+        private val TMDB_TV_GENRES = linkedMapOf("Action & Adventure" to 10759, "Animation" to 16,
+            "Comedy" to 35, "Crime" to 80, "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Kids" to 10762,
+            "Mystery" to 9648, "Reality-TV" to 10764, "Sci-Fi & Fantasy" to 10765, "Soap" to 10766,
+            "War & Politics" to 10768, "Western" to 37)
+        internal fun tmdbGenres(type: String): Map<String, Int> = if (type == "series") TMDB_TV_GENRES else TMDB_MOVIE_GENRES
+
+        private val FALLBACK_GENRES = listOf("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary",
+            "Drama", "Family", "Fantasy", "History", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller")
+    }
 }
