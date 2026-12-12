@@ -2,6 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.2.1
+
+- Nemesis Player is now licensed under the **GNU GPL version 3 or later**. Third-party licenses and an additional permission for the Google Cast libraries are in THIRD_PARTY_NOTICES.md and ship with the app.
+- **TMDB credit**: Settings › About and the catalog settings show the TMDB logo and notice ("This product uses the TMDB API but is not endorsed or certified by TMDB").
+
 ## 6.2.0
 
 - **AIOStreams is the stream source.** Nemesis now connects to one AIOStreams instance instead of mixing several stream add-ons itself. Set up your add-ons and debrid service in AIOStreams and paste its install link under Settings › Nemesis Server & stream source. If you had several stream add-ons, only the first is kept: replace it with your AIOStreams link.

@@ -19,7 +19,7 @@ This guide takes you from a fresh TV box or tablet to a fully set-up Nemesis Pla
 
 ## 1. Download the APK
 
-Open the [latest release](https://github.com/jfle/Nemesis/releases/latest) and download **`NemesisPlayer-x.y.z.apk`** (for example `NemesisPlayer-6.2.0.apk`). One APK works on every supported device.
+Open the [latest release](https://github.com/jfle/Nemesis/releases/latest) and download **`NemesisPlayer-x.y.z.apk`** (for example `NemesisPlayer-6.2.1.apk`). One APK works on every supported device.
 
 ## 2. Install it
 
@@ -46,7 +46,7 @@ Pick the method that fits your device.
 
    ```
    adb connect <box-ip>:5555
-   adb install -r NemesisPlayer-6.2.0.apk
+   adb install -r NemesisPlayer-6.2.1.apk
    ```
 
    Accept the debugging prompt on the TV the first time. `-r` also updates an existing installation without losing your settings.

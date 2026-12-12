@@ -222,6 +222,16 @@ Nemesis checks this repository's releases and installs updates from inside the a
 
 Nemesis Player is a media player. It does not host, index, provide or distribute any films, series or other content, and it ships without any stream providers. You add your own sources, and you are responsible for having the right to access and download what you watch.
 
+## License
+
+Nemesis Player is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License version 3](LICENSE) or (at your option) any later version. It comes with no warranty. Third-party components and their licenses, plus an additional permission for the Google Cast libraries, are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Credits
+
+<img src="docs/tmdb-logo.svg" alt="TMDB" height="24">
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Metadata and images come from [The Movie Database (TMDB)](https://www.themoviedb.org). Streaming availability is provided by [JustWatch](https://www.justwatch.com).
+
 ## For developers
 
 Building, architecture and release signing: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
