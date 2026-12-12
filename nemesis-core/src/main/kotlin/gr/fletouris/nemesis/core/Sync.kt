@@ -292,6 +292,11 @@ class NemesisSync(
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
+    /** Player IMDb id for a server id: from the index, else the server's (cached) metadata. */
+    fun imdbFor(mediaType: String, tmdbId: String): String? = synchronized(lock) {
+        index.entries.firstOrNull { it.value.tmdbId == tmdbId && it.value.mediaType == mediaType }?.key
+    } ?: resolveImdb(mediaType, tmdbId)
+
     /** Server id for a player IMDb id, when the server knows the title. */
     fun refFor(imdbId: String): ItemRef? = synchronized(lock) { index[imdbId] }
 

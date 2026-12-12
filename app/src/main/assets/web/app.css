@@ -1010,3 +1010,24 @@ select option { background: var(--bg2); color: var(--text); }
 .tv .top { background: color-mix(in srgb, var(--bg) 96%, transparent); backdrop-filter: none; }
 .pair-text .btn { width: auto; display: inline-flex; }
 @media (max-width: 759px) { .top { padding-left: 120px; } }
+
+/* 6.1: Nemesis Server features: Watchlist, favorites, ratings and the notifications bell. */
+.mact[data-srv="favorite"].on svg { fill: #ff5d8f; stroke: #ff5d8f; }
+.mact[data-srv="watchlist"].on svg { fill: var(--accent, #9a8bff); }
+.mact[data-srv="rate"].on svg { fill: #ffc861; stroke: #ffc861; }
+.rate-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 20px 14px; }
+.rate-star { display: grid; justify-items: center; gap: 2px; width: 56px; padding: 8px 0 6px; border-radius: 14px;
+  border: 1px solid var(--line, rgba(255,255,255,.12)); background: rgba(255,255,255,.04); color: inherit; font: inherit; cursor: pointer; }
+.rate-star svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.rate-star span { font-size: 13px; opacity: .8; }
+.rate-star.on svg { fill: #ffc861; stroke: #ffc861; }
+.rate-star:focus-visible, .rate-star:focus { outline: 3px solid #fff; outline-offset: 2px; transform: scale(1.06); }
+.header-action.bell { position: relative; }
+.header-action.bell svg { opacity: 1; }
+.header-action.bell .count { position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px;
+  background: #ff5d6c; color: #fff; font-size: 12px; line-height: 20px; text-align: center; font-weight: 700; }
+.notif-list { max-height: 60vh; overflow: auto; }
+#sheet .notif svg { opacity: .45; }
+#sheet .notif.unread svg { opacity: 1; }
+#sheet .notif.unread > span { font-weight: 700; }
+@media (max-width: 520px) { .rate-row { gap: 6px; } .rate-star { width: calc(20% - 5px); } }

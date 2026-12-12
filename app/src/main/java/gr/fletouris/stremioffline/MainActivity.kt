@@ -204,6 +204,12 @@ class MainActivity : AppCompatActivity() {
         web.evaluateJavascript("window.appResume && window.appResume()", null)
         HomeChannel.refresh(this)
         chatGptHandler.post(chatGptCheck)
+        // Live updates from the Nemesis Server while the player is on screen: refetch, then let the page redraw.
+        Core.nemesis.flushSoon()
+        Core.nemesis.startLive {
+            runCatching { Core.browse.accountLibrary(force = true) }
+            runOnUiThread { if (foreground) web.evaluateJavascript("window.serverChanged && window.serverChanged()", null) }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -220,6 +226,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         foreground = false
+        Core.nemesis.stopLive()
         chatGptHandler.removeCallbacks(chatGptCheck)
         // 4.1: hidden apps lock again as soon as Nemesis Player leaves the screen (including after opening one of them)
         MyApps.lockAll()

@@ -157,6 +157,14 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 }
                 p == "/api/server/status" -> return json(Core.nemesis.status())
                 p == "/api/server/diagnostics" -> return json(Core.nemesis.diagnostics())
+                p == "/api/server/title" -> {
+                    val type = s.parameters["type"]?.firstOrNull().orEmpty()
+                    val id = s.parameters["id"]?.firstOrNull().orEmpty()
+                    if (type !in setOf("movie", "series") || !Regex("tt\\d{1,10}").matches(id)) throw ApiError(400, "Unknown title.")
+                    return json(Core.nemesis.titleState(type, id))
+                }
+                p == "/api/server/watchlist" -> return json(JSONObject().put("items", Core.nemesis.watchlistItems()))
+                p == "/api/server/notifications" -> return json(Core.nemesis.notifications(s.parameters["unread"]?.firstOrNull() == "true"))
                 p == "/api/account-library" -> return json(JSONObject()
                     .put("items", if (s.parameters["preview"] != null) Core.browse.accountLibraryPreview()
                         else Core.browse.accountLibrary(s.parameters["refresh"] != null))
@@ -319,6 +327,18 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 if (result.optString("state") == "approved") { Core.history.clear(); Thread { runCatching { Core.history.all(force = true) } }.start() }
                 return json(result)
             }
+            "/api/server/rate", "/api/server/favorite", "/api/server/watchlist" -> {
+                val type = b.optString("type"); val id = b.optString("id")
+                if (type !in setOf("movie", "series") || !Regex("tt\\d{1,10}").matches(id)) throw ApiError(400, "Unknown title.")
+                when (p) {
+                    "/api/server/rate" -> Core.nemesis.rate(type, id, if (b.isNull("rating")) null else b.optDouble("rating").takeIf { it in 0.5..10.0 }
+                        ?: throw ApiError(400, "Ratings go from half a star to 10."))
+                    "/api/server/favorite" -> Core.nemesis.favorite(type, id, b.optBoolean("on"))
+                    else -> Core.nemesis.watchlist(type, id, b.optBoolean("on"), b.str("title"), b.str("poster"))
+                }
+                return json(Core.nemesis.titleState(type, id))
+            }
+            "/api/server/notifications/read" -> { Core.nemesis.markRead(b.str("id")); return json(Core.nemesis.notifications(false)) }
             "/api/server/pair/cancel" -> { Core.nemesis.cancelPairing(); return json(Core.nemesis.status()) }
             "/api/server/signout" -> { Core.nemesis.signOut(); Core.history.clear(); return json(Core.nemesis.status()) }
             "/api/server/forget" -> { Core.nemesis.forgetServer(); Core.history.clear(); return json(Core.nemesis.status()) }

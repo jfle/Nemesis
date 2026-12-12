@@ -34,6 +34,33 @@ class OkHttpTransport(private val base: OkHttpClient, private val ua: String) : 
     }
 }
 
+/** Server-Sent Events over OkHttp for the change feed. Same cleartext rule as [OkHttpTransport]. */
+class OkHttpStreamTransport(private val base: OkHttpClient, private val ua: String) : StreamTransport {
+    @Volatile private var call: okhttp3.Call? = null
+    override fun stream(request: HttpRequest, onLine: (String) -> Boolean): Int {
+        if (request.url.startsWith("http://", true) && !EndpointSelector.isPrivate(request.url))
+            throw IOException("Plain HTTP is only used on the local network.")
+        // The server sends a heartbeat every 25 s: a silent minute means the connection is gone.
+        val client = base.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS).readTimeout(70, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS).build()
+        val builder = Request.Builder().url(request.url).header("User-Agent", ua)
+        request.headers.forEach { (k, v) -> builder.header(k, v) }
+        val c = client.newCall(builder.get().build()).also { call = it }
+        try {
+            c.execute().use { r ->
+                if (!r.isSuccessful) return r.code
+                val source = r.body?.source() ?: return r.code
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (!onLine(line)) break
+                }
+                return r.code
+            }
+        } finally { if (call === c) call = null }
+    }
+    override fun cancel() { call?.cancel() }
+}
+
 /**
  * Device-local storage under no-backup files: never part of Config Master replication, settings backups or
  * Android backup. Values marked secret are sealed with a key that lives in the Android Keystore.
@@ -86,6 +113,12 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     private val sync = NemesisSync(api, syncKv, ::videoIds, ::titleMeta, SystemClock) { android.util.Log.i("NemesisSync", it) }
         .also { it.metadataConfigured = profile?.metadataConfigured == true }
     @Volatile private var connectedAt = 0L
+    private val features = NemesisFeatures(api, sync)
+    private val feed = ChangeFeed(api, OkHttpStreamTransport(client.http, client.ua), { onRemoteChange() },
+        { android.util.Log.i("NemesisSync", it) })
+    @Volatile private var changeListener: (() -> Unit)? = null
+    /** Bumped on every change the server reports; the web UI compares it to refetch what it shows. */
+    @Volatile var changeSeq = 0L; private set
 
     /** Identity of the signed-in server profile ("instance:profile"); null when not paired. */
     val accountId: String? get() = profile?.let { p -> p.profileId?.takeIf { tokens.load(SessionKey(p.instanceId, it)) != null }?.let { "${p.instanceId}:$it" } }
@@ -173,6 +206,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
                         ?: r.session.profileName
                     sync.clear()
                     saveProfile(p.copy(profileId = r.session.key.profileId, profileName = name))
+                    if (changeListener != null) feed.start()
                     JSONObject().put("state", "approved").put("profile", name ?: JSONObject.NULL)
                 }
             }
@@ -190,6 +224,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
 
     /** Signs out: revokes this device's session on the server (best effort) and forgets the local tokens and sync state. */
     @Synchronized fun signOut() {
+        feed.stop()
         runCatching { if (signedIn) { connect(); api.logout() } }
         profile?.let { p -> p.profileId?.let { tokens.clear(SessionKey(p.instanceId, it)) } }
         api.key = null
@@ -215,6 +250,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
             .put("pendingChanges", s.pending).put("lastError", s.lastError ?: JSONObject.NULL)
             .put("skippedTitles", s.skippedNoImdb).put("lastSync", if (s.lastPullMs > 0) s.lastPullMs else JSONObject.NULL)
             .put("pairing", pairing?.first?.let(::pairingJson) ?: JSONObject.NULL)
+            .put("live", feed.isRunning).put("changeSeq", changeSeq)
     }
 
     /** Removes the address whose [status] id matches (so the UI never holds the full ingress URL). */
@@ -255,10 +291,67 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     fun flushSoon() { if (signedIn) Thread { runCatching { connect(); sync.flush() } }.apply { name = "nemesis-flush" }.start() }
 
     private fun signOutLocally() {
+        feed.stop()
         profile?.let { p -> p.profileId?.let { tokens.clear(SessionKey(p.instanceId, it)) } }
         api.key = null
         profile?.let { saveProfile(it.copy(profileId = null, profileName = null)) }
     }
+
+    // ---------------------------------------------------------------- live updates
+
+    /**
+     * Follows the server's change feed while the player is on screen. [onChange] runs (debounced) after the server
+     * reports a change and after every reconnect, on a background thread.
+     */
+    fun startLive(onChange: () -> Unit) {
+        changeListener = onChange
+        if (signedIn) Thread { runCatching { connect() }; if (signedIn) feed.start() }.apply { name = "nemesis-live" }.start()
+    }
+
+    fun stopLive() = feed.stop()
+
+    private fun onRemoteChange() {
+        changeSeq++
+        runCatching { sync.flush() }
+        changeListener?.invoke()
+    }
+
+    // ---------------------------------------------------------------- ratings, favorites, Watchlist, notifications
+
+    private fun <T> guard(block: () -> T): T {
+        if (!signedIn) throw ApiError(400, "Pair this player with your Nemesis Server first.")
+        return try { connect(); block() }
+        catch (e: SessionDeadException) { signOutLocally(); throw ApiError(401, "Your server session ended. Pair this player again.") }
+        catch (e: RateLimitedException) { throw ApiError(429, "Too many requests. Try again in ${e.retryAfterSec} seconds.") }
+        catch (e: NemesisException) { throw ApiError(if (e.status in 400..499) e.status else 502, e.message ?: "The server refused the change.") }
+        catch (e: IOException) { throw ApiError(503, "Your Nemesis Server is not reachable.") }
+    }
+
+    private fun org(j: kotlinx.serialization.json.JsonElement) = JSONObject(j.toString())
+
+    fun titleState(type: String, imdbId: String): JSONObject = guard {
+        val s = features.titleState(type, imdbId)
+        JSONObject().put("rating", s.rating ?: JSONObject.NULL).put("favorite", s.favorite).put("watchlist", s.inWatchlist)
+    }
+
+    fun rate(type: String, imdbId: String, rating: Double?) = guard { features.rate(type, imdbId, rating) }
+    fun favorite(type: String, imdbId: String, on: Boolean) = guard { features.favorite(type, imdbId, on) }
+    fun watchlist(type: String, imdbId: String, on: Boolean, title: String?, poster: String?) =
+        guard { features.watchlist(type, imdbId, on, title, poster) }
+
+    /** Watchlist items with the player's IMDb id where known (titles the server only knows by TMDB id are kept). */
+    fun watchlistItems(): JSONArray = guard {
+        val list = features.watchlist() ?: return@guard JSONArray()
+        val items = (list["items"] as? kotlinx.serialization.json.JsonArray).orEmpty()
+        JSONArray(items.mapNotNull { e ->
+            val o = org(e)
+            val type = o.optString("mediaType"); val tmdb = o.optString("tmdbId")
+            o.put("imdbId", sync.imdbFor(type, tmdb) ?: JSONObject.NULL)
+        })
+    }
+
+    fun notifications(unreadOnly: Boolean): JSONObject = guard { org(features.notifications(unreadOnly)) }
+    fun markRead(id: String?) = guard { features.markRead(id) }
 
     // ---------------------------------------------------------------- ports
 

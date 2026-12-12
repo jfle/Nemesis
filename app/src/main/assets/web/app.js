@@ -57,6 +57,10 @@ const ICON = {
   eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   film: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
   vlc: '<svg viewBox="0 0 24 24"><path d="M12 3l7 17H5z"/><path d="M8 13h8"/></svg>',
+  heart: '<svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0112 7.4 4.3 4.3 0 0119.5 10c0 5.4-7.5 10-7.5 10z"/></svg>',
+  bookmark: '<svg viewBox="0 0 24 24"><path d="M6.5 3.5h11v17L12 16.5l-5.5 4z"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15zM10 20.5a2.2 2.2 0 004 0"/></svg>',
 };
 
 function ring(pct, state) {
@@ -440,16 +444,25 @@ function vlcIntent(item) {
 // ---------------------------------------------------------------- Home and release calendar
 route(/^\/home$/, async () => {
   window.titleSource = 'home';
-  $('#app').innerHTML = `${pageHeader(t('NAV_HOME'), { brand: true, action: `<a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a>` })}
-    <div class="page"><div id="home-feature"></div><div id="home-setup"></div><div id="home-continue"></div><section class="home-discover"><div class="section-heading">
+  $('#app').innerHTML = `${pageHeader(t('NAV_HOME'), { brand: true, action: `<button class="header-action icon-only bell" id="notif-bell" hidden aria-label="Notifications" title="New episodes">${ICON.bell}</button><a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a>` })}
+    <div class="page"><div id="home-feature"></div><div id="home-setup"></div><div id="home-continue"></div><div id="home-watchlist"></div><section class="home-discover"><div class="section-heading">
       <h2>Discover</h2><a class="inline-action" href="#/discover">Explore catalogs${ICON.chev}</a>
     </div><div id="home-rows"><p class="muted">Loading titles…</p></div></section></div>`;
   const setup = $('#home-setup');
   const continuation = $('#home-continue');
   const discovery = $('#home-rows');
+  $('#notif-bell').onclick = notificationsSheet;
   await Promise.all([
     api('/api/config').then((cfg) => {
       if (setup.isConnected && !cfg.signedIn) setup.innerHTML = '<p><a class="btn blue" href="#/setup">Connect your Nemesis Server</a></p>';
+      if (!cfg.signedIn) return;
+      paintBell();
+      return api('/api/server/watchlist').then(({ items }) => {
+        const box = $('#home-watchlist');
+        const titles = items.filter((i) => i.imdbId && (i.mediaType === 'movie' || i.mediaType === 'series'))
+          .map((i) => ({ id: i.imdbId, type: i.mediaType, name: i.title || '', poster: i.poster || `/art/${i.imdbId}/poster.jpg` }));
+        if (box?.isConnected && titles.length) box.innerHTML = shelf('Your Watchlist', titles.map(tile).join(''), 'h2');
+      });
     }).catch(() => {}),
     api('/api/continue').then(({ items }) => {
       if (continuation.isConnected && items.length) continuation.innerHTML =
@@ -1484,6 +1497,105 @@ async function addToCategory(T) {
   });
 }
 
+// ---------------------------------------------------------------- Nemesis Server: Watchlist, favorites, ratings
+const SRV_TITLE = new Map(); // "type/id" -> { rating, favorite, watchlist }
+const starText = (r) => (r == null ? '' : `${Number.isInteger(r) ? r : r.toFixed(1)}/10`);
+function serverActs(T) {
+  const st = SRV_TITLE.get(`${T.type}/${T.id}`) || {};
+  return [
+    `<button class="mact${st.watchlist ? ' on' : ''}" data-srv="watchlist" aria-pressed="${!!st.watchlist}">${ICON.bookmark}<span>${st.watchlist ? 'On Watchlist' : 'Watchlist'}</span></button>`,
+    `<button class="mact${st.favorite ? ' on' : ''}" data-srv="favorite" aria-pressed="${!!st.favorite}">${ICON.heart}<span>${st.favorite ? 'Favorite' : 'Add to favorites'}</span></button>`,
+    `<button class="mact${st.rating != null ? ' on' : ''}" data-srv="rate">${ICON.star}<span>${st.rating != null ? `Your rating ${starText(st.rating)}` : 'Rate'}</span></button>`,
+  ];
+}
+function paintServerActs(T) {
+  const st = SRV_TITLE.get(`${T.type}/${T.id}`) || {};
+  const html = serverActs(T);
+  ['watchlist', 'favorite', 'rate'].forEach((kind, i) => {
+    const old = $(`#app [data-srv="${kind}"]`); if (!old) return;
+    const tmp = document.createElement('div'); tmp.innerHTML = html[i];
+    const fresh = tmp.firstElementChild;
+    old.className = fresh.className; old.innerHTML = fresh.innerHTML;
+    if (fresh.hasAttribute('aria-pressed')) old.setAttribute('aria-pressed', fresh.getAttribute('aria-pressed'));
+  });
+  return st;
+}
+function bindServerActs(T) {
+  const key = `${T.type}/${T.id}`;
+  const save = async (path, body, msg) => {
+    try { SRV_TITLE.set(key, await api(path, { type: T.type, id: T.id, ...body })); paintServerActs(T); if (msg) toast(msg); }
+    catch (e) { toast(e.message); }
+  };
+  $('#app [data-srv="watchlist"]')?.addEventListener('click', () => {
+    const on = !SRV_TITLE.get(key)?.watchlist;
+    save('/api/server/watchlist', { on, title: T.name, poster: T.poster }, on ? 'Added to your Watchlist' : 'Removed from your Watchlist');
+  });
+  $('#app [data-srv="favorite"]')?.addEventListener('click', () => {
+    const on = !SRV_TITLE.get(key)?.favorite;
+    save('/api/server/favorite', { on }, on ? 'Added to favorites' : 'Removed from favorites');
+  });
+  $('#app [data-srv="rate"]')?.addEventListener('click', () => rateSheet(T, (rating) =>
+    save('/api/server/rate', { rating }, rating == null ? 'Rating removed' : `Rated ${starText(rating)}`).then(closeSheet)));
+  api(`/api/server/title?type=${T.type}&id=${encodeURIComponent(T.id)}`)
+    .then((st) => { SRV_TITLE.set(key, st); if (location.hash.includes(T.id)) paintServerActs(T); }).catch(() => {});
+}
+function rateSheet(T, done) {
+  const cur = SRV_TITLE.get(`${T.type}/${T.id}`)?.rating;
+  const pick = cur == null ? 0 : Math.round(cur);
+  sheet(`<h3>Rate ${esc(T.name)}</h3><p class="sheet-copy muted">Kept on your Nemesis Server, for this profile only.${cur != null ? ` Current rating: ${starText(cur)}.` : ''}</p>
+    <div class="rate-row" role="radiogroup" aria-label="Rating out of 10">${Array.from({ length: 10 }, (_, i) => i + 1).map((n) =>
+      `<button class="rate-star${n <= pick ? ' on' : ''}" role="radio" aria-checked="${n === pick}" data-rate="${n}" aria-label="${n} out of 10">${ICON.star}<span>${n}</span></button>`).join('')}</div>
+    ${cur != null ? `<button class="opt" data-rate-clear>${ICON.x}<span>Remove rating</span></button>` : ''}`);
+  const stars = [...actionSheet.querySelectorAll('[data-rate]')];
+  const light = (n) => stars.forEach((b) => b.classList.toggle('on', +b.dataset.rate <= n));
+  stars.forEach((b) => {
+    b.onclick = () => done(+b.dataset.rate);
+    b.onfocus = b.onmouseenter = () => light(+b.dataset.rate);
+  });
+  actionSheet.querySelector('.rate-row').onmouseleave = () => light(pick);
+  actionSheet.querySelector('[data-rate-clear]')?.addEventListener('click', () => done(null));
+  (stars[Math.max(0, pick - 1)] || stars[0]).focus({ preventScroll: true });
+}
+
+// New-episode notifications from the server: a bell on Home with the unread count.
+async function paintBell() {
+  const bell = $('#notif-bell'); if (!bell) return;
+  try {
+    const { unreadCount } = await api('/api/server/notifications?unread=true');
+    if (!bell.isConnected) return;
+    bell.hidden = false;
+    bell.querySelector('.count')?.remove();
+    if (unreadCount) bell.insertAdjacentHTML('beforeend', `<b class="count">${unreadCount > 99 ? '99+' : unreadCount}</b>`);
+    bell.setAttribute('aria-label', unreadCount ? `Notifications, ${unreadCount} new` : 'Notifications');
+  } catch { /* not paired, or the server is away: no bell */ }
+}
+async function notificationsSheet() {
+  let data;
+  try { data = await api('/api/server/notifications'); } catch (e) { toast(e.message); return; }
+  const when = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  const list = data.notifications || [];
+  sheet(`<h3>New episodes</h3>${list.length ? `<div class="notif-list">${list.map((n) => `<button class="opt notif${n.readAt ? '' : ' unread'}" data-notif="${esc(n.id)}" data-show="${esc(n.imdbId || '')}">${ICON.bell}<span>${esc(n.title || '')}<span class="sub">${esc([n.message || code(n.season, n.episode), when.format(new Date(n.createdAt))].join(' · '))}</span></span></button>`).join('')}</div>
+      ${data.unreadCount ? `<button class="opt" data-read-all>${ICON.ok}<span>Mark all as read</span></button>` : ''}`
+    : '<p class="sheet-copy muted">Nothing new. New episodes of series in your library show up here.</p>'}`);
+  actionSheet.querySelectorAll('[data-notif]').forEach((b) => {
+    b.onclick = async () => {
+      api('/api/server/notifications/read', { id: b.dataset.notif }).then(paintBell).catch(() => {});
+      if (b.dataset.show) { closeSheet(); location.hash = `#/title/series/${b.dataset.show}`; }
+      else b.classList.remove('unread');
+    };
+  });
+  actionSheet.querySelector('[data-read-all]')?.addEventListener('click', async () => {
+    try { await api('/api/server/notifications/read', {}); closeSheet(); paintBell(); toast('All caught up'); } catch (e) { toast(e.message); }
+  });
+}
+
+// The server reported a change (another device, the web console): redraw what is on screen.
+window.serverChanged = () => {
+  SLIB = null; forceLibraryRefresh = true; SRV_TITLE.clear();
+  if (!actionSheet.hidden) return;
+  if (/^#\/(home)?$|^#\/library|^#\/title\//.test(location.hash || '#/')) render();
+};
+
 function drawTitle(T) {
   const scrollY = window.scrollY;
   const bg = T.background || T.poster || '';
@@ -1506,6 +1618,7 @@ function drawTitle(T) {
   if (T.trailer) acts.push(`<button class="mact" data-trailer="${esc(T.trailer)}">${ICON.film}<span>${t('TRAILER')}</span></button>`);
   if (LIB?.settings.signedIn && T.type === 'movie') acts.push(`<button class="mact${watchedMovie ? ' on' : ''}" data-library-action="${watchedMovie ? 'unwatched' : 'watched'}">${ICON.eye}<span>${watchedMovie ? t('MARK_UNWATCHED') : t('MARK_WATCHED')}</span></button>`);
   if (LIB?.settings.signedIn && T.canDismiss) acts.push(`<button class="mact" data-library-action="dismiss">${ICON.x}<span>${t('DISMISS')}</span></button>`);
+  if (LIB?.settings.signedIn) acts.push(...serverActs(T));
 
   if (T.type === 'movie') {
     const d = T.download;
@@ -1595,6 +1708,7 @@ function drawTitle(T) {
   if (panel && upnext && !drawTitle.scrolled?.[T.id]) { (drawTitle.scrolled ||= {})[T.id] = true; panel.scrollTop = Math.max(0, upnext.offsetTop - 120); }
 
   $('#app').querySelectorAll('[data-library-action]').forEach((button) => { button.onclick = () => changeLibrary(T.id, T.type, button.dataset.libraryAction); });
+  if (LIB?.settings.signedIn) bindServerActs(T);
   $('#app').querySelectorAll('[data-category-add]').forEach((button) => { button.onclick = () => addToCategory(T); });
   $('#app').querySelectorAll('[data-watch-episode]').forEach((button) => { button.onclick = () => changeLibrary(button.dataset.watchEpisode, 'series', button.dataset.watched === 'true' ? 'unwatched' : 'watched'); });
   $('#app').querySelectorAll('[data-play-online]').forEach((button) => { button.onclick = () => playOnline(T.type, button.dataset.playOnline); });

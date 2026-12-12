@@ -47,6 +47,9 @@ class NemesisClient(
         )
     }
 
+    /** A current access token for a streaming request (SSE), refreshed first when it is close to expiry. */
+    fun bearer(): String = validAccessToken()
+
     fun logout() {
         val k = key ?: return
         runCatching { call("POST", "/api/auth/logout") }
