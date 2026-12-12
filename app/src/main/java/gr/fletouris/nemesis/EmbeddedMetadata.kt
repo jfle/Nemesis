@@ -188,6 +188,67 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         return manifests.flatMap { (url, manifest) -> addonCatalogs(url, manifest, type) }
     }
 
+    private fun availableServices(type: String): List<Pair<Service, String>> {
+        val names = runCatching { watchProviders(type, tmdbType(type)) }.getOrDefault(emptyList())
+            .mapNotNull { it.str("provider_name") }
+        return services.mapNotNull { service ->
+            val name = service.names.firstOrNull { it in names } ?: return@mapNotNull null
+            service to name
+        }
+
+        private const val CINEMETA = "https://v3-cinemeta.strem.io"
+        private const val TMDB = "https://api.themoviedb.org/3"
+        private const val CINEMETA_PAGE_SIZE = 50
+        const val DISCOVER_PAGE_TARGET = 50
+        private const val CATALOG_SCAN_LIMIT = 12
+
+        // Keep TMDB's unfiltered offset. Include all matches from the last page so the next request cannot skip any.
+        internal fun fillCatalogPage(
+            skip: Int, scanLimit: Int = CATALOG_SCAN_LIMIT, target: Int = DISCOVER_PAGE_TARGET, fetch: (Int) -> Page,
+        ): Page {
+            val items = linkedMapOf<String, JSONObject>()
+            var nextSkip: Int? = skip
+            repeat(scanLimit) {
+                val offset = nextSkip ?: return Page(items.values.toList(), null)
+                val page = try {
+                    fetch(offset)
+                } catch (error: Exception) {
+                    if (items.isEmpty() || error is InterruptedException) throw error
+                    return Page(items.values.toList(), offset)
+                }
+                for (item in page.items) items.putIfAbsent(item.getString("id"), item)
+                nextSkip = page.nextSkip?.takeIf { it > offset }
+                if (items.size >= target) return Page(items.values.toList(), nextSkip)
+            }
+            return Page(items.values.toList(), nextSkip)
+        }
+
+        private val ADULT_HISTORY_KEYWORDS = setOf(
+            "erotica", "erotic", "erotic thriller", "eroticism", "softcore", "sexploitation",
+            "hardcore pornography", "pornographic film", "softcore pornography", "hardcore sex", "explicit sex",
+        )
+
+        /** Discover catalog and Home row for complete mini-series; the option is the maximum number of episodes. */
+        val MINISERIES = Catalog("series", "tmdb.miniseries", "Limited series",
+            listOf("Up to 10 episodes", "Up to 6 episodes", "Up to 8 episodes", "Up to 12 episodes", "Up to 15 episodes"),
+            required = true, filterLabel = "Episodes", description = "Completed, single-season series.")
+
+        val POPULAR = Catalog("movie", "top", "Popular", description = "Popular titles from Cinemeta.")
+        val RATED = Catalog("movie", "rated", "Rated 7.5+", description = "Popular titles with an IMDb rating of 7.5 or higher.")
+        /** TMDB genre ids under the Cinemeta genre names used across Discover. */
+        private val TMDB_MOVIE_GENRES = linkedMapOf("Action" to 28, "Adventure" to 12, "Animation" to 16,
+            "Comedy" to 35, "Crime" to 80, "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Fantasy" to 14,
+            "History" to 36, "Horror" to 27, "Music" to 10402, "Mystery" to 9648, "Romance" to 10749, "Sci-Fi" to 878,
+            "Thriller" to 53, "War" to 10752, "Western" to 37)
+        private val TMDB_TV_GENRES = linkedMapOf("Action & Adventure" to 10759, "Animation" to 16,
+            "Comedy" to 35, "Crime" to 80, "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Kids" to 10762,
+            "Mystery" to 9648, "Reality-TV" to 10764, "Sci-Fi & Fantasy" to 10765, "Soap" to 10766,
+            "War & Politics" to 10768, "Western" to 37)
+        internal fun tmdbGenres(type: String): Map<String, Int> = if (type == "series") TMDB_TV_GENRES else TMDB_MOVIE_GENRES
+
+        private val FALLBACK_GENRES = listOf("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary",
+            "Drama", "Family", "Fantasy", "History", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller")
+    }
 
     private fun watchProviders(type: String, kind: String): List<JSONObject> =
         client.cached("tmdb-services:${cacheKey()}:$type", 86_400_000) {
@@ -594,65 +655,4 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             }
         }
 
-    private fun availableServices(type: String): List<Pair<Service, String>> {
-        val names = runCatching { watchProviders(type, tmdbType(type)) }.getOrDefault(emptyList())
-            .mapNotNull { it.str("provider_name") }
-        return services.mapNotNull { service ->
-            val name = service.names.firstOrNull { it in names } ?: return@mapNotNull null
-            service to name
-        }
-
-        private const val CINEMETA = "https://v3-cinemeta.strem.io"
-        private const val TMDB = "https://api.themoviedb.org/3"
-        private const val CINEMETA_PAGE_SIZE = 50
-        const val DISCOVER_PAGE_TARGET = 50
-        private const val CATALOG_SCAN_LIMIT = 12
-
-        // Keep TMDB's unfiltered offset. Include all matches from the last page so the next request cannot skip any.
-        internal fun fillCatalogPage(
-            skip: Int, scanLimit: Int = CATALOG_SCAN_LIMIT, target: Int = DISCOVER_PAGE_TARGET, fetch: (Int) -> Page,
-        ): Page {
-            val items = linkedMapOf<String, JSONObject>()
-            var nextSkip: Int? = skip
-            repeat(scanLimit) {
-                val offset = nextSkip ?: return Page(items.values.toList(), null)
-                val page = try {
-                    fetch(offset)
-                } catch (error: Exception) {
-                    if (items.isEmpty() || error is InterruptedException) throw error
-                    return Page(items.values.toList(), offset)
-                }
-                for (item in page.items) items.putIfAbsent(item.getString("id"), item)
-                nextSkip = page.nextSkip?.takeIf { it > offset }
-                if (items.size >= target) return Page(items.values.toList(), nextSkip)
-            }
-            return Page(items.values.toList(), nextSkip)
-        }
-
-        private val ADULT_HISTORY_KEYWORDS = setOf(
-            "erotica", "erotic", "erotic thriller", "eroticism", "softcore", "sexploitation",
-            "hardcore pornography", "pornographic film", "softcore pornography", "hardcore sex", "explicit sex",
-        )
-
-        /** Discover catalog and Home row for complete mini-series; the option is the maximum number of episodes. */
-        val MINISERIES = Catalog("series", "tmdb.miniseries", "Limited series",
-            listOf("Up to 10 episodes", "Up to 6 episodes", "Up to 8 episodes", "Up to 12 episodes", "Up to 15 episodes"),
-            required = true, filterLabel = "Episodes", description = "Completed, single-season series.")
-
-        val POPULAR = Catalog("movie", "top", "Popular", description = "Popular titles from Cinemeta.")
-        val RATED = Catalog("movie", "rated", "Rated 7.5+", description = "Popular titles with an IMDb rating of 7.5 or higher.")
-        /** TMDB genre ids under the Cinemeta genre names used across Discover. */
-        private val TMDB_MOVIE_GENRES = linkedMapOf("Action" to 28, "Adventure" to 12, "Animation" to 16,
-            "Comedy" to 35, "Crime" to 80, "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Fantasy" to 14,
-            "History" to 36, "Horror" to 27, "Music" to 10402, "Mystery" to 9648, "Romance" to 10749, "Sci-Fi" to 878,
-            "Thriller" to 53, "War" to 10752, "Western" to 37)
-        private val TMDB_TV_GENRES = linkedMapOf("Action & Adventure" to 10759, "Animation" to 16,
-            "Comedy" to 35, "Crime" to 80, "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Kids" to 10762,
-            "Mystery" to 9648, "Reality-TV" to 10764, "Sci-Fi & Fantasy" to 10765, "Soap" to 10766,
-            "War & Politics" to 10768, "Western" to 37)
-        internal fun tmdbGenres(type: String): Map<String, Int> = if (type == "series") TMDB_TV_GENRES else TMDB_MOVIE_GENRES
-
-        private val FALLBACK_GENRES = listOf("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary",
-            "Drama", "Family", "Fantasy", "History", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller")
-    }
 }
