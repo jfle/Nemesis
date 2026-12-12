@@ -78,6 +78,20 @@ class NemesisFeatures(private val client: NemesisClient, private val sync: Nemes
         return buildJsonObject { put("notifications", JsonArray(items)); put("unreadCount", j.int("unreadCount")) }
     }
 
+    /**
+     * Upcoming episodes of library series from the server (TMDB air dates), each with the player's IMDb id. Null when
+     * the server has no metadata provider, so the caller keeps its own calendar.
+     */
+    fun calendar(days: Int = 30): List<JsonObject>? {
+        if (!sync.metadataConfigured) return null
+        val events = (client.call("GET", "/api/calendar", mapOf("days" to days.coerceIn(1, 90).toString())).json["events"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject } ?: return null
+        return events.mapNotNull { e ->
+            val imdb = e.str("seriesTmdbId")?.let { sync.imdbFor("series", it) } ?: return@mapNotNull null
+            JsonObject(e + ("imdbId" to JsonPrimitive(imdb)))
+        }
+    }
+
     fun markRead(id: String?) {
         if (id == null) client.call("POST", "/api/notifications/read-all")
         else client.call("POST", "/api/notifications/${enc(id)}/read")

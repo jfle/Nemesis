@@ -139,24 +139,30 @@ class NemesisSync(
         val cw = (client.call("GET", "/api/history/continue-watching", mapOf("limit" to "100")).json["items"] as? JsonArray)
             ?.mapNotNull { it as? JsonObject }.orEmpty()
 
-        val seriesImdb = (items.filter { it.str("mediaType") == "series" }.mapNotNull(StremioTranslation::imdbOf) +
-            cw.filter { it.str("mediaType") == "series" }.mapNotNull { e -> e.str("tmdbId")?.let { resolveImdb("series", it) } })
+        // TMDB enrichment: titles the server knows only by TMDB id get their IMDb id from the server's metadata
+        // (cached; at most MAX_LOOKUPS_PER_PULL new lookups per pull, the rest follow on later pulls).
+        var lookups = 0
+        fun lookup(type: String, tmdb: String): String? {
+            val cached = StremioTranslation.isImdb(tmdb) || synchronized(lock) { imdbCache.containsKey("$type:$tmdb") }
+            if (!cached) { if (!metadataConfigured || lookups >= MAX_LOOKUPS_PER_PULL) return null; lookups++ }
+            return resolveImdb(type, tmdb)
+        }
+        fun itemImdb(item: JsonObject) = StremioTranslation.imdbOf(item)
+            ?: item.str("mediaType")?.let { t -> item.str("tmdbId")?.let { lookup(t, it) } }
+        val seriesImdb = (items.filter { it.str("mediaType") == "series" }.mapNotNull(::itemImdb) +
+            cw.filter { it.str("mediaType") == "series" }.mapNotNull { e -> e.str("tmdbId")?.let { lookup("series", it) } })
             .distinct()
         val videoIds = runCatching { videos.videoIds(seriesImdb) }.onFailure { log("episode lists unavailable: ${it.javaClass.simpleName}") }
             .getOrDefault(emptyMap()).mapValues { WatchedField.order(it.value) }
-        val result = StremioTranslation.translate(items, history, cw, { videoIds[it] }, ::resolveImdb) { t, id -> runCatching { meta.meta(t, id) }.getOrNull() }
+        val result = StremioTranslation.translate(items, history, cw, { videoIds[it] }, ::lookup) { t, id -> runCatching { meta.meta(t, id) }.getOrNull() }
         // Every history target the server knows also maps imdbId -> server id, so a write for a watched title that
         // is neither in the library nor in Continue watching still lands on the server's existing target.
         val historyIndex = LinkedHashMap<String, ItemRef>()
-        var lookups = 0
         for (e in history) {
             val type = e.str("mediaType") ?: continue
             val tmdb = e.str("tmdbId") ?: continue
             if (result.index.values.any { it.tmdbId == tmdb && it.mediaType == type } || historyIndex.values.any { it.tmdbId == tmdb }) continue
-            val cached = StremioTranslation.isImdb(tmdb) || synchronized(lock) { imdbCache.containsKey("$type:$tmdb") }
-            if (!cached && lookups >= MAX_LOOKUPS_PER_PULL) continue
-            if (!cached) lookups++
-            val imdb = resolveImdb(type, tmdb) ?: continue
+            val imdb = lookup(type, tmdb) ?: continue
             if (imdb !in result.index) historyIndex[imdb] = ItemRef(tmdb, type, null)
         }
         synchronized(lock) {

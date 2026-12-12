@@ -100,6 +100,9 @@ class Config(private val ctx: Context) {
     @Synchronized fun load() {
         val j = U.readJson(file) ?: return
         read(j)
+        // Cutover to Nemesis Server: a Stremio sign-in saved by an older version is never read again; rewrite the
+        // file once so the old key does not stay on disk (or reach Config Master and backups from it).
+        if (listOf("accountKey", "accountEmail", "stremioAuthKey", "stremioEmail").any(j::has)) runCatching { save() }
     }
 
     @Synchronized internal fun restoreBackup(snapshot: JSONObject) {

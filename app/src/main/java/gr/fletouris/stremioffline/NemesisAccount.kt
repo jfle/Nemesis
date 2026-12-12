@@ -353,6 +353,23 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     fun notifications(unreadOnly: Boolean): JSONObject = guard { org(features.notifications(unreadOnly)) }
     fun markRead(id: String?) = guard { features.markRead(id) }
 
+    /** Server calendar in the player's shape, or null when the server can't provide one (no TMDB key, offline). */
+    fun calendar(days: Int): JSONArray? {
+        if (!signedIn) return null
+        return runCatching {
+            connect()
+            val events = features.calendar(days) ?: return null
+            JSONArray(events.map(::org).mapNotNull { e ->
+                val imdb = e.str("imdbId") ?: return@mapNotNull null
+                val season = e.optInt("season"); val number = e.optInt("episode")
+                val release = runCatching { java.time.LocalDate.parse(e.str("airDate")).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }
+                    .getOrNull() ?: return@mapNotNull null
+                JSONObject().put("id", "$imdb:$season:$number").put("showId", imdb).put("show", e.str("seriesTitle") ?: imdb)
+                    .put("title", e.str("episodeTitle") ?: "Episode $number").put("code", U.epCode(season, number)).put("release", release)
+            }.sortedBy { it.optLong("release") })
+        }.getOrNull()
+    }
+
     // ---------------------------------------------------------------- ports
 
     /** Ordered episode ids from Cinemeta's batch call (100 per request), with the per-title meta as fallback. */

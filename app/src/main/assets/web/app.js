@@ -662,6 +662,7 @@ route(/^\/discover$/, async () => {
   let loading = false;
   let checking = 0;     // request whose instant check is running
   let providers = true; // false when no stream provider is set up
+  let autoMore = null;  // watches the Load more button for endless results
   let autoLoads = 0;    // pages fetched automatically to fill an instant-only grid
 
   const current = () => catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog);
@@ -837,7 +838,21 @@ route(/^\/discover$/, async () => {
     $('#more-discover', box)?.addEventListener('click', () => loadPage(false));
     if (focusFrom !== null) box.querySelectorAll('.poster')[focusFrom]?.focus();
     else restore();
+    // Endless results: the next page loads before you reach the end (scrolling, or the remote on the last rows),
+    // and the focused title keeps its focus, so Down simply continues into the new rows.
+    autoMore?.disconnect();
+    const more = $('#more-discover', box);
+    if (more && !loading && 'IntersectionObserver' in window) {
+      autoMore = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) loadPage(false, true); }, { rootMargin: '0px 0px 700px 0px' });
+      autoMore.observe(more);
+    }
   }
+  box.addEventListener('focusin', (event) => {
+    if (loading || offset === null || !event.target.matches?.('.poster')) return;
+    const posters = [...box.querySelectorAll('.discover-grid .poster')];
+    const at = posters.indexOf(event.target);
+    if (at >= 0 && at >= posters.length - 12) loadPage(false, true);
+  });
 
   async function loadPage(reset, automatic = false) {
     if (reset) { request++; results = []; offset = 0; autoLoads = 0; loading = false; }
@@ -2876,7 +2891,9 @@ function bindServerBlock(box) {
             <p>Or open <b>${esc(p.verificationUri)}</b> and enter</p>
             <div class="pair-code" aria-label="Pairing code">${esc(p.userCode)}</div>
             <p class="muted small" id="pair-left"></p>
+            ${p.link && !document.body.classList.contains('tv') ? `<a class="btn blue" id="pair-here" href="${esc(p.link)}" target="_blank" rel="noopener">Approve on this device</a>` : ''}
             <button class="btn grey" id="pair-cancel">Cancel</button></div></div>`;
+      // Tablet or phone: the approval page opens in the browser; this screen keeps polling and finishes on its own.
       panel.querySelector('#pair-cancel').onclick = async () => { await api('/api/server/pair/cancel', {}).catch(() => {}); panel.hidden = true; panel.innerHTML = ''; };
       panel.querySelector('#pair-cancel').focus();
       while (panel.isConnected && screen === location.hash && !panel.hidden) {

@@ -173,6 +173,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
 
     // Upcoming episodes from saved series, with metadata fetched in parallel.
     fun calendar(): JSONArray {
+        // The Nemesis Server's calendar (TMDB air dates, already-watched episodes left out) when it has one.
+        Core.nemesis.calendar(60)?.let { return it }
         val followed = history?.all()?.values.orEmpty().filter { !it.optBoolean("removed") && it.optString("type") == "series" }
         val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
         val since = java.time.Instant.now().minusSeconds(86_400 * 2)

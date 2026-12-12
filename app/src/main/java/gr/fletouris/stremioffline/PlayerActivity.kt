@@ -509,6 +509,11 @@ class PlayerActivity : AppCompatActivity() {
                     if (state == Player.STATE_ENDED) playNext(ended = true)
                 }
 
+                // PLAYER_MIGRATION.md 5.4: progress is flushed when the viewer pauses, so another device resumes here.
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (!isPlaying && pl.playbackState == Player.STATE_READY && !pl.playWhenReady) reportToAccount()
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     Core.diagnostics.error("Media3 playback", error, error.errorCode)
                     if (candidate == null) {

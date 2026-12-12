@@ -311,10 +311,13 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
 
     @Volatile private var lastReport = 0L
 
-    /** During playback: keeps the account's resume point current (every 10 min) in case the app is never closed cleanly. */
+    /**
+     * During playback: keeps the server's resume point current (every 2 min) in case the app is never closed cleanly.
+     * Each report is one small progress event on the Nemesis Server, so other devices resume close to here.
+     */
     fun reportWhilePlaying(mediaId: String, posMs: Long, durMs: Long) {
         val now = System.currentTimeMillis()
-        if (account.accountId == null || !cfg.progressSync || now - lastReport < 600_000) return
+        if (account.accountId == null || !cfg.progressSync || now - lastReport < 120_000) return
         if (durMs <= 0 || posMs.toDouble() / durMs > 0.92) return
         lastReport = now
         Thread { reportPosition(mediaId, posMs, durMs) }.start()

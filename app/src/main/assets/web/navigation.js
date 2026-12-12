@@ -58,6 +58,31 @@ const navigation = (() => {
     return best.el;
   }
 
+  // Side-by-side panels (title details and the episodes column, stream lists): Up and Down stay in the panel the
+  // focus is in. Only at its top or bottom does focus leave, and never into a panel beside it.
+  const COLUMN = '.mleft,.mright,[data-nav-column]';
+  function besides(a, b) {
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    return Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left) <= 0;
+  }
+  function moveInColumn(current, list, key) {
+    const col = current.closest(COLUMN);
+    if (!col) {
+      // Outside the panels, skip any panel that sits beside the current position's column line.
+      return moveVertically(current, list, key);
+    }
+    const inside = moveVertically(current, list.filter(el => col.contains(el)), key);
+    if (inside) return inside;
+    const outside = list.filter(el => {
+      if (col.contains(el)) return false;
+      const other = el.closest(COLUMN);
+      return !other || other.contains(col) || !besides(other, col);
+    });
+    const next = moveVertically(current, outside, key);
+    if (!next && key === 'ArrowDown') col.dispatchEvent(new CustomEvent('nav-end', { bubbles: true }));
+    return next;
+  }
+
   function open() {
     if (!shade.hidden || !sheet.hidden || document.body.classList.contains('playing')) return;
     returnTo = app.contains(document.activeElement) ? document.activeElement : null;
@@ -192,12 +217,23 @@ const navigation = (() => {
     const list = controls(sheet.hidden ? app : sheet);
     if (!list.includes(current)) { focus(list[0] || toggle); return; }
     const vertical = key === 'ArrowUp' || key === 'ArrowDown';
-    const next = vertical ? moveVertically(current, list, key) : moveSideways(current, list, key);
+    const next = vertical ? moveInColumn(current, list, key) : moveSideways(current, list, key);
     verticalFocus = vertical ? next : null;
     if (next) focus(next);
     else if (key === 'ArrowLeft' && sheet.hidden && !document.body.classList.contains('playing')) open();
     else if (key === 'ArrowUp' && sheet.hidden && !document.body.classList.contains('playing')) focus(toggle);
   });
+
+  // The collapsed menu button hides while the page scrolls down and comes back on the way up or at the top.
+  let lastY = window.scrollY;
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    if (y < 60) document.body.classList.remove('nav-away');
+    else if (y > lastY + 4) document.body.classList.add('nav-away');
+    else if (y < lastY - 24) document.body.classList.remove('nav-away');
+    lastY = y;
+  }, { passive: true });
+  window.addEventListener('hashchange', () => document.body.classList.remove('nav-away'));
 
   return { close, remember, restore, controls, focus };
 })();

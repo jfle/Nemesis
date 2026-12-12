@@ -134,3 +134,52 @@ class FeaturesTest {
         assertNotNull(f)
     }
 }
+
+/** Optional TMDB enrichment through the server's metadata (PLAYER_MIGRATION.md section 6). */
+class EnrichmentTest {
+    private val key = SessionKey("inst", "p1")
+
+    private fun setup(metadata: Boolean): Pair<FakeHttp, NemesisSync> {
+        val http = FakeHttp { r ->
+            val path = r.url.substringAfter("8787").substringBefore('?')
+            when (path) {
+                "/api/libraries" -> ok("""{"libraries":[{"id":"lib","isDefault":true}]}""")
+                "/api/libraries/lib/items" -> ok("""{"items":[{"id":"item-m","libraryId":"lib","mediaType":"movie","tmdbId":"603","title":"The Matrix","externalIds":{},"state":{}}],"hasMore":false}""")
+                "/api/history" -> ok("""{"items":[],"hasMore":false}""")
+                "/api/history/continue-watching" -> ok("""{"items":[]}""")
+                "/api/metadata/movie/603" -> ok("""{"details":{"externalIds":{"imdb":"tt0133093"}}}""")
+                "/api/metadata/series/1396" -> ok("""{"details":{"externalIds":{"imdb":"tt0903747"}}}""")
+                "/api/calendar" -> ok("""{"events":[{"seriesTmdbId":"1396","seriesTitle":"Breaking Bad","season":6,"episode":1,"episodeTitle":"Pilot","airDate":"2027-01-05"}]}""")
+                else -> err(404, "not_found")
+            }
+        }
+        val clock = FakeClock()
+        val store = MemStore().apply { save(StoredSession(key, "A", "R", clock.now, 900_000, null)) }
+        val client = NemesisClient(http, store, clock, "http://h:8787").also { it.key = key }
+        val sync = NemesisSync(client, MemKv(), { emptyMap() }, { _, _ -> null }, clock).also { it.metadataConfigured = metadata }
+        return http to sync
+    }
+
+    @Test fun tmdbOnlyItemGetsImdbIdFromServerMetadata() {
+        val (_, sync) = setup(true)
+        val doc = sync.pull().single()
+        assertEquals("tt0133093", doc.str("_id"))
+        assertEquals(ItemRef("603", "movie", "item-m"), sync.refFor("tt0133093"))
+        assertEquals(0, sync.status().skippedNoImdb)
+    }
+
+    @Test fun withoutMetadataTheItemIsSkippedAndCounted() {
+        val (http, sync) = setup(false)
+        assertTrue(sync.pull().isEmpty())
+        assertEquals(1, sync.status().skippedNoImdb)
+        assertTrue(http.requests.none { it.url.contains("/api/metadata/") })
+    }
+
+    @Test fun calendarMapsToPlayerIds() {
+        val (http, sync) = setup(true)
+        val f = NemesisFeatures(NemesisClient(http, MemStore().apply { save(StoredSession(key, "A", "R", 1_000_000L, 900_000, null)) }, FakeClock(), "http://h:8787").also { it.key = key }, sync)
+        val e = f.calendar(60)!!.single()
+        assertEquals("tt0903747", e.str("imdbId"))
+        assertNull(NemesisFeatures(NemesisClient(http, MemStore(), FakeClock(), "http://h:8787"), setup(false).second).calendar(60))
+    }
+}

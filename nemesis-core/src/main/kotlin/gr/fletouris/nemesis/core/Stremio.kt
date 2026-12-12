@@ -39,7 +39,7 @@ object StremioTranslation {
         for (item in items) {
             val type = item.str("mediaType") ?: continue
             val tmdbId = item.str("tmdbId") ?: continue
-            val imdb = imdbOf(item)
+            val imdb = imdbOf(item) ?: resolveImdb(type, tmdbId)
             if (imdb == null) { skipped++; continue }
             if (imdb in out) continue
             val state = item["state"] as? JsonObject
