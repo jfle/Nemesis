@@ -44,8 +44,8 @@ class Config(private val ctx: Context) {
     @Volatile var contentRules = ContentRules()
     /**
      * Subtitles: [translationLanguage] is the subtitle language (stored under its old name; Greek when unset), the only
-     * language looked for and shown. [subtitleSources] are the languages a translation may be made from, in order,
-     * used only when no subtitle in the subtitle language exists. [showSourceFallback]: show the source subtitle
+     * language looked for and shown. [subtitleSources] are the preferred languages to translate from, in order,
+     * used only when no subtitle in the subtitle language exists. Any other language is still used after them. [showSourceFallback]: show the source subtitle
      * untranslated when no translation can be made.
      */
     @Volatile var translationLanguage: String? = null

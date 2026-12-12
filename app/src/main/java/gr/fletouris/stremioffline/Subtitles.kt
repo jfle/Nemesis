@@ -126,7 +126,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
             val local = downloaded?.let { Core.library.find(id) }?.takeIf { it.video == downloaded }
             val saved = local?.let { savedTranslationOptions(it, target, anyLanguage = true) }.orEmpty()
             // Up to 4 subtitles per language, so a long list of English releases can't push the other languages out.
-            val any = translationSources(candidates, target, anyLanguage = true).groupBy { it.lang }.values.flatMap { it.take(4) }
+            val any = translationSources(candidates, target).groupBy { it.lang }.values.flatMap { it.take(4) }
                 .sortedBy { sourceLanguageRank(it.lang) }
             saved + translationOptions(any, target, limit = 60)
         } else emptyList()
@@ -152,10 +152,10 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
             val match = Match(file.toURI().toString(), lang, label, null, false, 40)
             return OnlineTrack(match.copy(lang = target), "AI translation", 2, match, true, file, embedded)
         }
-        val sidecars = local.subs.filter { it.lang != target && (anyLanguage || it.lang in cfg.subtitleSources) && it.file.isFile && U.isInside(local.video.parentFile!!, it.file) }
+        val sidecars = local.subs.filter { it.lang != target && it.lang != "und" && it.file.isFile && U.isInside(local.video.parentFile!!, it.file) }
             .map { track(it.file, it.lang, it.file.name) }
         val embedded = runCatching { if (Mkv.isMkv(local.video)) Mkv.read(local.video, withCues = false)?.textTracks else null }.getOrNull()
-            .orEmpty().filter { (anyLanguage || !it.forced) && U.normLang(it.lang.substringBefore('-')).let { l -> l != target && (anyLanguage || l in cfg.subtitleSources) } }
+            .orEmpty().filter { (anyLanguage || !it.forced) && U.normLang(it.lang.substringBefore('-')).let { l -> l != target && l != "und" } }
             .map { track(local.video, U.normLang(it.lang.substringBefore('-')), it.name ?: "Embedded track ${it.number}", it.number) }
         return (embedded + sidecars).sortedBy { sourceLanguageRank(it.reference?.lang.orEmpty()) }
     }
@@ -219,8 +219,8 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         val embedded = runCatching {
             if (!Mkv.isMkv(local.video)) return@runCatching null
             Mkv.read(local.video)?.textTracks.orEmpty().filter {
-                !it.forced && it.cues.size >= 5 && sourceLanguageRank(U.normLang(it.lang.substringBefore('-'))) != Int.MAX_VALUE &&
-                    U.normLang(it.lang.substringBefore('-')) != target && SubText.translationProgress(it.cues) == null
+                !it.forced && it.cues.size >= 5 && U.normLang(it.lang.substringBefore('-')).let { l -> l != target && l != "und" } &&
+                    SubText.translationProgress(it.cues) == null
             }.minWithOrNull(compareBy<MkvTextTrack> { sourceLanguageRank(U.normLang(it.lang.substringBefore('-'))) }
                 .thenByDescending { it.cues.size })?.let {
                 Source(it.cues, translationSourceLabel(U.normLang(it.lang.substringBefore('-')), it.name ?: "Embedded track ${it.number}", it.number))
@@ -228,7 +228,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         }.getOrNull()
         if (embedded != null) return embedded
 
-        return local.subs.asSequence().filter { sourceLanguageRank(it.lang) != Int.MAX_VALUE && it.lang != target }
+        return local.subs.asSequence().filter { it.lang != target && it.lang != "und" }
             .sortedBy { sourceLanguageRank(it.lang) }.firstNotNullOfOrNull { sidecar ->
             runCatching {
                 if (!U.isInside(local.video.parentFile!!, sidecar.file)) return@runCatching null
@@ -240,17 +240,9 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         }
     }
 
-    /**
-     * Subtitles a translation may be made from: only your translation source languages. A subtitle made for this
-     * exact release comes first whatever its language (its timing carries over into the translation), then your
-     * language order.
-     */
-    fun translationSources(matches: List<Match>, target: String, anyLanguage: Boolean = false): List<Match> {
-        val order = cfg.subtitleSources
-        return matches.filter { it.lang != target && (anyLanguage || it.lang in order) && it.score >= 0 }
-            .sortedWith(compareByDescending<Match> { it.hash }.thenByDescending { it.verified }
-                .thenBy { sourceLanguageRank(it.lang) }.thenByDescending { it.score })
-    }
+    /** Subtitles a translation may be made from, in any language. See [rankTranslationSources] for the order. */
+    fun translationSources(matches: List<Match>, target: String): List<Match> =
+        rankTranslationSources(matches, target, cfg.subtitleSources)
 
     private fun sourceLanguageRank(language: String) = cfg.subtitleSources.indexOf(language).takeIf { it >= 0 } ?: Int.MAX_VALUE
 
@@ -277,8 +269,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
             for (x in b) { if (x == 0xA2.toByte()) a2++ else if (x == 0xB6.toByte()) b6++ }
             return String(b, Charset.forName(if (b6 > a2) "ISO-8859-7" else "windows-1253"))
         }
-        val cs = when (lang) { "rus", "bul", "srp" -> "windows-1251"; "pol", "hrv", "ron", "sqi" -> "windows-1250"; else -> "windows-1252" }
-        return String(b, Charset.forName(cs))
+        return String(b, Charset.forName(legacyCharset(lang)))
     }
 
     /** Returns text + format ("srt" / "vtt") or null format if not a subtitle. */
@@ -390,10 +381,49 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         fun translationSourceLabel(language: String, release: String, embedded: Int? = null): String =
             listOfNotNull(language, embedded?.let { "embedded $it" }, release.trim().takeIf(String::isNotBlank)).joinToString(" · ")
 
+        /**
+         * Orders subtitles a translation may be made from. Any language qualifies except the target itself: a subtitle
+         * made for this exact release first (its timing carries over), then one whose frame rate fits the release,
+         * then your preferred source languages in order, then every other language, best match first. A subtitle with
+         * a negative fit score is a known mismatch and is dropped, never repaired.
+         */
+        internal fun rankTranslationSources(matches: List<Match>, target: String, preferred: List<String>): List<Match> {
+            val releaseFps = matches.firstOrNull { it.hash && it.fps != null }?.fps
+                ?: matches.firstOrNull { it.verified && it.fps != null }?.fps
+            fun languageRank(lang: String) = preferred.indexOf(lang).takeIf { it >= 0 } ?: preferred.size
+            return matches.filter { it.lang != target && it.lang != "und" && it.lang.isNotBlank() && it.score >= 0 }
+                .sortedWith(compareByDescending<Match> { it.hash }.thenByDescending { it.verified }
+                    .thenByDescending { fpsFit(it.fps, releaseFps) }
+                    .thenBy { languageRank(it.lang) }.thenByDescending { it.score })
+        }
+
+        /** 2: same frame rate as the release, 1: unknown, 0: a different frame rate (it would need rescaling). */
+        internal fun fpsFit(fps: Double?, releaseFps: Double?): Int = when {
+            fps == null || releaseFps == null -> 1
+            kotlin.math.abs(fps - releaseFps) < 0.05 -> 2
+            else -> 0
+        }
+
         internal fun translationOptions(sources: List<Match>, target: String, limit: Int = 12): List<OnlineTrack> =
             sources.distinctBy { it.url }.take(limit).map { source ->
                 OnlineTrack(source.copy(lang = target), "AI translation", if (source.verified) 2 else 4, source, ai = true)
             }
+
+        /** The usual pre-Unicode encoding of subtitles in [lang], so any source language decodes cleanly. */
+        internal fun legacyCharset(lang: String): String = when (lang) {
+            "rus", "bul", "srp", "ukr", "bel", "mkd", "scc" -> "windows-1251"
+            "pol", "hrv", "ron", "rum", "sqi", "alb", "cze", "ces", "slo", "slk", "hun", "slv", "bos", "scr" -> "windows-1250"
+            "tur" -> "windows-1254"
+            "heb" -> "windows-1255"
+            "ara", "per", "fas", "urd" -> "windows-1256"
+            "lit", "lav", "est" -> "windows-1257"
+            "vie" -> "windows-1258"
+            "tha" -> "x-windows-874"
+            "chi", "zho", "zht", "zhe" -> "GBK"
+            "jpn" -> "Shift_JIS"
+            "kor" -> "EUC-KR"
+            else -> "windows-1252"
+        }.takeIf { runCatching { Charset.isSupported(it) }.getOrDefault(false) } ?: "windows-1252"
 
         const val OPENSUBTITLES = "https://opensubtitles-v3.strem.io/manifest.json"
         private const val SUBTITLE_DB = "https://api.thesubtitledb.org/integrations/stremio/manifest.json"

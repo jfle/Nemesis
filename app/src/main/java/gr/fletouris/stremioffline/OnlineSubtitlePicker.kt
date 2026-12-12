@@ -105,10 +105,10 @@ internal class OnlineSubtitlePicker(
                 return@launch
             }
             // Last resort: nothing in your language and no subtitle file to translate, but the video has subtitles
-            // in one of your translation source languages built in. Translating them means reading the video a second
+            // in another language built in (any language). Translating them means reading the video a second
             // time, so it only happens after you agree.
             val builtIn = embeddedLanguage
-            if (translate && downloaded == null && builtIn != null && builtIn != target && builtIn in Core.cfg.subtitleSources &&
+            if (translate && downloaded == null && builtIn != null && builtIn != target && builtIn != "und" &&
                 stream.optString("url").startsWith("http") && playbackPosition != null) {
                 offerBuiltInTranslation(builtIn, target, select)
             }

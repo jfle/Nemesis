@@ -57,4 +57,44 @@ class PlaybackSubtitleOptionsTest {
         assertFalse(IntroController.inSegment(opening, 5_000, 20_000))
         assertFalse(IntroController.inSegment(opening, 5_000, 0))
     }
+
+    @Test fun translationMayUseAnyLanguageInTheRightOrder() {
+        fun m(lang: String, fps: Double?, hash: Boolean = false, score: Int = 10) =
+            Subtitles.Match("https://example.test/$lang/$fps/$hash/$score", lang, "", fps, hash, score)
+        val exactPortuguese = m("por", 23.976, hash = true, score = 50)
+        val englishOtherFps = m("eng", 25.0, score = 20)
+        val englishSameFps = m("eng", 23.976, score = 15)
+        val japaneseSameFps = m("jpn", 23.976, score = 30)
+        val arabicUnknownFps = m("ara", null, score = 35)
+        val greekTarget = m("ell", 23.976, score = 60)
+        val knownMismatch = m("fra", 23.976, score = -5)
+        val ranked = Subtitles.rankTranslationSources(
+            listOf(englishOtherFps, arabicUnknownFps, japaneseSameFps, greekTarget, knownMismatch, englishSameFps, exactPortuguese),
+            target = "ell", preferred = listOf("eng"),
+        )
+        // The exact release first whatever its language, then a frame-rate fit (your languages first), then unknown,
+        // then a different frame rate. The target language and known mismatches are never translation sources.
+        assertEquals(listOf(exactPortuguese, englishSameFps, japaneseSameFps, arabicUnknownFps, englishOtherFps), ranked)
+    }
+
+    @Test fun translationWorksWithNoPreferredLanguages() {
+        val korean = Subtitles.Match("https://example.test/k.srt", "kor", "", null, false, 5)
+        val unknown = Subtitles.Match("https://example.test/u.srt", "und", "", null, false, 50)
+        assertEquals(listOf(korean), Subtitles.rankTranslationSources(listOf(unknown, korean), "ell", emptyList()))
+    }
+
+    @Test fun frameRateFit() {
+        assertEquals(2, Subtitles.fpsFit(23.976, 23.98))
+        assertEquals(1, Subtitles.fpsFit(null, 25.0))
+        assertEquals(0, Subtitles.fpsFit(25.0, 23.976))
+    }
+
+    @Test fun legacySubtitlesInOtherLanguagesDecode() {
+        assertEquals("windows-1256", Subtitles.legacyCharset("ara"))
+        assertEquals("windows-1255", Subtitles.legacyCharset("heb"))
+        assertEquals("windows-1251", Subtitles.legacyCharset("ukr"))
+        assertEquals("windows-1252", Subtitles.legacyCharset("fra"))
+        val hebrew = "שלום".toByteArray(java.nio.charset.Charset.forName("windows-1255"))
+        assertEquals("שלום", String(hebrew, java.nio.charset.Charset.forName(Subtitles.legacyCharset("heb"))))
+    }
 }

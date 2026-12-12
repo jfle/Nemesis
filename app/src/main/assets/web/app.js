@@ -2032,7 +2032,7 @@ let settingsTab = 'general';
 function sourceRows(s) {
   const names = s.translationLanguages || {};
   const sources = (s.subtitleSources || []).filter(code => code !== (s.translationLanguage || 'ell'));
-  if (!sources.length) return ['<div class="r"><span class="grow"><b>No source languages</b><small>Subtitles are not translated.</small></span></div>'];
+  if (!sources.length) return ['<div class="r"><span class="grow"><b>No preferred languages</b><small>Any available language is translated, best match first.</small></span></div>'];
   const ordinal = ['Tried first', 'Tried second', 'Tried third'];
   return sources.map((code, i) => `<div class="r source-row"><span class="grow"><b>${i + 1}. <span>${esc(names[code] || code)}</span></b><small>${ordinal[i] || `Tried ${i + 1}th`}</small></span>
     <span class="row-actions"><button class="chip-move" data-source-move="${code}" data-dir="-1" aria-label="Move ${esc(names[code] || code)} up"${i === 0 ? ' disabled' : ''}>↑</button><button class="chip-move" data-source-move="${code}" data-dir="1" aria-label="Move ${esc(names[code] || code)} down"${i === sources.length - 1 ? ' disabled' : ''}>↓</button><button class="chip-move" data-source-remove="${code}" aria-label="Remove ${esc(names[code] || code)}">✕</button></span></div>`);
@@ -2081,8 +2081,8 @@ function drawSettings() {
         Object.entries(s.translationLanguages || { ell: 'Greek' }), s.translationLanguage || 'ell'),
       sw('autoOnlineSubs', t('SETTINGS_SUBTITLES_AUTO_SELECT'), t('SETTINGS_SUBTITLES_AUTO_DESC'), true),
     ]),
-    group('Translate from', [
-      '<p class="r setting-note"><span class="grow"><small>Used only when no subtitle in your subtitle language is found in the stream or on OpenSubtitles. A subtitle made for this exact release is preferred, then this order. No other language is used.</small></span></p>',
+    group('Preferred source languages', [
+      '<p class="r setting-note"><span class="grow"><small>Used only when no subtitle in your subtitle language is found in the video, in your downloads or on OpenSubtitles. A subtitle made for this exact release is preferred, then one with the same frame rate, then this order, then any other language.</small></span></p>',
       ...sourceRows(s),
       `<button class="r setting-action" id="source-add"><span class="grow"><b>Add a language</b></span>${ICON.plus}</button>`,
       sw('showSourceFallback', 'Show the source subtitle if there is no translation', 'Also shown while the first part is being translated.', true),
