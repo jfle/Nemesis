@@ -200,3 +200,76 @@ class EndpointTest {
         assertFalse(EndpointSelector.isPrivate("http://172.32.0.1"))
     }
 }
+
+/** PLAYER_MIGRATION.md §5.0 and §10: the player's IMDb ids and the server's ids are different namespaces. */
+class IdentityTest {
+    private val key = SessionKey("inst", "p1")
+
+    /** A tiny in-memory server: one library holding Breaking Bad under TMDB id 1396, with imdb tt0903747. */
+    private class FakeServer {
+        val items = mutableListOf(obj("""{"id":"item-bb","libraryId":"lib","mediaType":"series","tmdbId":"1396","title":"Breaking Bad","externalIds":{"imdb":"tt0903747","tmdb":"1396"},"state":{}}"""))
+        val events = mutableListOf<JsonObject>()
+        val http = FakeHttp { r ->
+            val path = r.url.substringAfter("8787").substringBefore('?')
+            when {
+                path == "/api/libraries" -> ok("""{"libraries":[{"id":"lib","isDefault":true}]}""")
+                path == "/api/libraries/lib/items" && r.method == "GET" -> ok("""{"items":${JsonArray(items)},"hasMore":false}""")
+                path == "/api/libraries/lib/items" && r.method == "POST" -> {
+                    val body = obj(r.body!!)
+                    val existing = items.indexOfFirst { it.str("tmdbId") == body.str("tmdbId") }
+                    val item = JsonObject(body + mapOf("id" to JsonPrimitive("item-${items.size}"), "libraryId" to JsonPrimitive("lib")))
+                    if (existing >= 0) items[existing] = item else items += item
+                    ok("""{"item":$item}""", 201)
+                }
+                path == "/api/history" -> ok("""{"items":[{"mediaType":"series","tmdbId":"1396","season":1,"episode":1,"watched":true,"lastWatchedAt":"2024-01-01T00:00:00Z"}],"hasMore":false}""")
+                path == "/api/history/continue-watching" -> ok("""{"items":[]}""")
+                path == "/api/viewing/events" -> { events += obj(r.body!!); ok("""{"event":{}}""", 201) }
+                else -> ok("{}")
+            }
+        }
+    }
+
+    private fun sync(server: FakeServer, clock: FakeClock = FakeClock()): NemesisSync {
+        val store = MemStore().apply { save(StoredSession(key, "A", "R", clock.now, 900_000, null)) }
+        val client = NemesisClient(server.http, store, clock, "http://h:8787").also { it.key = key }
+        val eps = listOf("tt0903747:1:1", "tt0903747:1:2", "tt0903747:1:3")
+        return NemesisSync(client, MemKv(), { ids -> ids.associateWith { eps } }, { _, _ -> null }, clock)
+    }
+
+    @Test fun diffForImdbIdWritesToMappedServerId() {
+        val server = FakeServer()
+        val s = sync(server)
+        val doc = s.pull().single { it.str("_id") == "tt0903747" }
+        assertEquals(ItemRef("1396", "series", "item-bb"), s.refFor("tt0903747"))
+        val eps = listOf("tt0903747:1:1", "tt0903747:1:2", "tt0903747:1:3")
+        val next = JsonObject(doc + ("state" to JsonObject(doc["state"]!!.jsonObject +
+            ("watched" to JsonPrimitive(WatchedField.encode(setOf("tt0903747:1:1", "tt0903747:1:2"), eps))))))
+        s.push(listOf(next))
+        val e = server.events.single()
+        assertEquals("1396", e.str("tmdbId")); assertEquals(2, e.int("episode"))
+        assertTrue(server.http.requests.none { it.body?.contains("\"tmdbId\":\"tt0903747\"") == true })
+    }
+
+    @Test fun firstPlaybackSyncDoesNotDuplicateItems() {
+        val server = FakeServer()
+        val s = sync(server)
+        val doc = s.pull().single()
+        val before = server.items.size
+        // First playback on this device: progress on episode 3.
+        val played = JsonObject(doc + ("state" to JsonObject(doc["state"]!!.jsonObject + mapOf(
+            "video_id" to JsonPrimitive("tt0903747:1:3"), "timeOffset" to JsonPrimitive(600_000), "duration" to JsonPrimitive(3_000_000)))))
+        s.push(listOf(played))
+        assertEquals(before, server.items.size)
+        assertTrue(server.http.requests.none { it.method == "POST" && it.url.endsWith("/items") })
+        assertEquals("1396", server.events.single().str("tmdbId"))
+        // A device with no snapshot yet that sees the title as a library item also never re-creates it.
+        val fresh = LibraryDiff.diff(null, played, ItemRef("1396", "series", "item-bb"), "lib", null, 0)
+        assertTrue(fresh.none { it.path.endsWith("/items") })
+    }
+
+    @Test fun unknownTitleFallsBackToImdbIdOnlyThen() {
+        val add = LibraryDiff.diff(null, buildJsonObject { put("_id", "tt7777777"); put("type", "movie"); put("name", "New"); put("removed", false); put("temp", false)
+            putJsonObject("state") {} }, null, "lib", null, 0)
+        assertEquals("tt7777777", obj(add.single().body!!).str("tmdbId"))
+    }
+}

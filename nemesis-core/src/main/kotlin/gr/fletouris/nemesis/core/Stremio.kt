@@ -141,12 +141,16 @@ object LibraryDiff {
              nowMs: Long): List<Op> {
         val id = new.str("_id") ?: return emptyList()
         val type = new.str("type")?.takeIf { it == "movie" || it == "series" } ?: return emptyList()
+        // Two id namespaces: the player knows IMDb ids, the server keys titles by its own tmdbId (often a TMDB
+        // number). Always write to the mapped server id; the IMDb id is used only for a title the server never saw.
         val tmdbId = ref?.tmdbId ?: id
         val ops = mutableListOf<Op>()
         val oldSt = old?.get("state") as? JsonObject ?: JsonObject(emptyMap())
         val st = new["state"] as? JsonObject ?: JsonObject(emptyMap())
         val temp = new.bool("temp"); val removed = new.bool("removed")
-        val wasInLibrary = old != null && !old.bool("removed") && !old.bool("temp")
+        // A title the server already holds as a library item (matched through externalIds.imdb) is never re-created,
+        // even when this device has no snapshot of it yet.
+        val wasInLibrary = (old != null && !old.bool("removed") && !old.bool("temp")) || (old == null && ref?.itemId != null)
         val occurredAt = st.str("lastWatched")?.takeIf { runCatching { Instant.parse(it) }.isSuccess }
             ?: Instant.ofEpochMilli(nowMs).toString()
 

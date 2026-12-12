@@ -145,10 +145,24 @@ class NemesisSync(
         val videoIds = runCatching { videos.videoIds(seriesImdb) }.onFailure { log("episode lists unavailable: ${it.javaClass.simpleName}") }
             .getOrDefault(emptyMap()).mapValues { WatchedField.order(it.value) }
         val result = StremioTranslation.translate(items, history, cw, { videoIds[it] }, ::resolveImdb) { t, id -> runCatching { meta.meta(t, id) }.getOrNull() }
+        // Every history target the server knows also maps imdbId -> server id, so a write for a watched title that
+        // is neither in the library nor in Continue watching still lands on the server's existing target.
+        val historyIndex = LinkedHashMap<String, ItemRef>()
+        var lookups = 0
+        for (e in history) {
+            val type = e.str("mediaType") ?: continue
+            val tmdb = e.str("tmdbId") ?: continue
+            if (result.index.values.any { it.tmdbId == tmdb && it.mediaType == type } || historyIndex.values.any { it.tmdbId == tmdb }) continue
+            val cached = StremioTranslation.isImdb(tmdb) || synchronized(lock) { imdbCache.containsKey("$type:$tmdb") }
+            if (!cached && lookups >= MAX_LOOKUPS_PER_PULL) continue
+            if (!cached) lookups++
+            val imdb = resolveImdb(type, tmdb) ?: continue
+            if (imdb !in result.index) historyIndex[imdb] = ItemRef(tmdb, type, null)
+        }
         synchronized(lock) {
             defaultLibraryId = default?.str("id")
             snapshot = result.items.associateBy { it.str("_id")!! }.toMutableMap()
-            index = result.index.toMutableMap()
+            index = (historyIndex + result.index).toMutableMap()
             skipped = result.skippedNoImdb
             lastPull = clock.nowMs()
             persist()
@@ -277,4 +291,9 @@ class NemesisSync(
         .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }.toMap().toMutableMap()
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    /** Server id for a player IMDb id, when the server knows the title. */
+    fun refFor(imdbId: String): ItemRef? = synchronized(lock) { index[imdbId] }
+
+    companion object { const val MAX_LOOKUPS_PER_PULL = 100 }
 }
