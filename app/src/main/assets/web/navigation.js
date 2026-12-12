@@ -1,0 +1,256 @@
+'use strict';
+
+const navigation = (() => {
+  const app = document.querySelector('#app');
+  const shell = document.querySelector('#navigation');
+  const drawer = document.querySelector('#tabs');
+  const toggle = document.querySelector('#menu-toggle');
+  const shade = document.querySelector('#menu-shade');
+  const sheet = document.querySelector('#sheet');
+  const links = [...drawer.querySelectorAll('a')];
+  const selector = 'a[href],button,input,select,textarea,summary,video[controls],[tabindex]';
+  let returnTo = null;
+  let verticalFocus = null;
+  let column = null;
+
+  function controls(scope) {
+    return [...scope.querySelectorAll(selector)].filter(el =>
+      !el.disabled && el.tabIndex >= 0 && el.getClientRects().length && !el.closest('[inert],[hidden]'));
+  }
+
+  function focus(el) {
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function moveVertically(current, list, key) {
+    const from = current.getBoundingClientRect();
+    if (verticalFocus !== current) column = (from.left + from.right) / 2;
+    const down = key === 'ArrowDown';
+    const candidates = list.flatMap(el => {
+      if (el === current) return [];
+      const rect = el.getBoundingClientRect();
+      const gap = down ? rect.top - from.bottom : from.top - rect.bottom;
+      if (gap < -2) return [];
+      const strip = el.closest('.scroller,.chips');
+      const bounds = strip?.getBoundingClientRect();
+      const left = bounds ? Math.max(rect.left, bounds.left) : rect.left;
+      const right = bounds ? Math.min(rect.right, bounds.right) : rect.right;
+      if (right <= left) return [];
+      return [{ el, rect, gap, left, right }];
+    });
+    const first = candidates.reduce((nearest, item) => !nearest || item.gap < nearest.gap ? item : nearest, null);
+    if (!first) return null;
+
+    // Choose the next row by height before considering horizontal alignment.
+    // Preserve the starting column through short rows so a later row can restore it.
+    let best = first, bestDistance = Infinity, bestCenter = Infinity;
+    for (const item of candidates) {
+      const overlap = Math.min(first.rect.bottom, item.rect.bottom) - Math.max(first.rect.top, item.rect.top);
+      if (overlap <= Math.min(first.rect.height, item.rect.height) / 2) continue;
+      const distance = Math.max(0, item.left - column, column - item.right);
+      const center = Math.abs((item.left + item.right) / 2 - column);
+      if (distance < bestDistance || (distance === bestDistance && center < bestCenter)) {
+        best = item; bestDistance = distance; bestCenter = center;
+      }
+    }
+    return best.el;
+  }
+
+  // Side-by-side panels (title details and the episodes column, stream lists): Up and Down stay in the panel the
+  // focus is in. Only at its top or bottom does focus leave, and never into a panel beside it.
+  const COLUMN = '.mleft,.mright,[data-nav-column]';
+  function besides(a, b) {
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    return Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left) <= 0;
+  }
+  function moveInColumn(current, list, key) {
+    const col = current.closest(COLUMN);
+    if (!col) {
+      // Outside the panels, skip any panel that sits beside the current position's column line.
+      return moveVertically(current, list, key);
+    }
+    const inside = moveVertically(current, list.filter(el => col.contains(el)), key);
+    if (inside) return inside;
+    const outside = list.filter(el => {
+      if (col.contains(el)) return false;
+      const other = el.closest(COLUMN);
+      return !other || other.contains(col) || !besides(other, col);
+    });
+    const next = moveVertically(current, outside, key);
+    if (!next && key === 'ArrowDown') col.dispatchEvent(new CustomEvent('nav-end', { bubbles: true }));
+    return next;
+  }
+
+  function open() {
+    if (!shade.hidden || !sheet.hidden || document.body.classList.contains('playing')) return;
+    returnTo = app.contains(document.activeElement) ? document.activeElement : null;
+    document.body.classList.add('menu-open');
+    shell.classList.add('expanded');
+    toggle.setAttribute('aria-expanded', 'true');
+    toggle.querySelector('span').textContent = 'Close';
+    shell.setAttribute('role', 'dialog');
+    shell.setAttribute('aria-modal', 'true');
+    shade.hidden = false;
+    app.inert = true;
+    focus(links.includes(document.activeElement) ? document.activeElement : drawer.querySelector('[aria-current]') || links[0]);
+  }
+
+  function close(target = returnTo?.isConnected ? returnTo : toggle) {
+    if (shade.hidden) return false;
+    document.body.classList.remove('menu-open');
+    shell.classList.remove('expanded');
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.querySelector('span').textContent = 'Menu';
+    shell.removeAttribute('role');
+    shell.removeAttribute('aria-modal');
+    shade.hidden = true;
+    app.inert = false;
+    returnTo = null;
+    if (target) focus(target);
+    return true;
+  }
+
+  toggle.onclick = () => shade.hidden ? open() : close();
+  shade.onclick = () => close();
+  drawer.addEventListener('click', event => {
+    const link = event.target.closest('a');
+    if (!link) return;
+    close(null);
+    if (location.hash === link.hash) focus(controls(app)[0] || toggle);
+  });
+
+  // A refresh can replace every node in a page. Match the same action and item,
+  // even if its status, percentage or place in the list has changed.
+  function bookmark(root, active) {
+    if (!root.contains(active) || !active.matches(selector)) return null;
+    const keys = [...active.attributes].filter(a => a.name === 'id' || a.name === 'href' ||
+      (a.name.startsWith('data-') && !['data-status','data-state','data-watched'].includes(a.name)));
+    const match = active.localName + keys.map(a => '[' + a.name + '=' + CSS.escape(a.value) + ']').join('');
+    const index = controls(root).indexOf(active);
+    return { match: keys.length ? match : '', index };
+  }
+
+  function restore(root, mark, scroll = false) {
+    if (!mark) return;
+    const elements = controls(root);
+    const atIndex = elements[Math.min(mark.index, elements.length - 1)];
+    const next = mark.match && !atIndex?.matches(mark.match)
+      ? elements.find(el => el.matches(mark.match)) || atIndex : atIndex;
+    if (scroll) focus(next);
+    else next?.focus({ preventScroll: true });
+  }
+
+  function remember(root) {
+    const mark = bookmark(root, document.activeElement);
+    return () => restore(root, mark);
+  }
+
+  // Returning from a title should land on the same poster, including after a
+  // horizontal shelf was scrolled. Keep the mark on this history entry.
+  app.addEventListener('click', event => {
+    const source = event.target.closest('a[href^="#/"],[data-lib]');
+    if (source) history.replaceState({ ...history.state, focus: bookmark(app, source) }, '');
+  }, true);
+
+  function keepsArrow(el, key) {
+    if (el.matches('video,input[type=range]')) return true;
+    if (el.matches('select')) return CSS.supports('selector(:open)') && el.matches(':open');
+    if (!el.matches('textarea,input') || el.type === 'checkbox' || el.type === 'radio') return false;
+    if (el.selectionStart === null) return key === 'ArrowLeft' || key === 'ArrowRight';
+    if (key === 'ArrowLeft') return el.selectionStart > 0;
+    if (key === 'ArrowRight') return el.selectionEnd < el.value.length;
+    return el.matches('textarea') && (key === 'ArrowUp' ? el.selectionStart > 0 : el.selectionEnd < el.value.length);
+  }
+
+  function moveSideways(current, list, key) {
+    const from = current.getBoundingClientRect();
+    const forward = key === 'ArrowRight';
+    let best = null, lowest = Infinity;
+    for (const el of list) {
+      if (el === current) continue;
+      const r = el.getBoundingClientRect();
+      const distance = forward ? r.left - from.right : from.left - r.right;
+      if (distance < -2) continue;
+      const overlap = Math.min(r.bottom, from.bottom) - Math.max(r.top, from.top);
+      if (overlap <= 0) continue;
+      const strip = el.closest('.scroller,.chips');
+      if (strip && !strip.contains(current)) {
+        const bounds = strip.getBoundingClientRect();
+        if (r.right <= bounds.left || r.left >= bounds.right) continue;
+      }
+      const alignment = Math.abs((r.top + r.bottom - from.top - from.bottom) / 2);
+      const score = Math.max(0, distance) + alignment * 0.25;
+      if (score < lowest) { best = el; lowest = score; }
+    }
+    return best;
+  }
+
+  document.addEventListener('keydown', event => {
+    const key = event.key, current = document.activeElement;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+    if (key === 'Escape' && !shade.hidden) { event.preventDefault(); close(); return; }
+    if (key === 'Tab' && !shade.hidden) {
+      const items = controls(shell);
+      if (event.shiftKey && current === items[0]) { event.preventDefault(); focus(items.at(-1)); }
+      if (!event.shiftKey && current === items.at(-1)) { event.preventDefault(); focus(items[0]); }
+      return;
+    }
+    if (!['ArrowLeft','ArrowUp','ArrowRight','ArrowDown'].includes(key) || event.shiftKey || keepsArrow(current, key)) return;
+    event.preventDefault();
+    if (!shade.hidden || shell.contains(current)) {
+      if (key === 'ArrowRight') {
+        const target = returnTo?.isConnected ? returnTo : null;
+        close(null);
+        focus(target || controls(app)[0] || toggle);
+      } else if (key === 'ArrowLeft') {
+        open();
+      } else if (current === toggle && shade.hidden && !controls(drawer).length) {
+        open();
+      } else {
+        const items = controls(shell);
+        focus(items[Math.max(0, Math.min(items.length - 1, items.indexOf(current) + (key === 'ArrowUp' ? -1 : 1)))]);
+      }
+      return;
+    }
+    // A Library grid has uniform columns. Move by index instead of measuring
+    // every poster (including offscreen rows) on every remote key repeat.
+    if (sheet.hidden && current.matches('#libbody [data-lib]')) {
+      const grid = current.parentElement;
+      const cells = grid.children;
+      const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+      const i = Array.prototype.indexOf.call(cells, current);
+      const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[key];
+      const next = cells[i + offset];
+      if (key === 'ArrowLeft' && i % columns === 0) { open(); return; }
+      if (key === 'ArrowRight' && (i + 1) % columns === 0) return;
+      if (next) { verticalFocus = null; focus(next); return; }
+      if (key === 'ArrowDown' && i + columns >= cells.length) {
+        if (Math.floor(i / columns) < Math.floor((cells.length - 1) / columns)) focus(grid.lastElementChild);
+        return;
+      }
+    }
+    const list = controls(sheet.hidden ? app : sheet);
+    if (!list.includes(current)) { focus(list[0] || toggle); return; }
+    const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+    const next = vertical ? moveInColumn(current, list, key) : moveSideways(current, list, key);
+    verticalFocus = vertical ? next : null;
+    if (next) focus(next);
+    else if (key === 'ArrowLeft' && sheet.hidden && !document.body.classList.contains('playing')) open();
+    else if (key === 'ArrowUp' && sheet.hidden && !document.body.classList.contains('playing')) focus(toggle);
+  });
+
+  // The collapsed menu button hides while the page scrolls down and comes back on the way up or at the top.
+  let lastY = window.scrollY;
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    if (y < 60) document.body.classList.remove('nav-away');
+    else if (y > lastY + 4) document.body.classList.add('nav-away');
+    else if (y < lastY - 24) document.body.classList.remove('nav-away');
+    lastY = y;
+  }, { passive: true });
+  window.addEventListener('hashchange', () => document.body.classList.remove('nav-away'));
+
+  return { close, remember, restore, controls, focus };
+})();
