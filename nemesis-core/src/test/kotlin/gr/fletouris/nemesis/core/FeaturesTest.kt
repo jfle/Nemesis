@@ -183,3 +183,61 @@ class EnrichmentTest {
         assertNull(NemesisFeatures(NemesisClient(http, MemStore(), FakeClock(), "http://h:8787"), setup(false).second).calendar(60))
     }
 }
+
+/** IMDb id lookups: the server's key names, and misses that do not stick forever (6.0.1). */
+class ImdbLookupTest {
+    private val key = SessionKey("inst", "p1")
+    private var metaStatus = 200
+    private var metaBody = """{"details":{"externalIds":{"imdb_id":"tt0133093","tvdb_id":"1"}}}"""
+
+    private fun setup(kv: MemKv, clock: FakeClock): Pair<FakeHttp, NemesisSync> {
+        val http = FakeHttp { r ->
+            when (r.url.substringAfter("8787").substringBefore('?')) {
+                "/api/libraries" -> ok("""{"libraries":[{"id":"lib","isDefault":true}]}""")
+                "/api/libraries/lib/items" -> ok("""{"items":[{"id":"item-m","libraryId":"lib","mediaType":"movie","tmdbId":"603","title":"The Matrix","externalIds":{},"state":{}}],"hasMore":false}""")
+                "/api/history" -> ok("""{"items":[],"hasMore":false}""")
+                "/api/history/continue-watching" -> ok("""{"items":[]}""")
+                "/api/metadata/movie/603" -> if (metaStatus == 200) ok(metaBody) else err(metaStatus, "unavailable")
+                else -> err(404, "not_found")
+            }
+        }
+        val store = MemStore().apply { save(StoredSession(key, "A", "R", clock.now, 900_000_000, null)) }
+        val client = NemesisClient(http, store, clock, "http://h:8787").also { it.key = key }
+        return http to NemesisSync(client, kv, { emptyMap() }, { _, _ -> null }, clock).also { it.metadataConfigured = true }
+    }
+    private fun metaCalls(http: FakeHttp) = http.requests.count { it.url.contains("/api/metadata/") }
+
+    @Test fun readsTmdbImdbIdKey() {
+        val (_, s) = setup(MemKv(), FakeClock())
+        assertEquals("tt0133093", s.pull().single().str("_id"))
+    }
+
+    @Test fun oldForeverMissesAreDroppedOnUpgrade() {
+        val kv = MemKv().apply { write("imdbIds", """{"movie:603":""}""") }
+        val (http, s) = setup(kv, FakeClock())
+        assertEquals("tt0133093", s.pull().single().str("_id"))
+        assertEquals(1, metaCalls(http))
+    }
+
+    @Test fun missIsRetriedAfterADay() {
+        metaBody = """{"details":{"externalIds":{}}}"""
+        val kv = MemKv(); val clock = FakeClock()
+        val (http, s) = setup(kv, clock)
+        assertTrue(s.pull().isEmpty())
+        assertTrue(s.pull().isEmpty())
+        assertEquals(1, metaCalls(http)) // cached miss
+        metaBody = """{"details":{"externalIds":{"imdb":"tt0133093"}}}"""
+        clock.now += NemesisSync.MISS_TTL_MS + 1
+        assertEquals("tt0133093", s.pull().single().str("_id"))
+        assertEquals(2, metaCalls(http))
+    }
+
+    @Test fun serverErrorsAreNotCached() {
+        metaStatus = 503
+        val (http, s) = setup(MemKv(), FakeClock())
+        assertTrue(s.pull().isEmpty())
+        metaStatus = 200
+        assertEquals("tt0133093", s.pull().single().str("_id"))
+        assertEquals(2, metaCalls(http))
+    }
+}

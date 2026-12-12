@@ -2,6 +2,10 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.0.1
+
+- Titles your server knows only by their TMDB id (including watched titles outside the library) now appear: the player reads the IMDb id under the name the server actually sends (`imdb_id`), and a title it couldn't match is tried again after a day instead of never. Unmatched titles saved by 6.0.0 are looked up again on the first start.
+
 ## 6.0.0
 
 - **Nemesis Server replaces the Stremio account.** Pair the player with your own Nemesis Server by scanning a QR code with your phone (nothing is typed on the TV; tablets can approve on the same device). Library, watch history, Continue watching and resume points sync through the server, also offline (changes wait and are sent once, in order). The server is reached on the home network, through Home Assistant Cloud or any address you add, whichever answers first. The old Stremio sign-in is removed from the device and never sent anywhere.

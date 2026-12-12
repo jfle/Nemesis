@@ -120,7 +120,8 @@ class NemesisSync(
     private var index: MutableMap<String, ItemRef> = loadIndex()
     private var defaultLibraryId: String? = store.read("defaultLibrary")
     private var outbox: MutableList<JsonObject> = loadOutbox()
-    private val imdbCache: MutableMap<String, String> = loadMap("imdbIds")
+    // Misses from older versions were stored as "" forever: drop them so those titles are looked up again.
+    private val imdbCache: MutableMap<String, String> = loadMap("imdbIds").filterValues { it.isNotEmpty() }.toMutableMap()
     @Volatile var metadataConfigured = false
     @Volatile private var lastError: String? = null
     @Volatile private var skipped = 0
@@ -143,7 +144,7 @@ class NemesisSync(
         // (cached; at most MAX_LOOKUPS_PER_PULL new lookups per pull, the rest follow on later pulls).
         var lookups = 0
         fun lookup(type: String, tmdb: String): String? {
-            val cached = StremioTranslation.isImdb(tmdb) || synchronized(lock) { imdbCache.containsKey("$type:$tmdb") }
+            val cached = StremioTranslation.isImdb(tmdb) || cachedImdb("$type:$tmdb") != null
             if (!cached) { if (!metadataConfigured || lookups >= MAX_LOOKUPS_PER_PULL) return null; lookups++ }
             return resolveImdb(type, tmdb)
         }
@@ -259,18 +260,38 @@ class NemesisSync(
         }
     }
 
+    /** Cached answer for a server id: the IMDb id, a recent miss (null), or not cached / miss expired (absent). */
+    private fun cachedImdb(key: String): Result<String?>? = synchronized(lock) {
+        val v = imdbCache[key] ?: return null
+        when {
+            StremioTranslation.isImdb(v) -> Result.success(v)
+            v.startsWith(MISS) && clock.nowMs() - (v.removePrefix(MISS).toLongOrNull() ?: 0L) < MISS_TTL_MS -> Result.success(null)
+            else -> { imdbCache.remove(key); null }
+        }
+    }
+
     private fun resolveImdb(type: String, tmdbId: String): String? {
         if (StremioTranslation.isImdb(tmdbId)) return tmdbId
         val key = "$type:$tmdbId"
-        synchronized(lock) { imdbCache[key] }?.let { return it.ifEmpty { null } }
+        cachedImdb(key)?.let { return it.getOrNull() }
         if (!metadataConfigured) return null
         val found = runCatching {
             val details = client.call("GET", "/api/metadata/${enc(type)}/${enc(tmdbId)}").json["details"] as? JsonObject
-            (details?.get("externalIds") as? JsonObject)?.str("imdb")?.takeIf(StremioTranslation::isImdb)
-        }.getOrNull()
-        synchronized(lock) { imdbCache[key] = found ?: ""; store.write("imdbIds", JsonObject(imdbCache.mapValues { JsonPrimitive(it.value) }).toString()) }
-        return found
+            val ext = details?.get("externalIds") as? JsonObject
+            // The server passes TMDB's external ids through: "imdb_id"; newer servers also send "imdb".
+            listOfNotNull(ext?.str("imdb"), ext?.str("imdb_id"), details?.str("imdbId"), details?.str("imdb_id"))
+                .firstOrNull(StremioTranslation::isImdb)
+        }
+        // A miss (no IMDb id, or 404) is retried after a day; any other failure (offline, 5xx, 429) is not cached.
+        if (found.isFailure && (found.exceptionOrNull() as? NemesisException)?.status != 404) return null
+        synchronized(lock) {
+            imdbCache[key] = found.getOrNull() ?: "$MISS${clock.nowMs()}"
+            saveImdbCache()
+        }
+        return found.getOrNull()
     }
+
+    private fun saveImdbCache() = store.write("imdbIds", JsonObject(imdbCache.mapValues { JsonPrimitive(it.value) }).toString())
 
     private fun saveProgress(entry: JsonObject, done: Int) {
         outbox[0] = JsonObject(entry + ("done" to JsonPrimitive(done)))
@@ -306,5 +327,9 @@ class NemesisSync(
     /** Server id for a player IMDb id, when the server knows the title. */
     fun refFor(imdbId: String): ItemRef? = synchronized(lock) { index[imdbId] }
 
-    companion object { const val MAX_LOOKUPS_PER_PULL = 100 }
+    companion object {
+        const val MAX_LOOKUPS_PER_PULL = 100
+        private const val MISS = "-"
+        const val MISS_TTL_MS = 24 * 3_600_000L
+    }
 }
