@@ -1067,3 +1067,5 @@ body.nav-away #navigation:not(.expanded):not(:focus-within) { opacity: 0; transf
   font: 600 15px/1.6 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .02em; word-break: break-all; }
 .cert-card p, .cert-card .row-actions { margin-left: 16px; margin-right: 16px; }
 @media (max-width: 520px) { .server-card .r.address { flex-wrap: wrap; } .server-card .r.address .grow { flex-basis: 100%; } }
+
+.tmdb-credit img { flex: none; margin-right: 14px; }

@@ -2672,6 +2672,12 @@ route(/^\/about$/, async () => {
       <div class="r"><span class="grow"><b>Keyboard navigation</b><small>Use the arrows to move between controls. Press Left at the edge of a row for the main menu, Enter to open, and Escape to close.</small></span></div>
       <div class="r"><span class="grow"><b>Streaming services</b><small>Discover includes US movie and series catalogs from eight streaming services.</small></span></div>
       <div class="r"><span class="grow"><b>Build information</b><small>The installed version and Android build number are available here.</small></span></div>
+    </div></section>
+    <section class="settings-section"><h2 class="section-title">License</h2><div class="set">
+      <div class="r"><span class="grow"><b>Free software, GPL-3.0</b><small>Nemesis Player is free software under the GNU General Public License version 3 or later, with no warranty. Source code: github.com/jfle/Nemesis. Third-party components (Media3, FFmpeg decoder, LibVLC, mpv, OkHttp, NanoHTTPD, jcifs-ng, Eclipse Paho, ZXing, Silero VAD and others) keep their own licenses; their notices ship with the app.</small></span></div>
+    </div></section>
+    <section class="settings-section"><h2 class="section-title">Credits</h2><div class="set">
+      <div class="r tmdb-credit"><img src="/tmdb-logo.svg" alt="TMDB" width="40" height="40"><span class="grow"><b>The Movie Database (TMDB)</b><small>This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability is provided by JustWatch.</small></span></div>
     </div></section></div>`;
   const fields = $('#build-fields');
   try {
@@ -3008,7 +3014,7 @@ route(/^\/(sources|setup)$/, async (view) => {
       <option value="el-GR" ${c.catalogLanguage === 'el-GR' ? 'selected' : ''}>Ελληνικά</option>
     </select>
     <div class="row-actions"><button class="btn grey" id="test-tmdb">Test key</button><button class="btn white" id="save-tmdb">Save catalog settings</button>${c.hasTmdbKey ? '<button class="btn grey" id="clear-tmdb">Remove key</button>' : ''}</div>
-    <p class="muted small">Metadata provided by TMDB. Streaming availability provided by JustWatch.</p>
+    <p class="muted small"><img src="/tmdb-logo.svg" alt="TMDB" width="16" height="16" style="vertical-align:middle;margin-right:6px">This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability provided by JustWatch.</p>
     `}</div>`;
   if (setup) bindAudioLanguage(c);
   const busy = (b, t) => { b.disabled = true; b.textContent = t; };
