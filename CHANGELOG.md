@@ -2,6 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.2.0
+
+- **AIOStreams is the stream source.** Nemesis now connects to one AIOStreams instance instead of mixing several stream add-ons itself. Set up your add-ons and debrid service in AIOStreams and paste its install link under Settings › Nemesis Server & stream source. If you had several stream add-ons, only the first is kept: replace it with your AIOStreams link.
+- The import of AIOStreams export files is removed; paste the instance's install link instead.
+
 ## 6.1.1
 
 Nemesis follows the Stremio add-on model: it ships no content sources or unofficial sign-ins. Stream add-ons and aggregators are added from each add-on's own install link.

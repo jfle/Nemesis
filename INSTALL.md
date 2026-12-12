@@ -19,7 +19,7 @@ This guide takes you from a fresh TV box or tablet to a fully set-up Nemesis Pla
 
 ## 1. Download the APK
 
-Open the [latest release](https://github.com/jfle/Nemesis/releases/latest) and download **`NemesisPlayer-x.y.z.apk`** (for example `NemesisPlayer-6.1.1.apk`). One APK works on every supported device.
+Open the [latest release](https://github.com/jfle/Nemesis/releases/latest) and download **`NemesisPlayer-x.y.z.apk`** (for example `NemesisPlayer-6.2.0.apk`). One APK works on every supported device.
 
 ## 2. Install it
 
@@ -46,7 +46,7 @@ Pick the method that fits your device.
 
    ```
    adb connect <box-ip>:5555
-   adb install -r NemesisPlayer-6.1.1.apk
+   adb install -r NemesisPlayer-6.2.0.apk
    ```
 
    Accept the debugging prompt on the TV the first time. `-r` also updates an existing installation without losing your settings.
@@ -67,12 +67,12 @@ Two more are only requested if you turn on Home Assistant activity reporting (st
 
 Your library, watch history, resume points, watchlist, favorites and ratings live on your own Nemesis Server, so every device in the house shares them.
 
-1. Open **Settings › Nemesis Server & NemeStreams**.
+1. Open **Settings › Nemesis Server & stream source**.
 2. Enter your Home Assistant machine's address on your home network, for example `192.168.1.10` or `homeassistant.local`. Port `8787` is added for you.
 3. The TV shows a QR code and a code such as `WXYZ-4821`. Scan the QR code with a phone that is signed in to Home Assistant and approve, or open the **Nemesis** panel in Home Assistant on any device, where the waiting TV is listed, and select **Approve**. On a tablet you can approve on the same device.
 4. The TV shows your profile name and syncs. Titles that exist on the server only by a TMDB id without an IMDb id are counted under **Sync**.
 
-**Away from home:** if your server has remote access (Home Assistant Cloud, or a DynDNS name / public IP with its HTTPS port), the player learns the remote address when it pairs and switches to it on its own when the home address doesn't answer. You can also add an address under **Settings › Nemesis Server & NemeStreams › Add another address for this server**. If the remote address uses a self-signed certificate, the player shows its fingerprint once: compare it with the one in the server console before you trust it.
+**Away from home:** if your server has remote access (Home Assistant Cloud, or a DynDNS name / public IP with its HTTPS port), the player learns the remote address when it pairs and switches to it on its own when the home address doesn't answer. You can also add an address under **Settings › Nemesis Server & stream source › Add another address for this server**. If the remote address uses a self-signed certificate, the player shows its fingerprint once: compare it with the one in the server console before you trust it.
 
 ## 5. Set up from your phone or computer
 
@@ -86,15 +86,14 @@ The code changes after each use and every 10 minutes, only devices on your home 
 
 ## 6. Add streams, catalogues and subtitles
 
-All of this is in **Settings › Nemesis Server & NemeStreams** and **Settings › Subtitles**.
+All of this is in **Settings › Nemesis Server & stream source** and **Settings › Subtitles**.
 
-### NemeStreams (required)
+### Stream source (required)
 
-Nemesis Player ships without any content or stream providers; you add your own.
+Nemesis Player ships without any content or stream providers; you bring your own **AIOStreams** instance.
 
-- Add each stream provider's **manifest link**. Nemesis queries them together, removes duplicates and ranks the results.
-- Or **import an export file** from a stream-aggregator setup you already have. Resolved links, custom providers and presets with API keys in the export are imported; for other presets, configure the provider directly and paste its manifest link.
-- Providers must supply playable HTTP streams. Wrapper addons can't be added; add the providers they wrap instead.
+- Set up AIOStreams (self-hosted or a public instance you trust), add the stream add-ons and debrid service you use there, and copy its **install link**.
+- Paste that link under **Stream source** and press **Test source**. AIOStreams combines and filters your add-ons; Nemesis ranks the direct links it returns.
 
 Then open **Settings › Stream rules** to decide which streams you want to see (for example *instant (cached) only*, no cinema recordings, maximum file size, audio languages).
 
@@ -185,12 +184,12 @@ You can also install a newer APK over the old one with any method from step 2 (w
 | Problem | What to try |
 |---|---|
 | **"App not installed"** | Make sure the APK finished downloading, and that the device runs Android 10 or later on ARM. Updates must come from this project's releases, which are all signed with the same key. |
-| **No streams found** | Check that at least one provider is added in NemeStreams and that it returns playable HTTP streams. Open the stream picker: it shows how many streams your Stream rules left out. |
+| **No streams found** | Check that your AIOStreams link is saved under Stream source and that AIOStreams returns playable HTTP streams (a debrid service is needed for most add-ons). Open the stream picker: it shows how many streams your Stream rules left out. |
 | **Downloads stop with the screen off** | Allow *Ignore battery optimisation* for Nemesis in Android settings. |
 | **Subtitles out of sync** | Downloaded titles are synced automatically after the download finishes. While watching, use **Subtitles › Timing** to nudge by ±0.5 s; it's remembered for that title. |
 | **Phone setup page doesn't open** | The phone must be on the same Wi-Fi as the TV. Select **New code** on the TV and try again. |
 | **Can't pair / QR code opens a sign-in page** | Open the **Nemesis** panel in Home Assistant instead; the waiting device is listed there. The TV must reach the server on port 8787 on your home network. |
-| **Library empty after pairing** | Open **Settings › Nemesis Server & NemeStreams** and check **Sync**. The first sync of a large library takes a minute. |
+| **Library empty after pairing** | Open **Settings › Nemesis Server & stream source** and check **Sync**. The first sync of a large library takes a minute. |
 | **Home Assistant sensors don't update** | Use **Send test event** in Settings › Integrations, check the token, and make sure the device name hasn't changed. |
 
 Still stuck? Open **Settings › About › Error log** for the last 200 diagnostic events, and include them when you report a problem.

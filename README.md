@@ -49,7 +49,7 @@ Then the house joins in. Every player shows up in Home Assistant with live senso
 
 ### Discover and watch
 - **Discover** films and series by catalogue, genre, year, rating, streaming service and trends, with endless scrolling that keeps your place.
-- **NemeStreams** combines the stream providers you add, removes duplicates and ranks the results for your device, audio language and subtitle fit. **Stream rules** let you choose exactly what's allowed: instant only, resolution, HDR / Dolby Vision, codec, size, audio language, release group and keywords.
+- **Streams from your AIOStreams instance**: connect one AIOStreams link and it brings the results of every add-on you configured there; Nemesis picks the best file for your device, audio language and subtitle fit. **Stream rules** let you choose exactly what's allowed: instant only, resolution, HDR / Dolby Vision, codec, size, audio language, release group and keywords.
 - **Categories** such as Reality, Speed and Restoration, plus your own.
 
 ### Downloads for the road
@@ -123,7 +123,7 @@ Sensors follow the device name, not its IP address, so they survive DHCP changes
 
 - **NeMetaData** catalogues: popular and trending, TMDB charts, **regional streaming-service catalogues**, localized titles and artwork, a **complete mini-series** row, genres, years, decades and ratings.
 - **Endless Discover** that loads as you scroll and returns you to the same place.
-- **NemeStreams** aggregator: add the Stremio stream add-ons you use once, including aggregators such as AIOStreams. Results are combined, de-duplicated and **ranked for your device, audio language and subtitle fit**, with an **Instant only** switch for cached links.
+- **AIOStreams as the stream source**: paste the install link of your AIOStreams instance once. AIOStreams combines your add-ons; Nemesis **ranks its results for your device, audio language and subtitle fit**, with an **Instant only** switch for cached links.
 - **Stream rules**: cached only, resolution, HDR / Dolby Vision, REMUX, HEVC / AV1, file size, audio languages, release groups and keywords, for playback and downloads.
 - **Prefer compatible files** so the TV gets formats it decodes in hardware.
 - **Search**, including **voice search** from the Google TV remote, and a **Watch Next** row on the Google TV home screen.
@@ -202,8 +202,8 @@ _Titles and artwork shown are fictional._
 
 1. **Install Nemesis Server:** in Home Assistant open Settings › Add-ons › Add-on Store › ⋮ › Repositories, add `https://github.com/jfle/Nemesis-Server`, then install and start **Nemesis Server**.
 2. **Install the player:** download `NemesisPlayer-x.y.z.apk` from [Releases](https://github.com/jfle/Nemesis/releases/latest) onto your TV box or tablet.
-3. **Pair:** open **Settings › Nemesis Server & NemeStreams**, enter your Home Assistant address and scan the QR code with your phone.
-4. **Add your stream providers** from your phone with **Settings › General › Set up from phone or computer**.
+3. **Pair:** open **Settings › Nemesis Server & stream source**, enter your Home Assistant address and scan the QR code with your phone.
+4. **Add your AIOStreams link** from your phone with **Settings › General › Set up from phone or computer**.
 
 The step-by-step guide, including TV boxes without a browser, is in **[INSTALL.md](INSTALL.md)**.
 
@@ -211,7 +211,7 @@ The step-by-step guide, including TV boxes without a browser, is in **[INSTALL.m
 
 - Android 10 or later on ARM (arm64-v8a or armeabi-v7a): Android TV and Google TV boxes and sticks, tablets and phones.
 - Home Assistant OS or Supervised for [Nemesis Server](https://github.com/jfle/Nemesis-Server). Without the server, streaming, downloads and local files still work, but nothing syncs.
-- Something to watch: your own stream providers, your own files, or both. Nemesis does not include, host or provide any content.
+- Something to watch: your own AIOStreams instance, your own files, or both. Nemesis does not include, host or provide any content.
 - Optional: a free TMDB key (richer catalogues), an AI provider (subtitle translation), an MQTT broker (sensor discovery).
 
 ## Updates

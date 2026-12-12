@@ -369,11 +369,6 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 }
                 return json(JSONObject().put("results", out))
             }
-            "/api/plugins/streams/import" -> {
-                val export = b.optJSONObject("config") ?: throw ApiError(400, "Choose an AIOStreams export file.")
-                val imported = EmbeddedStreams.fromExport(export)
-                return json(JSONObject().put("providers", JSONArray(imported.providers)).put("skipped", imported.skipped))
-            }
             "/api/plugins/metadata/test" -> {
                 val key = b.str("key")?.trim() ?: Core.cfg.tmdbKey ?: throw ApiError(400, "Enter a TMDB API key.")
                 Core.client.metadata.testKey(key)

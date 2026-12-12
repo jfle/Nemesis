@@ -236,7 +236,7 @@ function drawDownloads() {
       ${library.length ? '<button class="btn grey" id="watched-cleanup">Delete watched</button>' : ''}
     </div></div>`;
   if (APP && !settings.allFiles) html += `<button class="smart" style="width:100%;text-align:left;border:0" onclick="window.Android.requestStorage()">${ICON.err}<div style="flex:1"><b>Use a shared download folder</b><div class="muted small">Optional. Android’s file access setting lets you see downloads in My Files.</div></div>${ICON.chev}</button>`;
-  if (!settings.hasSources) html += `<a class="smart" href="#/sources">${ICON.err}<div style="flex:1"><b>Set up downloads</b><div class="muted small">Configure a stream provider in NemeStreams.</div></div>${ICON.chev}</a>`;
+  if (!settings.hasSources) html += `<a class="smart" href="#/sources">${ICON.err}<div style="flex:1"><b>Set up downloads</b><div class="muted small">Add your AIOStreams link under Server &amp; sources.</div></div>${ICON.chev}</a>`;
   html += `<a class="smart" href="#/settings">${ICON.spark}<div style="flex:1"><b>Smart Downloads</b> <span class="muted small">${settings.smartDownloads ? 'ON' : 'OFF'}</span><div class="muted small">${settings.smartDownloads ? 'Finish an episode and the next one downloads automatically.' : 'Turn on to download the next episode automatically.'}</div></div>${ICON.chev}</a>`;
 
   if (active.length) {
@@ -2329,7 +2329,7 @@ function drawSettings() {
       ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin Nemesis Player' : 'Pin Nemesis Player to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
       link('#/config-master', 'Config Master', 'Share settings with other Nemesis Players on your local network.'),
     ]),
-    group(t('SETTINGS_ACCOUNT'), [link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? `${esc(s.accountEmail)}` : s.hasSources ? 'NemeStreams configured' : 'Configure NemeStreams')]),
+    group(t('SETTINGS_ACCOUNT'), [link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? `${esc(s.accountEmail)}` : s.hasSources ? 'Stream source configured' : 'Add your AIOStreams link')]),
   ].join('');
   else if (settingsTab === 'subtitles') body = [
     group(t('SETTINGS_SECTION_SUBTITLES'), [
@@ -2983,19 +2983,18 @@ route(/^\/(sources|setup)$/, async (view) => {
   const heading = setup ? (c.signedIn ? "Server connected" : "Connect your Nemesis Server") : "Server & sources";
   const setupPanel = setup ? `<section class="setup-panel">
     <img class="welcome-logo" src="/icon-192.png" alt="">
-    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Set up NemeStreams to play and download titles.") : "Pair this player with your Nemesis Server to sync your library and watch history."}</p>
+    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Add your AIOStreams link to play and download titles.") : "Pair this player with your Nemesis Server to sync your library and watch history."}</p>
     ${audioLanguageField(c)}
     ${acct}<div id="out" role="status"></div>
     <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${!hasSources ? '<a class="btn grey" href="#/sources">Manage sources</a>' : ""}</div>
   </section>` : "";
   $('#app').innerHTML = `${pageHeader(heading, { back: setup ? '#/library' : '#/settings' })}<div class="page">${setup ? setupPanel : `
     <div class="section-title">Nemesis Server</div>${acct}<div id="out" style="margin-top:10px"></div>
-    <div class="section-title">NemeStreams</div>
-    <p class="muted small">Paste one stream add-on install link per line (Stremio add-on and aggregator links such as AIOStreams work, including stremio:// links). Add-ons must return playable HTTP links.</p>
-    <label class="small muted" for="src">Stream provider links</label>
-    <textarea id="src" class="ta" rows="3" spellcheck="false" autocapitalize="none">${esc((c.streamProviders || []).join('\n'))}</textarea>
-    <input id="import-stream-file" type="file" accept=".json,application/json" hidden>
-    <div class="row-actions"><button class="btn grey" id="import-streams">Import AIOStreams export</button><button class="btn grey" id="test">Test providers</button><button class="btn white" id="save">Save providers</button></div>
+    <div class="section-title">Stream source</div>
+    <p class="muted small">Paste the install link of your AIOStreams instance (stremio:// links work too). AIOStreams combines and ranks your stream add-ons; Nemesis plays the direct links it returns.</p>
+    <label class="small muted" for="src">AIOStreams install link</label>
+    <input id="src" class="ta" type="url" spellcheck="false" autocapitalize="none" value="${esc((c.streamProviders || [])[0] || '')}">
+    <div class="row-actions"><button class="btn grey" id="test">Test source</button><button class="btn white" id="save">Save source</button></div>
     <div id="stream-output" role="status"></div>
     <div class="section-title">NeMetaData</div>
     <p class="muted small">Add a TMDB API key to use TMDB charts, regional streaming catalogs and localized title details.</p>
@@ -3016,32 +3015,16 @@ route(/^\/(sources|setup)$/, async (view) => {
   bindServerBlock($('#server-box'));
   if (setup) return;
   const streamOutput = $('#stream-output');
-  const sourceLinks = () => $('#src').value.split(/\n+/).map((value) => value.trim()).filter(Boolean);
+  const sourceLinks = () => [$('#src').value.trim()].filter(Boolean);
   $('#save').onclick = async () => {
-    try { await api('/api/config', { streamProviders: sourceLinks() }); LIB = null; toast('Providers saved'); render(); } catch (e) { toast(e.message); }
+    try { await api('/api/config', { streamProviders: sourceLinks() }); LIB = null; toast('Source saved'); render(); } catch (e) { toast(e.message); }
   };
   $('#test').onclick = async () => {
-    streamOutput.textContent = 'Testing providers…';
+    streamOutput.textContent = 'Testing source…';
     try {
       const result = await api('/api/plugins/streams/test', { urls: sourceLinks() });
-      streamOutput.innerHTML = result.results.map((item) => `<div class="smart" style="border:0">${item.ok ? ICON.ok : ICON.err}<div><b>${esc(item.name)}</b><div class="muted small">${esc(item.detail)}</div></div></div>`).join('') || '<p class="muted">Enter a stream provider link first.</p>';
+      streamOutput.innerHTML = result.results.map((item) => `<div class="smart" style="border:0">${item.ok ? ICON.ok : ICON.err}<div><b>${esc(item.name)}</b><div class="muted small">${esc(item.detail)}</div></div></div>`).join('') || '<p class="muted">Enter your AIOStreams link first.</p>';
     } catch (e) { streamOutput.textContent = e.message; }
-  };
-  const importFile = $('#import-stream-file');
-  $('#import-streams').onclick = () => importFile.click();
-  importFile.onchange = async () => {
-    const file = importFile.files[0];
-    importFile.value = '';
-    if (!file) return;
-    try {
-      if (file.size > 2 * 1024 * 1024) throw new Error('Export too large');
-      const config = JSON.parse(await file.text());
-      const result = await api('/api/plugins/streams/import', { config });
-      $('#src').value = [...new Set([...sourceLinks(), ...result.providers])].join('\n');
-      streamOutput.textContent = result.providers.length
-        ? `Found ${result.providers.length} stream provider link(s). Save providers to apply. ${result.skipped ? `${result.skipped} entries have no install link: open each add-on's own configure page and paste the install link it gives you.` : ''}`
-        : 'No direct stream provider links were found in this export.';
-    } catch (e) { streamOutput.textContent = 'Could not import this AIOStreams export.'; }
   };
   $('#test-tmdb').onclick = async () => {
     const button = $('#test-tmdb');

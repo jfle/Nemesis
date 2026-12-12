@@ -289,7 +289,7 @@ class Config(private val ctx: Context) {
             val providers = entries.map {
                 EmbeddedStreams.manifestUrl(it) ?: throw ApiError(400, "Enter direct stream provider links. Pi and Nabu Casa add-on links cannot be used here.")
             }.distinct()
-            if (providers.size > EmbeddedStreams.MAX_PROVIDERS) throw ApiError(400, "Use up to ${EmbeddedStreams.MAX_PROVIDERS} stream providers.")
+            if (providers.size > EmbeddedStreams.MAX_PROVIDERS) throw ApiError(400, "Use one stream source: your AIOStreams link.")
             streamProviders = providers
         }
         if (p.has("tmdbKey")) tmdbKey = p.str("tmdbKey")?.trim()?.takeIf(String::isNotEmpty)

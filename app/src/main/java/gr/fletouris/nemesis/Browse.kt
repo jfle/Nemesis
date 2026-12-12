@@ -571,7 +571,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val rules = cfg.streamRules
         val allowed = rules.audioLanguages.ifEmpty { AudioLanguages.allowed(cfg.audioLanguage) }
         val manifests = cfg.streamProviders
-        if (manifests.isEmpty()) throw ApiError(400, "Set up a stream provider in Settings › Library account & NemeStreams.")
+        if (manifests.isEmpty()) throw ApiError(400, "Add your AIOStreams link in Settings › Nemesis Server & stream source.")
         val out = mutableListOf<JSONObject>(); val errors = JSONArray()
         val seen = HashSet<Pair<String, String>>()
         var i = 0

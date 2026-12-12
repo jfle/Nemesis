@@ -146,7 +146,7 @@ class Downloader(
                 val job = Job(a.getJSONObject(i))
                 if (job.status in active && !job.j.optBoolean("embeddedSource")) {
                     job.status = "error"
-                    job.j.put("error", "Choose a new stream from NemeStreams to continue this download.")
+                    job.j.put("error", "Choose a new stream to continue this download.")
                 } else if (job.status == "downloading") job.status = "queued"
                 job.j.optJSONObject("subs")?.let { s -> if (s.optString("status") in listOf("fetching", "waiting")) s.put("status", "pending") }
                 jobs += job
@@ -595,7 +595,7 @@ class Downloader(
     fun resume(id: String) {
         val j = get(id) ?: return
         if (j.status !in listOf("paused", "error")) return
-        if (!j.j.optBoolean("embeddedSource")) throw ApiError(409, "Choose a new stream from NemeStreams to continue this download.")
+        if (!j.j.optBoolean("embeddedSource")) throw ApiError(409, "Choose a new stream to continue this download.")
         j.status = "queued"; j.j.put("attempts", 0).put("error", JSONObject.NULL)
         save(); pump()
     }

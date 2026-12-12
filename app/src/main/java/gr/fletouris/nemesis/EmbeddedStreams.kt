@@ -1,12 +1,12 @@
 package gr.fletouris.nemesis
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import org.json.JSONArray
 import org.json.JSONObject
 
 /** Source configuration for the app's stream aggregator. */
 internal object EmbeddedStreams {
-    const val MAX_PROVIDERS = 20
+    /** The public app uses one stream source: an AIOStreams-type aggregator does the combining and ranking. */
+    const val MAX_PROVIDERS = 1
 
     fun manifestUrl(value: String): String? {
         // Provider pages hand out install links with their own app scheme; they point at the same https manifest.
@@ -35,42 +35,5 @@ internal object EmbeddedStreams {
         val id = manifest.optString("id").lowercase()
         val name = manifest.optString("name").lowercase()
         return "aiometadata" in id || "ai-greek-subs" in id || "subtitles-greek" in id || name.startsWith("aiometadata")
-    }
-
-    data class SourceImport(val providers: List<String>, val skipped: Int)
-
-    /** AIOStreams export files (imported into NemeStreams) can include resolved URLs, custom sources and credential-based presets. */
-    fun fromExport(export: JSONObject): SourceImport {
-        val config = export.optJSONObject("config") ?: export
-        val addons = config.optJSONArray("addons") ?: JSONArray()
-        val presets = config.optJSONArray("presets") ?: JSONArray()
-        val urls = linkedSetOf<String>()
-        var skipped = 0
-        fun list(array: JSONArray?) = (0 until (array?.length() ?: 0)).mapNotNull { array?.optString(it) }
-        fun add(candidate: String?) {
-            val url = candidate?.let(::manifestUrl)
-            if (url == null || (urls.size >= MAX_PROVIDERS && url !in urls)) skipped++ else urls += url
-        }
-        for (i in 0 until addons.length()) addons.optJSONObject(i)?.let { row ->
-            val resources = list(row.optJSONArray("resources"))
-            if (row.optBoolean("enabled", true) && (resources.isEmpty() || "stream" in resources)) {
-                add(row.str("manifestUrl")?.takeUnless { row.optBoolean("serviceWrapped") || (row.optJSONObject("headers")?.length() ?: 0) > 0 })
-            }
-        }
-        for (i in 0 until presets.length()) presets.optJSONObject(i)?.let { row ->
-            if (!row.optBoolean("enabled", true)) return@let
-            val options = row.optJSONObject("options")
-            val resources = list(options?.optJSONArray("resources"))
-            if (resources.isNotEmpty() && "stream" !in resources) return@let
-            val configured = options?.str("manifestUrl") ?: options?.str("url")?.takeIf { it.endsWith("/manifest.json") }
-            if (configured != null) {
-                add(configured)
-                return@let
-            }
-            // Presets without a user-supplied manifest URL are not rebuilt: Nemesis never generates
-            // third-party add-on links from stored credentials.
-            skipped++
-        }
-        return SourceImport(urls.toList(), skipped)
     }
 }
