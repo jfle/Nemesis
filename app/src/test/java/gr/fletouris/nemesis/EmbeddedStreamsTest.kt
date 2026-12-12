@@ -16,7 +16,7 @@ class EmbeddedStreamsTest {
         assertFalse(EmbeddedStreams.isWrapper(JSONObject().put("name", "Direct provider")))
     }
 
-    @Test fun exportsImportOnlyEnabledStreamProvidersWithSupportedConfiguration() {
+    @Test fun exportsImportOnlyUserSuppliedManifestUrls() {
         val export = JSONObject("""
             {
               "config": {
@@ -44,12 +44,12 @@ class EmbeddedStreamsTest {
         assertEquals(
             listOf(
                 "https://provider.example/manifest.json",
-                "https://torrentio.strem.fun/torbox%3Dfixture-torbox/manifest.json",
-                "https://stremio.torbox.app/fixture-torbox/manifest.json",
                 "https://stream.example/profile/manifest.json"
             ),
             result.providers
         )
-        assertEquals(2, result.skipped)
+        // Credential presets are never turned into third-party links.
+        assertEquals(4, result.skipped)
+        assertTrue(result.providers.none { "fixture-torbox" in it })
     }
 }

@@ -17,9 +17,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * Translates subtitle batches in the configured provider order. A provider that fails is skipped for a
  * few minutes so the rest of the file doesn't wait on it again.
  */
-class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).build(), private val chatgpt: ChatGptAuth? = null, private val xai: XaiAuth? = null) {
+class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).build()) {
     private val http = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
-    data class Prov(val id: String, val kind: String, val type: String, val model: String, val baseUrl: String, val key: String, val local: Boolean, val cred: String = "") {
+    data class Prov(val id: String, val kind: String, val type: String, val model: String, val baseUrl: String, val key: String, val local: Boolean) {
         val label: String get() = if (local) "Local model" else AiKinds.all[kind]?.label ?: kind
     }
     class AiError(msg: String, val status: Int = 0, val body: String = "") : Exception(msg)
@@ -80,9 +80,8 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
             val k = AiKinds.all[e.kind] ?: continue
             val key = store.keyOf(e)
             if (!store.usable(e)) continue
-            if (e.kind == "chatgpt" && chatgpt?.summary(e.credId)?.optBoolean("needsReauth") == true) continue
-            val base = if (e.kind == "chatgpt") ChatGptAuth.RESOURCE else e.baseUrl.ifBlank { k.baseUrl }.trimEnd('/')
-            out += Prov(e.id, e.kind, k.type, e.model.ifBlank { k.model }, base, key, false, e.credId)
+            val base = e.baseUrl.ifBlank { k.baseUrl }.trimEnd('/')
+            out += Prov(e.id, e.kind, k.type, e.model.ifBlank { k.model }, base, key, false)
         }
         if (local != null && !localFirst) out += local
         return out
@@ -239,175 +238,12 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
         return (0 until parts.length()).joinToString("") { parts.optJSONObject(it)?.optString("text").orEmpty() }
     }
 
-    private val gptModel = ConcurrentHashMap<String, String>()
-
-    internal fun chatGptReconnected(credential: String) {
-        gptModel.remove(credential)
-        store.entries.filter { it.kind == "chatgpt" && it.credId == credential }.forEach { cool.remove(it.id) }
-    }
-
-    private fun chatGptRequest(client: OkHttpClient, request: Request, credential: String): okhttp3.Response {
-        val auth = chatgpt ?: throw AiError("ChatGPT sign-in is not available")
-        val token = auth.accessToken(credential)
-        fun execute(bearer: String) = client.newCall(request.newBuilder().header("Authorization", "Bearer $bearer").build()).execute()
-        val first = execute(token)
-        if (first.code != 401) return first
-        first.close()
-        return execute(auth.accessToken(credential, rejectedToken = token))
-    }
-
-    /** Models the signed-in plan can use; picks a small fast one when none is chosen. */
-    fun chatgptModels(p: Prov): List<String> {
-        val client = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
-        val request = Request.Builder().url("${ChatGptAuth.RESOURCE}/models").build()
-        chatGptRequest(client, request, p.cred).use { r ->
-            val text = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw AiError("HTTP ${r.code}: ${text.take(200)}", r.code, text)
-            val j = JSONObject(text)
-            val a = j.optJSONArray("models") ?: j.optJSONArray("data") ?: return emptyList()
-            return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.optString("visibility", "list") == "list" }
-                .mapNotNull { it.optString("slug").ifBlank { it.optString("id") }.ifBlank { null } }
-        }
-    }
-
-    private fun chatChatgpt(p: Prov, system: String, user: String, keys: List<String>): String {
-        fun automaticModel(exclude: String? = null): String = gptModel.computeIfAbsent(p.cred) {
-            val models = chatgptModels(p).filter { it != exclude }
-            models.firstOrNull { Regex("mini|luna|flash", RegexOption.IGNORE_CASE).containsMatchIn(it) }
-                ?: models.firstOrNull() ?: throw AiError("No model available on this ChatGPT plan")
-        }
-        val model = p.model.ifBlank { automaticModel() }
-        val body = JSONObject().put("model", model).put("instructions", system).put("store", false).put("stream", true)
-            .put("input", JSONArray().put(JSONObject().put("type", "message").put("role", "user").put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", user)))))
-            .put("reasoning", JSONObject().put("effort", "low"))
-        if (keys.isNotEmpty()) body.put("text", JSONObject().put("format", JSONObject().put("type", "json_schema").put("name", "subtitle_translations").put("strict", true).put("schema", schema(keys))))
-        val client = http.newBuilder().callTimeout(90, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).followRedirects(false).build()
-        var attempt = 0
-        var rediscoveredModel = false
-        while (attempt < 6) {
-            val req = Request.Builder().url("${ChatGptAuth.RESOURCE}/responses").header("Accept", "text/event-stream")
-                .post(body.toString().toRequestBody(JSON)).build()
-            try {
-                chatGptRequest(client, req, p.cred).use { r ->
-                    if (r.isSuccessful) return readResponsesStream(r.body!!.source())
-                    val text = r.body?.string().orEmpty()
-                    when {
-                        r.code == 429 && text.contains("usage_limit") -> throw AiError("Your ChatGPT plan usage limit for this app is reached. Check ChatGPT settings or try later.", 429, text)
-                        p.model.isBlank() && !rediscoveredModel &&
-                            (r.code == 404 || (r.code == 400 && text.contains("model_not_found"))) -> {
-                            val rejected = body.getString("model")
-                            gptModel.remove(p.cred, rejected)
-                            body.put("model", automaticModel(rejected))
-                            rediscoveredModel = true
-                        }
-                        r.code == 400 && Regex("reasoning", RegexOption.IGNORE_CASE).containsMatchIn(text) && body.has("reasoning") -> body.remove("reasoning")
-                        r.code == 400 && Regex("text\\.format|json_schema|response_format", RegexOption.IGNORE_CASE).containsMatchIn(text) && body.has("text") -> body.remove("text")
-                        (r.code == 429 || r.code >= 500) && attempt < 2 -> Thread.sleep(2000L shl attempt)
-                        else -> throw AiError("HTTP ${r.code}: ${text.take(300)}", r.code, text)
-                    }
-                }
-            } catch (e: java.io.IOException) {
-                if (attempt >= 2) throw AiError("Network error contacting OpenAI: ${e.message}", 503)
-                Thread.sleep(1500L shl attempt)
-            }
-            attempt++
-        }
-        throw AiError("OpenAI request failed")
-    }
-
-    private val xaiBaseOk = ConcurrentHashMap<String, String>()
-    private fun responsesText(j: JSONObject): String {
-        j.optString("output_text").takeIf { it.isNotEmpty() }?.let { return it }
-        val out = j.optJSONArray("output") ?: return ""
-        val sb = StringBuilder()
-        for (i in 0 until out.length()) { val o = out.optJSONObject(i) ?: continue
-            if (o.optString("type") != "message") continue
-            val c = o.optJSONArray("content") ?: continue
-            for (k in 0 until c.length()) { val t = c.optJSONObject(k) ?: continue
-                if (t.optString("type") == "output_text" || t.optString("type") == "text") sb.append(t.optString("text")) } }
-        return sb.toString()
-    }
-
-    /** Grok through sign-in: xAI Responses API, public API first, then the Grok CLI proxy. */
-    private fun chatXaiSignin(p: Prov, system: String, user: String, keys: List<String>): String {
-        val auth = xai ?: throw AiError("Grok sign-in is not available")
-        val body = JSONObject().put("model", p.model).put("store", false).put("temperature", 0.2)
-            .put("input", JSONArray().put(JSONObject().put("role", "system").put("content", system)).put(JSONObject().put("role", "user").put("content", user)))
-        if (keys.isNotEmpty()) body.put("text", JSONObject().put("format", JSONObject().put("type", "json_schema").put("name", "subtitle_translations").put("strict", true).put("schema", schema(keys))))
-        val all = listOf("https://api.x.ai/v1", "https://cli-chat-proxy.grok.com/v1")
-        val known = xaiBaseOk[p.cred]
-        val bases = if (known != null) listOf(known) + all.filter { it != known } else all
-        var refreshed = false; var last: AiError? = null
-        for (base in bases) {
-            var attempt = 0
-            while (attempt < 6) {
-                attempt++
-                val token = try { auth.accessToken(p.cred) } catch (e: XaiAuth.AuthError) { throw AiError(e.message ?: "Grok sign-in failed") }
-                val client = http.newBuilder().callTimeout(300, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS).build()
-                val req = Request.Builder().url("$base/responses").header("Authorization", "Bearer $token").post(body.toString().toRequestBody(JSON)).build()
-                try {
-                    client.newCall(req).execute().use { r ->
-                        val text = r.body?.string().orEmpty()
-                        if (r.isSuccessful) { xaiBaseOk[p.cred] = base; return responsesText(JSONObject(text)) }
-                        last = AiError("HTTP ${r.code}: ${text.take(300)}", r.code, text)
-                        when {
-                            r.code == 401 && !refreshed -> { refreshed = true; try { auth.accessToken(p.cred, force = true) } catch (e: XaiAuth.AuthError) { throw AiError(e.message ?: "Grok sign-in failed") } }
-                            r.code == 400 && Regex("temperature", RegexOption.IGNORE_CASE).containsMatchIn(text) && body.has("temperature") -> body.remove("temperature")
-                            r.code == 400 && Regex("text\\.format|json_schema|response_format|structured", RegexOption.IGNORE_CASE).containsMatchIn(text) && body.has("text") -> body.remove("text")
-                            (r.code == 429 || r.code >= 500) && attempt < 5 -> Thread.sleep(minOf(30_000L, 2000L shl attempt))
-                            else -> attempt = 99
-                        }
-                    }
-                } catch (e: java.io.IOException) {
-                    if (attempt >= 3) throw AiError("Network error contacting xAI: ${e.message}")
-                    Thread.sleep(1500L shl attempt)
-                }
-            }
-        }
-        val l = last
-        if (l != null && (l.status == 401 || l.status == 403))
-            throw AiError("xAI did not allow this account to use Grok through sign-in (it needs an active SuperGrok or X Premium plan that xAI has enabled for apps). Use an xAI API key instead.", l.status, l.body)
-        throw l ?: AiError("xAI request failed")
-    }
-
-    private fun readResponsesStream(src: okio.BufferedSource): String {
-        val text = StringBuilder(); var completed: JSONObject? = null; var failed: String? = null
-        val block = StringBuilder()
-        fun handle() {
-            val data = block.lines().filter { it.startsWith("data:") }.joinToString("\n") { it.substring(5).trim() }
-            block.setLength(0)
-            if (data.isEmpty() || data == "[DONE]") return
-            val j = runCatching { JSONObject(data) }.getOrNull() ?: return
-            when (j.optString("type")) {
-                "response.output_text.delta" -> text.append(j.optString("delta"))
-                "response.completed" -> completed = j.optJSONObject("response") ?: JSONObject()
-                "response.failed", "response.incomplete", "error" -> failed = j.optJSONObject("response")?.optJSONObject("error")?.optString("message")
-                    ?: j.optJSONObject("response")?.optJSONObject("incomplete_details")?.optString("reason") ?: j.optJSONObject("error")?.optString("message") ?: j.optString("message").ifBlank { j.optString("type") }
-            }
-        }
-        while (completed == null && failed == null) {
-            val line = src.readUtf8Line() ?: break
-            if (line.isEmpty()) handle() else block.append(line).append('\n')
-        }
-        if (block.isNotBlank()) handle()
-        failed?.let { throw AiError("ChatGPT: $it") }
-        val done = completed ?: throw AiError("ChatGPT response ended before it completed")
-        if (text.isEmpty()) {
-            val out = done.optJSONArray("output")
-            for (i in 0 until (out?.length() ?: 0)) { val c = out!!.optJSONObject(i)?.optJSONArray("content") ?: continue
-                for (k in 0 until c.length()) if (c.optJSONObject(k)?.optString("type") == "output_text") text.append(c.getJSONObject(k).optString("text")) }
-        }
-        return text.toString()
-    }
-
     private fun chat(p: Prov, system: String, user: String, keys: List<String>, quick: Boolean = false): String {
         val endpoint = p.baseUrl.toHttpUrlOrNull() ?: throw AiError("Enter a valid translation provider URL")
         val loopback = endpoint.host in setOf("localhost", "127.0.0.1", "::1")
         if (endpoint.username.isNotEmpty() || endpoint.password.isNotEmpty()) throw AiError("Enter credentials in the provider settings")
         if (!p.local && !endpoint.isHttps && !loopback) throw AiError("Cloud translation providers require HTTPS")
         return when (p.type) {
-            "chatgpt" -> chatChatgpt(p, system, user, keys)
-            "xaisignin" -> chatXaiSignin(p, system, user, keys)
             "anthropic" -> chatAnthropic(p, system, user)
             "gemini" -> chatGemini(p, system, user)
             else -> chatOpenAi(p, system, user, keys, quick)
@@ -472,8 +308,7 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
                 diagnostics?.error("Translation: ${p.label} request failed", e, (e as? AiError)?.status?.takeIf { it > 0 })
                 // the local server stopped answering (not just a bad answer): offline for the rest of the session check
                 if (p.local && e is java.io.IOException) markLocalDown("stopped answering (${e.javaClass.simpleName})")
-                val reconnect = e is ChatGptAuth.AuthError && e.fatal
-                if (!reconnect && !(p.local && e is AiError && e.message?.startsWith("Local model") == true)) {
+                if (!(p.local && e is AiError && e.message?.startsWith("Local model") == true)) {
                     cool[p.id] = System.currentTimeMillis() + coolMs
                 }
                 synchronized(errors) { if (errors.size < 20) errors += "${p.label}: ${e.message}" }
@@ -494,7 +329,7 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
         val result = try {
             translateLines(lines, context, chain, lang, extra, used, errors, run)
         } catch (e: Exception) {
-            val unavailable = e is ChatGptAuth.AuthError || e is AiError && e.status in setOf(401, 403, 404, 429, 503)
+            val unavailable = e is AiError && e.status in setOf(401, 403, 404, 429, 503)
             if (!unavailable && depth < 2 && idxs.size > 4) {
                 val mid = (idxs.size + 1) / 2
                 translateBatch(cues, out, idxs.subList(0, mid), chain, lang, extra, used, errors, failed, run, depth + 1)

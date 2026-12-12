@@ -2,6 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.1.1
+
+- **AI translation uses official API keys only.** The ChatGPT plan and Grok plan sign-ins are removed, along with any sign-in tokens they stored on the device. If you used one, add an OpenAI or xAI API key under Settings → AI subtitles; other providers keep working unchanged.
+- **Stream source import no longer builds add-on links.** Importing a stream-source export now adds only the manifest addresses you configured yourself. Presets that only stored service credentials are skipped and counted as such.
+
 ## 6.1.0: first public release
 
 Nemesis Player is the media player built for Home Assistant homes. Highlights of this first public release:
