@@ -360,7 +360,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     }
                     val issue = when {
                         m.has("_error") -> "Provider could not be reached."
-                        EmbeddedStreams.isWrapper(m) -> "AIOStreams-type wrappers can't be used: add the stream providers directly in NemeStreams."
+                        EmbeddedStreams.isWrapper(m) -> "Metadata and subtitle wrappers serve no streams: add a stream add-on instead."
                         !hasStreams -> "This provider does not serve streams."
                         else -> null
                     }
@@ -405,15 +405,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             }
             "/api/ai/test" -> {
                 val store = Core.ai.store
-                val prov = if (b.optString("kind") == "xaisignin") {
-                    val cred = b.optString("credId").ifBlank { store.entries.firstOrNull { it.id == b.optString("id") }?.credId.orEmpty() }
-                    if (cred.isEmpty()) throw ApiError(400, "Sign in with Grok first")
-                    AiTranslator.Prov(b.optString("id"), "xaisignin", "xaisignin", b.optString("model").ifBlank { AiKinds.all["xaisignin"]!!.model }, "https://api.x.ai/v1", "", false, cred)
-                } else if (b.optString("kind") == "chatgpt") {
-                    val cred = b.optString("credId").ifBlank { store.entries.firstOrNull { it.id == b.optString("id") }?.credId.orEmpty() }
-                    if (cred.isEmpty()) throw ApiError(400, "Sign in with ChatGPT first")
-                    AiTranslator.Prov(b.optString("id"), "chatgpt", "chatgpt", b.optString("model"), "https://api.openai.com/v1", "", false, cred)
-                } else if (b.optBoolean("local")) AiTranslator.Prov("local", "custom", "openai", b.optString("model").ifBlank { store.localModel }, b.optString("baseUrl").ifBlank { store.localUrl }.trimEnd('/'), "", true)
+                val prov = if (b.optBoolean("local")) AiTranslator.Prov("local", "custom", "openai", b.optString("model").ifBlank { store.localModel }, b.optString("baseUrl").ifBlank { store.localUrl }.trimEnd('/'), "", true)
                 else {
                     val kind = AiKinds.all[b.optString("kind")] ?: throw ApiError(400, "Unknown provider")
                     val stored = store.entries.firstOrNull { it.id == b.optString("id") }?.let { store.keyOf(it) }.orEmpty()
@@ -429,13 +421,6 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     json(JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName))
                 }
             }
-            "/api/ai/xai/start" -> return try { json(Core.xai.start()) } catch (e: Exception) { json(JSONObject().put("error", e.message ?: "Sign-in failed")) }
-            "/api/ai/xai/status" -> return json(Core.xai.status(b.optString("state")))
-            "/api/ai/xai/signout" -> { Core.xai.delete(b.optString("credId")); return json(JSONObject().put("ok", true)) }
-            "/api/ai/chatgpt/start" -> return json(Core.gpt.start(b.str("credId")))
-            "/api/ai/chatgpt/status" -> return json(Core.gpt.status(b.optString("state")))
-            "/api/ai/chatgpt/finish" -> return try { json(Core.gpt.finishPasted(b.optString("pasted"))) } catch (e: Exception) { json(JSONObject().put("error", e.message ?: "Sign-in failed")) }
-            "/api/ai/chatgpt/signout" -> { Core.gpt.delete(b.optString("credId")); return json(JSONObject().put("ok", true)) }
             "/api/library/ai-subs" -> { Core.ai.retryFor(b.optString("mediaId")); return json(JSONObject().put("ok", true)) }
             "/api/library/subsync" -> { Core.dl.refreshSubs(b.optString("mediaId"), b.optBoolean("audio")); return json(JSONObject().put("ok", true)) }
             "/api/library/subs" -> { Core.dl.refreshSubs(b.optString("mediaId"), b.optBoolean("audio")); return json(JSONObject().put("ok", true)) }

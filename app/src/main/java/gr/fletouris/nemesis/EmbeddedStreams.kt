@@ -3,7 +3,6 @@ package gr.fletouris.nemesis
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
 
 /** Source configuration for the app's stream aggregator. */
 internal object EmbeddedStreams {
@@ -28,11 +27,14 @@ internal object EmbeddedStreams {
             Regex("^/api/[a-z]+/aio/").containsMatchIn(url.encodedPath.lowercase())
     }
 
+    /**
+     * Metadata and subtitle wrappers that serve no streams of their own. Stream aggregators such as AIOStreams are
+     * regular stream add-ons and are not wrappers.
+     */
     fun isWrapper(manifest: JSONObject): Boolean {
         val id = manifest.optString("id").lowercase()
         val name = manifest.optString("name").lowercase()
-        return "aiostreams" in id || "aiometadata" in id || "ai-greek-subs" in id || "subtitles-greek" in id ||
-            name.startsWith("aiostreams") || name.startsWith("aiometadata")
+        return "aiometadata" in id || "ai-greek-subs" in id || "subtitles-greek" in id || name.startsWith("aiometadata")
     }
 
     data class SourceImport(val providers: List<String>, val skipped: Int)
@@ -42,7 +44,6 @@ internal object EmbeddedStreams {
         val config = export.optJSONObject("config") ?: export
         val addons = config.optJSONArray("addons") ?: JSONArray()
         val presets = config.optJSONArray("presets") ?: JSONArray()
-        val services = config.optJSONArray("services") ?: JSONArray()
         val urls = linkedSetOf<String>()
         var skipped = 0
         fun list(array: JSONArray?) = (0 until (array?.length() ?: 0)).mapNotNull { array?.optString(it) }
@@ -50,12 +51,6 @@ internal object EmbeddedStreams {
             val url = candidate?.let(::manifestUrl)
             if (url == null || (urls.size >= MAX_PROVIDERS && url !in urls)) skipped++ else urls += url
         }
-        val keys = (0 until services.length()).mapNotNull { i ->
-            val service = services.optJSONObject(i)?.takeIf { it.optBoolean("enabled", true) } ?: return@mapNotNull null
-            val key = service.optJSONObject("credentials")?.str("apiKey")?.takeIf { Regex("[A-Za-z0-9._~-]+").matches(it) }
-                ?: return@mapNotNull null
-            service.optString("id") to key
-        }.toMap()
         for (i in 0 until addons.length()) addons.optJSONObject(i)?.let { row ->
             val resources = list(row.optJSONArray("resources"))
             if (row.optBoolean("enabled", true) && (resources.isEmpty() || "stream" in resources)) {
@@ -72,33 +67,9 @@ internal object EmbeddedStreams {
                 add(configured)
                 return@let
             }
-            when (row.optString("type")) {
-                "torbox" -> {
-                    val host = "https://stremio.torbox.app"
-                    val base = options?.str("url")?.trimEnd('/') ?: host
-                    add(keys["torbox"]?.takeIf { base == host }?.let { "$host/$it/manifest.json" })
-                }
-                "torrentio" -> {
-                    val host = "https://torrentio.strem.fun"
-                    val base = options?.str("url")?.trimEnd('/') ?: host
-                    val supported = setOf("realdebrid", "premiumize", "alldebrid", "torbox", "easydebrid", "debridlink", "offcloud")
-                    val selected = list(options?.optJSONArray("services")).ifEmpty { keys.keys.toList() }
-                    val chosen = selected.filter { it in supported && it in keys }
-                    if (base != host || chosen.isEmpty()) {
-                        skipped++
-                        return@let
-                    }
-                    val providers = list(options?.optJSONArray("providers")).filter { Regex("[A-Za-z0-9_-]+").matches(it) }
-                    val groups = if (options?.optBoolean("useMultipleInstances") == true) chosen.map { listOf(it) } else listOf(chosen)
-                    for (group in groups) {
-                        val values = group.map { "$it=${keys.getValue(it)}" } +
-                            listOfNotNull(providers.takeIf { it.isNotEmpty() }?.joinToString(",")?.let { "providers=$it" })
-                        val segment = URLEncoder.encode(values.joinToString("|"), "UTF-8")
-                        add("$host/$segment/manifest.json")
-                    }
-                }
-                else -> skipped++
-            }
+            // Presets without a user-supplied manifest URL are not rebuilt: Nemesis never generates
+            // third-party add-on links from stored credentials.
+            skipped++
         }
         return SourceImport(urls.toList(), skipped)
     }

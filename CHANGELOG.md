@@ -2,6 +2,14 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.1.1
+
+Nemesis follows the Stremio add-on model: it ships no content sources or unofficial sign-ins. Stream add-ons and aggregators are added from each add-on's own install link.
+
+- **Stream providers come only from install links you add.** Importing a stream-source export adds the manifest addresses it contains. Entries that only hold service credentials are no longer turned into add-on links; open that add-on's own configure page and paste the install link it gives you.
+- **Stream aggregators such as AIOStreams are supported.** Paste the install link of the AIOStreams instance you configured; it works like any other stream add-on next to your existing ones.
+- **AI translation uses official API keys.** The built-in ChatGPT plan and Grok plan sign-ins are removed, along with the sign-in tokens they stored. Add an OpenAI or xAI API key instead. "Own server (OpenAI-compatible)" now also accepts plain http on your home network.
+
 ## 6.1.0: first public release
 
 Nemesis Player is the media player built for Home Assistant homes. Highlights of this first public release:

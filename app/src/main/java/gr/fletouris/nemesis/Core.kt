@@ -27,8 +27,6 @@ object Core {
     lateinit var ai: AiSubs; private set
     internal lateinit var diagnostics: Diagnostics; private set
     internal lateinit var claudeSubtitles: ClaudeSubtitleExchange; private set
-    lateinit var gpt: ChatGptAuth
-    lateinit var xai: XaiAuth; private set
     private var server: ApiServer? = null
     /** The app's API, also used by [RemoteSetup] for paired phone and computer browsers. */
     fun api(): ApiServer? = server
@@ -61,13 +59,10 @@ object Core {
         syncer = SubSyncer(cfg, subs, library).also { dl.syncer = it }
         dl.cands = cands
         val aiStore = AiStore(File(app.filesDir, "ai-providers.json"))
-        gpt = ChatGptAuth(File(app.filesDir, "ai-creds"), client.http)
-        xai = XaiAuth(File(app.filesDir, "ai-creds"), client.http)
-        aiStore.describe = { entry -> if (entry.kind == "chatgpt") gpt.summary(entry.credId) else xai.summary(entry.credId) }
-        aiStore.restoreChatGptSlot(gpt.singleSavedRegistration())
-        ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http, gpt, xai).also { it.diagnostics = diagnostics }, library, syncer,
+        // 6.1.1 removed the ChatGPT and Grok plan sign-ins: forget any tokens they stored.
+        runCatching { File(app.filesDir, "ai-creds").deleteRecursively() }
+        ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http).also { it.diagnostics = diagnostics }, library, syncer,
             File(app.cacheDir, "ai-subtitles")) { dl.notice(it) }.also { dl.ai = it }
-        gpt.onReauthorized = ai.translator::chatGptReconnected
         browse = Browse(cfg, client, library, cands, dl, genres)
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
         nemesis = NemesisAccount(app, client)
@@ -102,14 +97,6 @@ object Core {
                 .onFailure { error -> diagnostics.error("Local server startup", error) }
         }
     }
-
-    /**
-     * While a browser sign-in is waiting for its redirect to http://127.0.0.1:1455, the app must stay awake: Android
-     * freezes background apps after a few seconds, and the browser then cannot reach the page.
-     */
-    @Volatile var signInUntil = 0L
-    fun keepAwakeForSignIn(minutes: Int) { signInUntil = System.currentTimeMillis() + minutes * 60_000L; startService() }
-    fun signInFinished() { signInUntil = 0L }
 
     fun startService() {
         runCatching { ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java)) }

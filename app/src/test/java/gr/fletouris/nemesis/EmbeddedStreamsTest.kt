@@ -11,12 +11,13 @@ class EmbeddedStreamsTest {
         // Self-hosted providers on any port are fine.
         assertEquals("http://192.168.1.2:8444/manifest.json", EmbeddedStreams.manifestUrl("http://192.168.1.2:8444/"))
         assertEquals("https://provider.example/abc/manifest.json", EmbeddedStreams.manifestUrl("addon://provider.example/abc/manifest.json"))
-        assertTrue(EmbeddedStreams.isWrapper(JSONObject().put("id", "org.aiostreams")))
+        // Stream aggregators such as AIOStreams are regular stream add-ons.
+        assertFalse(EmbeddedStreams.isWrapper(JSONObject().put("id", "org.aiostreams").put("name", "AIOStreams")))
         assertTrue(EmbeddedStreams.isWrapper(JSONObject().put("name", "AIOMetadata (Greek setup)")))
         assertFalse(EmbeddedStreams.isWrapper(JSONObject().put("name", "Direct provider")))
     }
 
-    @Test fun exportsImportOnlyEnabledStreamProvidersWithSupportedConfiguration() {
+    @Test fun exportsImportOnlyUserSuppliedManifestUrls() {
         val export = JSONObject("""
             {
               "config": {
@@ -44,12 +45,12 @@ class EmbeddedStreamsTest {
         assertEquals(
             listOf(
                 "https://provider.example/manifest.json",
-                "https://torrentio.strem.fun/torbox%3Dfixture-torbox/manifest.json",
-                "https://stremio.torbox.app/fixture-torbox/manifest.json",
                 "https://stream.example/profile/manifest.json"
             ),
             result.providers
         )
-        assertEquals(2, result.skipped)
+        // Credential presets are never turned into third-party links.
+        assertEquals(4, result.skipped)
+        assertTrue(result.providers.none { "fixture-torbox" in it })
     }
 }

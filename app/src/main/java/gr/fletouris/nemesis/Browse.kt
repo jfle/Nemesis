@@ -586,7 +586,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     val man = client.manifest(m)
                     val name = man.optString("name", U.redact(m))
                     if (man.has("_error")) throw ApiError(502, "Provider could not be reached.")
-                    if (EmbeddedStreams.isWrapper(man)) throw ApiError(400, "AIOStreams-type wrappers can't be used: add the stream providers directly in NemeStreams.")
+                    if (EmbeddedStreams.isWrapper(man)) throw ApiError(400, "Metadata and subtitle wrappers serve no streams: add a stream add-on instead.")
                     if (!servesStreams(man, type, sid)) null
                     else {
                         val all = client.streams(m, type, sid)
