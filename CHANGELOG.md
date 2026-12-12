@@ -2,6 +2,11 @@
 
 What changed in each Nemesis Player release. Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.0.2
+
+- **Reach your server from anywhere** with a DynDNS name or a static public IP: Settings › Server now has a home network address and a remote address side by side. The player uses the home address when it answers and switches to the remote one on its own when you're away (and back again), and shows which address is in use. Remote addresses always use HTTPS.
+- **Servers with their own certificate:** if the remote address uses a self-signed certificate, the player shows its fingerprint once; after you confirm it matches the one your server shows, only that exact certificate is trusted for that address, and a changed certificate is refused. "Forget certificate" lets you confirm a new one.
+
 ## 6.0.1
 
 - Titles your server knows only by their TMDB id (including watched titles outside the library) now appear: the player reads the IMDb id under the name the server actually sends (`imdb_id`), and a title it couldn't match is tried again after a day instead of never. Unmatched titles saved by 6.0.0 are looked up again on the first start.

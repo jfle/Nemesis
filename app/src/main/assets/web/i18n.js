@@ -378,6 +378,15 @@ const EL_TEXT = new Map(Object.entries({
   'New episodes': 'Νέα επεισόδια', 'Notifications': 'Ειδοποιήσεις', 'Mark all as read': 'Όλα ως διαβασμένα', 'All caught up': 'Είστε ενημερωμένοι',
   'Nothing new. New episodes of series in your library show up here.': 'Τίποτα νέο. Τα νέα επεισόδια των σειρών της βιβλιοθήκης σας εμφανίζονται εδώ.',
   'Preferred source languages': 'Προτιμώμενες γλώσσες πηγής',
+  // Remote addresses and certificates
+  'Addresses': 'Διευθύνσεις', 'Home network address': 'Διεύθυνση οικιακού δικτύου', 'Remote address (DynDNS name or public IP, HTTPS)': 'Απομακρυσμένη διεύθυνση (όνομα DynDNS ή δημόσια IP, HTTPS)',
+  'Add': 'Προσθήκη', 'Home network': 'Οικιακό δίκτυο', 'Home Assistant Cloud': 'Home Assistant Cloud', 'Remote': 'Απομακρυσμένη', 'In use': 'Σε χρήση', 'Connected': 'Συνδεδεμένη',
+  'Forget certificate': 'Διαγραφή πιστοποιητικού', 'Certificate not trusted or changed': 'Μη έμπιστο ή αλλαγμένο πιστοποιητικό',
+  'The player uses your home network address when it answers and switches to a remote address on its own when you are away.': 'Η συσκευή χρησιμοποιεί τη διεύθυνση του οικιακού δικτύου όταν απαντά και περνά μόνη της σε απομακρυσμένη διεύθυνση όταν είστε εκτός σπιτιού.',
+  'At home, enter its address on your network (for example 192.168.1.10). Away from home, use its Home Assistant Cloud address, or a DynDNS name or public IP with its HTTPS port (for example myhome.dyndns.org:8443). Your library and watch history live there.': 'Στο σπίτι, πληκτρολογήστε τη διεύθυνσή του στο δίκτυό σας (π.χ. 192.168.1.10). Εκτός σπιτιού, χρησιμοποιήστε τη διεύθυνση Home Assistant Cloud ή ένα όνομα DynDNS ή δημόσια IP με τη θύρα HTTPS (π.χ. myhome.dyndns.org:8443). Εκεί βρίσκονται η βιβλιοθήκη και το ιστορικό σας.',
+  'Trust this server’s certificate?': 'Να θεωρηθεί έμπιστο το πιστοποιητικό του server;', 'They match, trust it': 'Ταιριάζουν, έμπιστο', 'Certificate fingerprint': 'Αποτύπωμα πιστοποιητικού',
+  'Forget the trusted certificate for this address? The player asks again the next time you add it.': 'Διαγραφή του έμπιστου πιστοποιητικού για αυτή τη διεύθυνση; Θα ερωτηθείτε ξανά την επόμενη φορά που θα την προσθέσετε.',
+  'The certificate changed while you were checking it. Try again.': 'Το πιστοποιητικό άλλαξε ενώ το ελέγχατε. Δοκιμάστε ξανά.', 'Use https for addresses outside your home network.': 'Χρησιμοποιήστε https για διευθύνσεις εκτός οικιακού δικτύου.',
 }));
 const EL_RULES = [
   [/^Downloading… (\d+)%$/, 'Λήψη… $1%'], [/^Paused · (\d+)%$/, 'Σε παύση · $1%'], [/^Next: (S\d+E\d+)$/, 'Επόμενο: $1'], [/^(\d+)% watched$/, '$1% προβλήθηκε'],
@@ -401,7 +410,7 @@ const EL_RULES = [
   [/^(\d+) out of 10$/, '$1 στα 10'], [/^Notifications, (\d+) new$/, 'Ειδοποιήσεις, $1 νέες'], [/^Paired as (.+)$/, 'Συνδέθηκε ως $1'],
   [/^This code expires in (.+)$/, 'Ο κωδικός λήγει σε $1'], [/^(\d+) changes? waiting to be sent$/, '$1 αλλαγές σε αναμονή αποστολής'],
   [/^(.+) · your library and watch history sync with this server\.$/, '$1 · η βιβλιοθήκη και το ιστορικό σας συγχρονίζονται με αυτόν τον server.'],
-  [/^Home network · (.+)$/, 'Οικιακό δίκτυο · $1'], [/^Internet · (.+)$/, 'Internet · $1'],
+  [/^Home network · (.+)$/, 'Οικιακό δίκτυο · $1'], [/^(.+) uses its own certificate instead of one from a public authority\. Check that this fingerprint is the same as the one in your Nemesis Server’s settings\. If it is, the player trusts only this certificate for this address, and refuses it if it ever changes\.$/, 'Το $1 χρησιμοποιεί δικό του πιστοποιητικό αντί για πιστοποιητικό δημόσιας αρχής. Ελέγξτε ότι το αποτύπωμα είναι ίδιο με αυτό στις ρυθμίσεις του Nemesis Server. Αν ναι, η συσκευή εμπιστεύεται μόνο αυτό το πιστοποιητικό για αυτή τη διεύθυνση και το απορρίπτει αν αλλάξει ποτέ.'], [/^Remote · (.+)$/, 'Απομακρυσμένη · $1'], [/^Own certificate \(pinned\) · (.+)$/, 'Δικό του πιστοποιητικό (καρφιτσωμένο) · $1'],
   [/^(S\d+E\d+) · (.+) is out$/, '$1 · Κυκλοφόρησε το «$2»'],
   [/^This app is not in My Apps\.$/, 'Η εφαρμογή δεν υπάρχει στις εφαρμογές μου.'], [/^This app is not installed on this device\.$/, 'Η εφαρμογή δεν είναι εγκατεστημένη σε αυτή τη συσκευή.'],
 ];

@@ -22,18 +22,27 @@ fun interface MetaSource { fun meta(mediaType: String, imdbId: String): TitleMet
 data class ServerProfile(
     val instanceId: String, val name: String, val baseUrls: List<String>, val lastGood: String?,
     val profileId: String?, val profileName: String?, val metadataConfigured: Boolean = false,
+    /** Self-signed certificates the user confirmed, by "host:port" -> SHA-256 of the certificate (hex, colons). */
+    val pins: Map<String, String> = emptyMap(),
 ) {
     fun toJson() = buildJsonObject {
         put("instanceId", instanceId); put("name", name); putJsonArray("baseUrls") { baseUrls.forEach { add(it) } }
         put("lastGood", lastGood); put("profileId", profileId); put("profileName", profileName)
         put("metadataConfigured", metadataConfigured)
+        putJsonObject("pins") { pins.forEach { (k, v) -> put(k, v) } }
     }
     companion object {
         fun fromJson(j: JsonObject) = ServerProfile(
             j.str("instanceId") ?: "", j.str("name") ?: "Nemesis",
             (j["baseUrls"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
             j.str("lastGood"), j.str("profileId"), j.str("profileName"), j.bool("metadataConfigured"),
+            (j["pins"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
         )
+        /** "host:port" of a base URL, the key for [pins]. */
+        fun hostKey(url: String): String? = runCatching {
+            val u = java.net.URI(url); val host = u.host?.lowercase() ?: return null
+            "$host:${if (u.port > 0) u.port else if (u.scheme == "https") 443 else 80}"
+        }.getOrNull()
     }
 }
 
@@ -59,7 +68,8 @@ class EndpointSelector(private val http: HttpTransport, private val timeoutMs: I
                     (j["config"] as? JsonObject)?.str("metadata") == "configured"), null)
             }
         }
-    } catch (e: IOException) { Probe(base, false, null, "unreachable") }
+    } catch (e: javax.net.ssl.SSLException) { Probe(base, false, null, CERT_ERROR) }
+    catch (e: IOException) { Probe(base, false, null, "unreachable") }
 
     /** All probes, in priority order. The winner is the first with [Probe.ok]. */
     fun race(candidates: List<String>, expectedInstance: String?): List<Probe> {
@@ -81,12 +91,19 @@ class EndpointSelector(private val http: HttpTransport, private val timeoutMs: I
     }
 
     companion object {
-        /** Priority order: last good, LAN direct, HTTPS ingress/cloud, then any other manual base. */
+        /** Probe error when TLS fails: an untrusted (self-signed) certificate, or one that no longer matches its pin. */
+        const val CERT_ERROR = "certificate not trusted"
+
+        /**
+         * Priority order: home network first (the last good LAN address before other LAN ones), then the last good
+         * remote address, then HTTPS remote addresses (Home Assistant Cloud, DynDNS name, public IP) as entered.
+         * All are probed at once, so an unreachable LAN address only costs the probe timeout when away from home.
+         */
         fun ordered(profile: ServerProfile): List<String> {
-            val rest = profile.baseUrls.filter { it != profile.lastGood }
-            val lan = rest.filter { isPrivate(it) }
-            val cloud = rest.filter { !isPrivate(it) && it.startsWith("https://") }
-            return listOfNotNull(profile.lastGood) + lan + cloud + (rest - lan.toSet() - cloud.toSet())
+            val all = profile.baseUrls.distinct()
+            val lan = all.filter { isPrivate(it) }.sortedByDescending { it == profile.lastGood }
+            val remote = all.filter { !isPrivate(it) }.sortedByDescending { it == profile.lastGood }
+            return lan + remote.filter { it.startsWith("https://") } + remote.filter { !it.startsWith("https://") }
         }
 
         fun isPrivate(url: String): Boolean {

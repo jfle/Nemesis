@@ -17,12 +17,14 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** OkHttp implementation of the core HTTP port. Cleartext only reaches private (LAN) addresses. */
-class OkHttpTransport(private val base: OkHttpClient, private val ua: String) : HttpTransport {
+class OkHttpTransport(private val base: OkHttpClient, private val ua: String,
+                      private val pins: () -> Map<String, String> = { emptyMap() }) : HttpTransport {
     override fun execute(request: HttpRequest): HttpResponse {
         if (request.url.startsWith("http://", true) && !EndpointSelector.isPrivate(request.url))
             throw IOException("Plain HTTP is only used on the local network. Use the server's HTTPS address.")
         val client = base.newBuilder().callTimeout(request.timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .connectTimeout(minOf(request.timeoutMs.toLong(), 3_000), TimeUnit.MILLISECONDS).build()
+            .connectTimeout(minOf(request.timeoutMs.toLong(), 3_000), TimeUnit.MILLISECONDS)
+            .also { CertPins.apply(it, request.url, pins()) }.build()
         val body = request.body?.toRequestBody("application/json".toMediaType())
         val builder = Request.Builder().url(request.url).header("User-Agent", ua)
         request.headers.forEach { (k, v) -> builder.header(k, v) }
@@ -35,14 +37,15 @@ class OkHttpTransport(private val base: OkHttpClient, private val ua: String) : 
 }
 
 /** Server-Sent Events over OkHttp for the change feed. Same cleartext rule as [OkHttpTransport]. */
-class OkHttpStreamTransport(private val base: OkHttpClient, private val ua: String) : StreamTransport {
+class OkHttpStreamTransport(private val base: OkHttpClient, private val ua: String,
+                            private val pins: () -> Map<String, String> = { emptyMap() }) : StreamTransport {
     @Volatile private var call: okhttp3.Call? = null
     override fun stream(request: HttpRequest, onLine: (String) -> Boolean): Int {
         if (request.url.startsWith("http://", true) && !EndpointSelector.isPrivate(request.url))
             throw IOException("Plain HTTP is only used on the local network.")
         // The server sends a heartbeat every 25 s: a silent minute means the connection is gone.
         val client = base.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS).readTimeout(70, TimeUnit.SECONDS)
-            .connectTimeout(10, TimeUnit.SECONDS).build()
+            .connectTimeout(10, TimeUnit.SECONDS).also { CertPins.apply(it, request.url, pins()) }.build()
         val builder = Request.Builder().url(request.url).header("User-Agent", ua)
         request.headers.forEach { (k, v) -> builder.header(k, v) }
         val c = client.newCall(builder.get().build()).also { call = it }
@@ -102,7 +105,10 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     private val kv = LocalStore(File(context.noBackupFilesDir, "nemesis"), setOf("server", "session"))
     private val syncKv = LocalStore(File(context.noBackupFilesDir, "nemesis-sync"), emptySet())
     private val tokens = KeystoreTokenStore(kv)
-    private val transport = OkHttpTransport(client.http, client.ua)
+    /** Certificates the user is confirming right now (before the server profile exists). */
+    @Volatile private var pendingPins: Map<String, String> = emptyMap()
+    private fun pins(): Map<String, String> = (profile?.pins.orEmpty()) + pendingPins
+    private val transport = OkHttpTransport(client.http, client.ua, ::pins)
     private val selector = EndpointSelector(transport)
     @Volatile private var profile: ServerProfile? = kv.read("server")?.let { runCatching { ServerProfile.fromJson(Json.parseToJsonElement(it) as JsonObject) }.getOrNull() }
     @Volatile private var lastProbes: List<EndpointSelector.Probe> = emptyList()
@@ -114,7 +120,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
         .also { it.metadataConfigured = profile?.metadataConfigured == true }
     @Volatile private var connectedAt = 0L
     private val features = NemesisFeatures(api, sync)
-    private val feed = ChangeFeed(api, OkHttpStreamTransport(client.http, client.ua), { onRemoteChange() },
+    private val feed = ChangeFeed(api, OkHttpStreamTransport(client.http, client.ua, ::pins), { onRemoteChange() },
         { android.util.Log.i("NemesisSync", it) })
     @Volatile private var changeListener: (() -> Unit)? = null
     /** Bumped on every change the server reports; the web UI compares it to refetch what it shows. */
@@ -145,20 +151,52 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
         return win.baseUrl
     }
 
-    /** Adds a server address. The same server reached by another address keeps its pairing (keyed by instanceId). */
-    @Synchronized fun addServer(raw: String): JSONObject {
+    /**
+     * Adds a server address: home network (http://192.168.x.x:8787), Home Assistant Cloud, or a remote address such as
+     * a DynDNS name or public IP (https only). The same server reached by another address keeps its pairing (keyed by
+     * instanceId). When a remote address presents a certificate the system does not trust (self-signed), nothing is
+     * saved: the answer carries the certificate's fingerprint, and the address is added only when it is sent back as
+     * [trust] after the user compared it with the one the server shows. That exact certificate is then pinned.
+     */
+    @Synchronized fun addServer(raw: String, trust: String? = null): JSONObject {
         val url = normalize(raw)
-        val probe = selector.probe(url, null)
-        val info = probe.instance ?: throw ApiError(400, "No Nemesis Server answered at this address (${probe.error ?: "unknown error"}).")
-        val current = profile
-        val next = if (current != null && current.instanceId == info.instanceId)
-            current.copy(baseUrls = (current.baseUrls + url).distinct(), lastGood = url, name = info.name, metadataConfigured = info.metadataConfigured)
-        else {
-            if (current != null) signOut()
-            ServerProfile(info.instanceId, info.name, listOf(url), url, null, null, info.metadataConfigured)
+        val key = ServerProfile.hostKey(url)
+        val confirmed = trust?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        if (confirmed != null && key != null) {
+            val seen = CertPins.inspect(url) ?: throw ApiError(503, "The server did not answer at this address.")
+            if (seen.fingerprint != confirmed) throw ApiError(409, "The certificate changed while you were checking it. Try again.")
+            pendingPins = mapOf(key to confirmed)
         }
-        saveProfile(next)
-        api.baseUrl = url; connectedAt = System.currentTimeMillis()
+        try {
+            val probe = selector.probe(url, null)
+            val info = probe.instance ?: run {
+                if (probe.error == EndpointSelector.CERT_ERROR && confirmed == null && url.startsWith("https://")) {
+                    val seen = CertPins.inspect(url) ?: throw ApiError(400, "This address did not complete a secure connection.")
+                    return status().put("certificate", JSONObject().put("address", describe(url))
+                        .put("fingerprint", seen.fingerprint).put("subject", seen.subject).put("expires", seen.notAfter))
+                }
+                throw ApiError(400, "No Nemesis Server answered at this address (${probe.error ?: "unknown error"}).")
+            }
+            val current = profile
+            val pinned = if (confirmed != null && key != null) mapOf(key to confirmed) else emptyMap()
+            val next = if (current != null && current.instanceId == info.instanceId)
+                current.copy(baseUrls = (current.baseUrls + url).distinct(), lastGood = url, name = info.name,
+                    metadataConfigured = info.metadataConfigured, pins = current.pins + pinned)
+            else {
+                if (current != null) signOut()
+                ServerProfile(info.instanceId, info.name, listOf(url), url, null, null, info.metadataConfigured, pinned)
+            }
+            saveProfile(next)
+            api.baseUrl = url; connectedAt = System.currentTimeMillis()
+            return status()
+        } finally { pendingPins = emptyMap() }
+    }
+
+    /** Forgets a pinned certificate (for example after the server got a new one); the address asks again. */
+    @Synchronized fun forgetCertificate(id: String): JSONObject {
+        val p = profile ?: return status()
+        val url = p.baseUrls.firstOrNull { it.hashCode().toString(16) == id } ?: return status()
+        ServerProfile.hostKey(url)?.let { k -> saveProfile(p.copy(pins = p.pins - k)) }
         return status()
     }
 
@@ -245,6 +283,8 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
             .put("addresses", JSONArray(p?.baseUrls.orEmpty().map { url ->
                 val probe = lastProbes.firstOrNull { it.baseUrl == url.trimEnd('/') }
                 JSONObject().put("id", url.hashCode().toString(16)).put("label", describe(url)).put("current", url == api.baseUrl && p?.lastGood == url)
+                    .put("kind", when { EndpointSelector.isPrivate(url) -> "lan"; url.contains("/api/hassio_ingress/") -> "cloud"; else -> "remote" })
+                    .put("pinned", ServerProfile.hostKey(url)?.let { p?.pins?.containsKey(it) } == true)
                     .put("state", when { probe == null -> "untested"; probe.ok -> "ok"; else -> probe.error ?: "failed" })
             }))
             .put("pendingChanges", s.pending).put("lastError", s.lastError ?: JSONObject.NULL)
@@ -268,7 +308,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
         if (!signedIn) throw ApiError(400, "Pair this player with your Nemesis Server first.")
         try {
             connect()
-            val items = sync.pull()
+            val items = withFailover { sync.pull() }
             return JSONArray(items.joinToString(",", "[", "]") { it.toString() })
         } catch (e: SessionDeadException) {
             signOutLocally()
@@ -318,9 +358,18 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
 
     // ---------------------------------------------------------------- ratings, favorites, Watchlist, notifications
 
+    /** The address in use stopped answering (left home, router restarted): switch to another one and retry once. */
+    private fun <T> withFailover(block: () -> T): T = try { block() } catch (e: IOException) {
+        val before = api.baseUrl
+        runCatching { connect(force = true) }
+        if (api.baseUrl == before) throw e
+        android.util.Log.i("NemesisSync", "switched to ${describe(api.baseUrl)}")
+        block()
+    }
+
     private fun <T> guard(block: () -> T): T {
         if (!signedIn) throw ApiError(400, "Pair this player with your Nemesis Server first.")
-        return try { connect(); block() }
+        return try { connect(); withFailover(block) }
         catch (e: SessionDeadException) { signOutLocally(); throw ApiError(401, "Your server session ended. Pair this player again.") }
         catch (e: RateLimitedException) { throw ApiError(429, "Too many requests. Try again in ${e.retryAfterSec} seconds.") }
         catch (e: NemesisException) { throw ApiError(if (e.status in 400..499) e.status else 502, e.message ?: "The server refused the change.") }
@@ -425,7 +474,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
             return when {
                 host.endsWith("ui.nabu.casa") -> "Home Assistant Cloud"
                 EndpointSelector.isPrivate(url) -> "Home network · $host"
-                else -> "Internet · $host"
+                else -> "Remote · $host" + (java.net.URI(url).port.takeIf { it > 0 }?.let { ":$it" } ?: "")
             }
         }
     }

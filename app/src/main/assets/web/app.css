@@ -1056,3 +1056,14 @@ body.nav-away #navigation:not(.expanded):not(:focus-within) { opacity: 0; transf
 .hero .back { left: 132px; }
 .mtop { padding-left: 132px !important; }
 @media (max-width: 520px) { .top, .mtop { padding-left: 124px !important; } }
+
+/* 6.0.2: server addresses and certificate confirmation. */
+.address-forms { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: end; margin: 10px 16px; }
+.address-forms label { grid-column: 1 / -1; }
+.address-forms .btn { width: auto; }
+.server-card .address.in-use b { color: var(--text); }
+.cert-card { padding-bottom: 14px; border-color: color-mix(in srgb, #ffc861 45%, transparent) !important; }
+.cert-card .fingerprint { display: block; margin: 6px 16px; padding: 12px 14px; border-radius: 12px; background: rgba(0,0,0,.35);
+  font: 600 15px/1.6 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .02em; word-break: break-all; }
+.cert-card p, .cert-card .row-actions { margin-left: 16px; margin-right: 16px; }
+@media (max-width: 520px) { .server-card .r.address { flex-wrap: wrap; } .server-card .r.address .grow { flex-basis: 100%; } }

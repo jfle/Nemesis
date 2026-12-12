@@ -2819,21 +2819,29 @@ route(/^\/ai$/, async () => {
 /** The server card: add an address, pair with a QR code, then status, addresses, sign out and diagnostics. */
 function serverBlock(st) {
   if (!st.configured) return `<div class="set server-card">
-      <div class="r"><span class="grow"><b>Add your Nemesis Server</b><small>Enter its address on your home network (for example 192.168.1.10) or its Home Assistant Cloud address. Your library and watch history live there.</small></span></div>
+      <div class="r"><span class="grow"><b>Add your Nemesis Server</b><small>At home, enter its address on your network (for example 192.168.1.10). Away from home, use its Home Assistant Cloud address, or a DynDNS name or public IP with its HTTPS port (for example myhome.dyndns.org:8443). Your library and watch history live there.</small></span></div>
       <form id="server-add" class="connect-form"><label for="server-url">Server address</label>
-      <input id="server-url" class="ta" type="url" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="192.168.1.10:8787" required>
+      <input id="server-url" class="ta" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="192.168.1.10:8787" required>
       <div id="server-error" class="form-error" role="alert"></div>
-      <button class="btn blue" type="submit">Connect</button></form></div>`;
-  const addresses = (st.addresses || []).map((a) => `<div class="r"><span class="grow"><b>${esc(a.label)}</b><small>${a.state === 'ok' ? (a.current ? 'In use' : 'Reachable') : a.state === 'untested' ? 'Not checked yet' : esc(a.state)}</small></span>${(st.addresses || []).length > 1 ? `<button class="chip" data-remove-address="${esc(a.id)}">Remove</button>` : ''}</div>`).join('');
+      <button class="btn blue" type="submit">Connect</button></form></div>
+    <div id="server-cert" class="set server-card cert-card" hidden></div>`;
+  const addresses = (st.addresses || []).map((a) => `<div class="r address${a.current ? ' in-use' : ''}"><span class="grow"><b>${esc(a.label)}</b><small>${a.current ? '<span class="tag next">In use</span> ' : ''}${a.pinned ? 'Own certificate (pinned) · ' : ''}${a.state === 'ok' ? (a.current ? 'Connected' : 'Reachable') : a.state === 'untested' ? 'Not checked yet' : a.state === 'certificate not trusted' ? 'Certificate not trusted or changed' : esc(a.state)}</small></span>
+    ${a.pinned ? `<button class="chip" data-forget-cert="${esc(a.id)}">Forget certificate</button>` : ''}${(st.addresses || []).length > 1 ? `<button class="chip" data-remove-address="${esc(a.id)}">Remove</button>` : ''}</div>`).join('');
   const sync = st.signedIn ? `<div class="r"><span class="grow"><b>Sync</b><small>${st.lastError ? esc(st.lastError) : st.pendingChanges ? `${st.pendingChanges} change${st.pendingChanges === 1 ? '' : 's'} waiting to be sent` : 'Up to date'}${st.skippedTitles ? ` · ${st.skippedTitles} title${st.skippedTitles === 1 ? '' : 's'} without an IMDb id are not shown` : ''}</small></span></div>` : '';
   const who = st.signedIn
     ? `<div class="r"><span class="grow"><b>Signed in as ${esc(st.profile || 'your profile')}</b><small>${esc(st.server)} · your library and watch history sync with this server.</small></span></div>`
     : `<div class="r"><span class="grow"><b>${esc(st.server)}</b><small>Pair this player to use your library and watch history. Nothing is typed on the TV: scan the code with your phone and approve.</small></span></div>`;
   return `<div class="set server-card">${who}${sync}${addresses}</div>
     <div id="pairing" class="pairing" role="status" ${st.pairing ? '' : 'hidden'}></div>
-    <form id="server-add" class="connect-form"><label for="server-url">Add another address for this server</label>
-      <input id="server-url" class="ta" type="url" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="https://….ui.nabu.casa/api/hassio_ingress/…">
-      <div id="server-error" class="form-error" role="alert"></div></form>
+    <div class="set server-card"><div class="r"><span class="grow"><b>Addresses</b><small>The player uses your home network address when it answers and switches to a remote address on its own when you are away.</small></span></div>
+    <form id="server-add" class="connect-form address-forms"><label for="server-url">Home network address</label>
+      <input id="server-url" class="ta" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="192.168.1.10:8787">
+      <button class="btn grey" type="submit">Add</button></form>
+    <form id="server-add-remote" class="connect-form address-forms"><label for="server-url-remote">Remote address (DynDNS name or public IP, HTTPS)</label>
+      <input id="server-url-remote" class="ta" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="myhome.dyndns.org:8443">
+      <button class="btn grey" type="submit">Add</button></form>
+      <div id="server-error" class="form-error" role="alert"></div></div>
+    <div id="server-cert" class="set server-card cert-card" hidden></div>
     <div class="row-actions">
       ${st.signedIn ? '' : '<button class="btn blue" id="pair">Pair this player</button>'}
       <button class="btn grey" id="server-check">Check connection</button>
@@ -2847,14 +2855,41 @@ function bindServerBlock(box) {
   if (!box) return;
   const refresh = (st) => { if (box.isConnected) { box.innerHTML = serverBlock(st); bindServerBlock(box); } };
   const error = (m) => { const e = box.querySelector('#server-error'); if (e) e.textContent = m || ''; else toast(m); };
-  const form = box.querySelector('#server-add');
-  if (form) form.onsubmit = async (event) => {
-    event.preventDefault();
-    const url = box.querySelector('#server-url').value.trim();
-    if (!url) return;
-    const b = form.querySelector('button[type=submit]'); if (b) { b.disabled = true; b.textContent = 'Connecting…'; }
-    try { refresh(await api('/api/server/add', { url })); } catch (e) { error(e.message); if (b) { b.disabled = false; b.textContent = 'Connect'; } }
+  // Adding an address. A remote server with its own (self-signed) certificate answers with its fingerprint first:
+  // the user compares it with the one the server shows, and only then is that exact certificate trusted.
+  const add = async (url, button, trust) => {
+    const label = button?.textContent;
+    if (button) { button.disabled = true; button.textContent = 'Connecting…'; }
+    try {
+      const st = await api('/api/server/add', trust ? { url, trust } : { url });
+      if (st.certificate) return askCertificate(url, st.certificate, button, label);
+      refresh(st);
+    } catch (e) { error(e.message); if (button?.isConnected) { button.disabled = false; button.textContent = label; } }
   };
+  const askCertificate = (url, c, button, label) => {
+    if (button) { button.disabled = false; button.textContent = label; }
+    const card = box.querySelector('#server-cert');
+    card.hidden = false;
+    card.innerHTML = `<div class="r"><span class="grow"><b>Trust this server’s certificate?</b><small>${esc(c.address)} uses its own certificate instead of one from a public authority. Check that this fingerprint is the same as the one in your Nemesis Server’s settings. If it is, the player trusts only this certificate for this address, and refuses it if it ever changes.</small></span></div>
+      <code class="fingerprint" aria-label="Certificate fingerprint">${esc(c.fingerprint)}</code>
+      <p class="muted small">${esc(c.subject || '')}${c.expires ? ` · valid until ${esc(new Date(c.expires).toLocaleDateString())}` : ''}</p>
+      <div class="row-actions"><button class="btn blue" id="cert-trust">They match, trust it</button><button class="btn grey" id="cert-cancel">Cancel</button></div>`;
+    card.querySelector('#cert-trust').onclick = (event) => { card.hidden = true; add(url, event.currentTarget, c.fingerprint); };
+    card.querySelector('#cert-cancel').onclick = () => { card.hidden = true; card.innerHTML = ''; };
+    card.querySelector('#cert-trust').focus();
+  };
+  [['#server-add', '#server-url'], ['#server-add-remote', '#server-url-remote']].forEach(([f, i]) => {
+    const form = box.querySelector(f);
+    if (form) form.onsubmit = (event) => {
+      event.preventDefault();
+      const url = box.querySelector(i).value.trim();
+      if (url) add(url, form.querySelector('button[type=submit]'));
+    };
+  });
+  box.querySelectorAll('[data-forget-cert]').forEach((b) => b.onclick = async () => {
+    if (!confirm('Forget the trusted certificate for this address? The player asks again the next time you add it.')) return;
+    try { refresh(await api('/api/server/address/forget-certificate', { id: b.dataset.forgetCert })); } catch (e) { toast(e.message); }
+  });
   box.querySelectorAll('[data-remove-address]').forEach((b) => b.onclick = async () => {
     try { refresh(await api('/api/server/address/remove', { id: b.dataset.removeAddress })); } catch (e) { toast(e.message); }
   });

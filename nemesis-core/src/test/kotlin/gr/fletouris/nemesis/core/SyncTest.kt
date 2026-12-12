@@ -173,10 +173,17 @@ class OutboxTest {
 }
 
 class EndpointTest {
-    @Test fun ordersLastGoodThenLanThenCloud() {
-        val p = ServerProfile("i", "n", listOf("https://x.ui.nabu.casa/api/hassio_ingress/t", "http://192.168.1.5:8787", "http://my.host:8787"),
-            "http://my.host:8787", null, null)
-        assertEquals(listOf("http://my.host:8787", "http://192.168.1.5:8787", "https://x.ui.nabu.casa/api/hassio_ingress/t"), EndpointSelector.ordered(p))
+    @Test fun ordersLanFirstThenLastGoodRemoteThenOtherRemotes() {
+        val nabu = "https://x.ui.nabu.casa/api/hassio_ingress/t"; val dyn = "https://home.dyndns.org:8443"; val ip = "https://203.0.113.7:8443"
+        val p = ServerProfile("i", "n", listOf(nabu, "http://192.168.1.5:8787", dyn, ip), dyn, null, null)
+        assertEquals(listOf("http://192.168.1.5:8787", dyn, nabu, ip), EndpointSelector.ordered(p))
+    }
+
+    @Test fun pinsRoundTripAndHostKeys() {
+        val p = ServerProfile("i", "n", listOf("https://203.0.113.7:8443"), null, null, null, pins = mapOf("203.0.113.7:8443" to "AB:CD"))
+        assertEquals(p, ServerProfile.fromJson(p.toJson()))
+        assertEquals("home.dyndns.org:443", ServerProfile.hostKey("https://Home.DynDNS.org/"))
+        assertEquals("203.0.113.7:8443", ServerProfile.hostKey("https://203.0.113.7:8443"))
     }
 
     @Test fun picksFirstMatchingInstance() {

@@ -318,7 +318,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 restore = b.optBoolean("restore"), download = b.optBoolean("download")))
             "/api/update/install" -> { Updater.install(); return json(Updater.status()) }
             // Nemesis Server: address, pairing and sign-out (replaces the Stremio account routes).
-            "/api/server/add" -> return json(Core.nemesis.addServer(b.optString("url")))
+            "/api/server/add" -> return json(Core.nemesis.addServer(b.optString("url"), b.str("trust")))
+            "/api/server/address/forget-certificate" -> return json(Core.nemesis.forgetCertificate(b.optString("id")))
             "/api/server/address/remove" -> return json(Core.nemesis.removeAddressById(b.optString("id")))
             "/api/server/connect" -> { runCatching { Core.nemesis.connect(force = true) }; return json(Core.nemesis.status()) }
             "/api/server/pair/start" -> return json(Core.nemesis.startPairing())
