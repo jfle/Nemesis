@@ -92,12 +92,13 @@ All of this is in **Settings › Nemesis Server & stream source** and **Settings
 
 Nemesis Player ships without any content or stream providers; you bring your own **AIOStreams** instance.
 
-- Set up AIOStreams (self-hosted or a public instance you trust), add the stream add-ons and debrid service you use there, and copy its **install link**.
-- Paste that link under **Stream source** and press **Test source**. AIOStreams combines and filters your add-ons; Nemesis ranks the direct links it returns.
+- Enter the address of an AIOStreams instance (self-hosted or a public instance you trust) under **Stream source**.
+- On the device, choose **Set up AIOStreams here**: the instance's setup page opens in the player. Add the stream add-ons and debrid service you use there and press **Install** at the end; Nemesis saves the install link by itself. Or set it up on a phone (scan the QR code) and paste the **install link**, then press **Test source**.
+- AIOStreams combines your add-ons; Nemesis applies your **Stream rules** to every result it returns (exclusions such as CAM, 3D and instant-only are always enforced) and ranks the rest.
 
 Then open **Settings › Stream rules** to decide which streams you want to see (for example *instant (cached) only*, no cinema recordings, maximum file size, audio languages).
 
-### NeMetaData (recommended)
+### MetaData TMDB (recommended)
 
 - Add a **TMDB API key** or read access token ([free from themoviedb.org](https://www.themoviedb.org/settings/api)) for TMDB charts, regional streaming-service catalogues, localized titles and the complete mini-series row.
 - Set your **country** and **metadata language**.

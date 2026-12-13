@@ -158,10 +158,6 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                 if (type == "series") {
                     add(Catalog(type, "documentaries", "Documentaries", group = "categories",
                         description = "Popular documentary series.", instantDefault = true))
-                    for (category in Categories.builtIns) {
-                        add(Catalog(type, category.id, category.name, description = category.description,
-                            group = "categories", instantDefault = true))
-                    }
                 }
                 for (category in Categories.customCategories()) {
                     add(Catalog(type, category.id, category.name, description = category.description,
@@ -290,6 +286,20 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
     }
 
     /** The editorial picks first, then (with a TMDB key) the most popular series tagged with the theme's keywords. */
+    /** Name, poster, year and type of each IMDb id, in the given order, for a category's title list in Settings. */
+    fun titleCards(ids: List<String>): org.json.JSONArray {
+        val tasks = ids.map { id -> Callable {
+            runCatching { cinemetaMeta("series", id) }.getOrNull()?.let { "series" to it }
+                ?: runCatching { cinemetaMeta("movie", id) }.getOrNull()?.let { "movie" to it } } }
+        val metas = workers.invokeAll(tasks, 15, TimeUnit.SECONDS).map { runCatching { it.get() }.getOrNull() }
+        return org.json.JSONArray(ids.mapIndexed { i, id ->
+            val (type, m) = metas[i] ?: (null to null)
+            JSONObject().put("id", id).put("name", m?.optString("name")?.ifBlank { null } ?: id)
+                .put("type", type ?: JSONObject.NULL).put("poster", m?.str("poster") ?: JSONObject.NULL)
+                .put("year", m?.optString("releaseInfo", m.optString("year"))?.ifBlank { null } ?: JSONObject.NULL)
+        })
+    }
+
     private fun categoryPage(category: CategoryDef, skip: Int, type: String): Page {
         val page = skip / 20
         val curated = if (page > 0) emptyList() else {

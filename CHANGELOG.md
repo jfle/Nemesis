@@ -2,6 +2,17 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.3.0
+
+- **Set up AIOStreams from the player.** Enter the address of any AIOStreams instance under Settings › Nemesis Server & stream source and choose **Set up AIOStreams here**: its setup page opens in the player, and when you press Install there Nemesis saves the install link by itself. Pasting the link (or scanning a QR code to set it up on a phone) still works.
+- **Stream rules apply to AIOStreams results too.** Nemesis reads the facts AIOStreams reports for each stream (cached state, quality, 3D, HDR/Dolby Vision, codec, group) as well as the file name. Exclusions (instant only, CAM/TS, TV, DVD, REMUX, 3D, Dolby Vision, HDR, HEVC, AV1, blocked groups, left-out words) are always enforced, even when nothing else is left; "When no stream passes" now only relaxes the limits (resolution, size, required words, audio).
+- **Categories are all your own.** The fixed built-in categories are gone. A player without categories gets the former ones once as ordinary categories you can edit or delete. Each category has a **Titles** page to search for and add titles, or remove them.
+- **Server found automatically.** The player finds the Nemesis Server add-on next to Home Assistant on your network and connects with one tap. Once paired, the server's remote (HTTPS) address and its certificate are added by themselves.
+- **Media3 is the default player.** Existing settings switch to Media3 once; you can still choose another player.
+- **Preferred source languages only set the order.** When none of them has a subtitle, any other language is still used, shown and (for downloads) saved for translation.
+- **Local AI model switch.** Turn the local model on or off. When on, it is always tried first, above the AI providers.
+- NeMetaData is now called **MetaData TMDB**.
+
 ## 6.2.1
 
 - Nemesis Player is now licensed under the **GNU GPL version 3 or later**. Third-party licenses and an additional permission for the Google Cast libraries are in THIRD_PARTY_NOTICES.md and ship with the app.

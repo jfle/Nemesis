@@ -134,6 +134,12 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 p == "/api/update" -> return json(Updater.check(s.parameters["force"] != null))
                 p == "/api/ai/config" -> return json(Core.ai.store.publicJson())
             p == "/api/remote" -> return json(RemoteSetup.status())
+            p == "/api/sources/aiostreams" -> {
+                // QR code of the AIOStreams instance address the user typed, so it opens on a phone.
+                val page = AioSetupActivity.instancePage(s.parameters["url"]?.firstOrNull()) ?: EmbeddedStreams.EXAMPLE_AIOSTREAMS
+                return json(JSONObject().put("example", EmbeddedStreams.EXAMPLE_AIOSTREAMS).put("url", page)
+                    .put("qr", runCatching { RemoteSetup.qrSvg(page) }.getOrNull() ?: JSONObject.NULL))
+            }
             p == "/api/rules/options" -> return json(StreamRules.options())
                 p == "/api/ai/history" -> return json(Core.diagnostics.translations.snapshot())
                 p == "/api/diagnostics/errors" -> return json(Core.diagnostics.errors.snapshot())
@@ -156,6 +162,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     return json(Core.browse.instantAvailability(type, ids))
                 }
                 p == "/api/server/status" -> return json(Core.nemesis.status())
+                p == "/api/server/discover" -> return json(Core.nemesis.discover())
                 p == "/api/server/diagnostics" -> return json(Core.nemesis.diagnostics())
                 p == "/api/server/title" -> {
                     val type = s.parameters["type"]?.firstOrNull().orEmpty()
@@ -290,9 +297,14 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             }
             "/api/categories/delete" -> {
                 val id = b.str("id") ?: throw ApiError(400, "Missing category.")
-                if (!Categories.delete(id)) throw ApiError(400, "Built-in categories cannot be deleted.")
+                if (!Categories.delete(id)) throw ApiError(404, "This category no longer exists.")
                 Core.client.invalidateAll()
                 return json(JSONObject().put("ok", true))
+            }
+            "/api/categories/titles" -> {
+                val id = b.str("id") ?: throw ApiError(400, "Missing category.")
+                val category = Categories.find(id) ?: throw ApiError(404, "This category no longer exists.")
+                return json(JSONObject().put("items", Core.client.metadata.titleCards(category.titles)))
             }
             "/api/categories/title" -> {
                 val id = b.str("id") ?: throw ApiError(400, "Missing category.")

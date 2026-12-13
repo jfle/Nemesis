@@ -162,6 +162,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
         val meta = win.instance?.metadataConfigured ?: p.metadataConfigured
         sync.metadataConfigured = meta
         if (p.lastGood != win.baseUrl || p.metadataConfigured != meta) saveProfile(p.copy(lastGood = win.baseUrl, metadataConfigured = meta))
+        if (signedIn && System.currentTimeMillis() - learnedAt > 3_600_000) Thread { runCatching { learnAddresses() } }.start()
         return win.baseUrl
     }
 
@@ -204,6 +205,47 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
             api.baseUrl = url; connectedAt = System.currentTimeMillis()
             return status()
         } finally { pendingPins = emptyMap() }
+    }
+
+    /**
+     * Looks for the Nemesis Server add-on next to Home Assistant on this network. A server this player already uses
+     * gets the found home address added by itself; any other is listed so it can be connected with one tap.
+     */
+    fun discover(): JSONObject {
+        val found = JSONArray()
+        for (host in ServerFinder.homeAssistantHosts()) {
+            val url = "http://$host:${ServerFinder.ADDON_PORT}"
+            val info = selector.probe(url, null).instance ?: continue
+            val p = profile
+            val known = p != null && p.instanceId == info.instanceId
+            if (known && url !in p!!.baseUrls) synchronized(this) {
+                profile?.let { cur -> saveProfile(cur.copy(baseUrls = (cur.baseUrls + url).distinct())) }
+            }
+            found.put(JSONObject().put("url", url).put("host", host).put("name", info.name).put("known", known))
+        }
+        return JSONObject().put("servers", found).put("status", status())
+    }
+
+    @Volatile private var learnedAt = 0L
+
+    /**
+     * Adds the remote (HTTPS) address the server reports for itself, with its certificate fingerprint, so a paired
+     * player keeps working away from home without typing anything. The answer comes over the already trusted,
+     * signed-in connection, so the reported certificate is pinned without asking again. Checked at most hourly.
+     */
+    fun learnAddresses(force: Boolean = false) {
+        if (!signedIn || (!force && System.currentTimeMillis() - learnedAt < 3_600_000)) return
+        learnedAt = System.currentTimeMillis()
+        val remote = runCatching { org(api.call("GET", "/api/server/remote").json).optJSONObject("remote") }.getOrNull() ?: return
+        val url = runCatching { normalize(remote.optString("url")) }.getOrNull()?.takeIf { it.startsWith("https://") } ?: return
+        val pin = remote.optString("fingerprint").uppercase().takeIf { remote.optString("trust") == "pinned" && it.length > 60 }
+        synchronized(this) {
+            val p = profile ?: return
+            if (url in p.baseUrls) return
+            val key = ServerProfile.hostKey(url)
+            saveProfile(p.copy(baseUrls = p.baseUrls + url, pins = if (pin != null && key != null) p.pins + (key to pin) else p.pins))
+            android.util.Log.i("NemesisSync", "Added the server's remote address (${describe(url)})")
+        }
     }
 
     /** Forgets a pinned certificate (for example after the server got a new one); the address asks again. */
@@ -259,6 +301,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
                     sync.clear()
                     saveProfile(p.copy(profileId = r.session.key.profileId, profileName = name))
                     if (changeListener != null) feed.start()
+                    Thread { runCatching { learnAddresses(force = true) } }.start()
                     JSONObject().put("state", "approved").put("profile", name ?: JSONObject.NULL)
                 }
             }

@@ -4,7 +4,7 @@ const hues = [12, 205, 280, 150, 35, 330, 190, 260, 95, 0];
 const names = ['Northern Lights','The Long Night','Paper Tigers','Silent Harbor','Glass Kingdom','Ember Road','Night Shift','Blue Hour','The Orchard','Static'];
 const poster = (i, w = 300, h = 450) => `/mock/img/${i}/${w}/${h}.svg`;
 const item = (i, type = i % 2 ? 'series' : 'movie') => ({ id: 'tt' + (1000000 + i), type, name: names[i % 10], year: 2015 + (i % 10), poster: poster(i), background: poster(i, 1280, 720), description: 'A quiet story about light, distance and the people who wait for each other through long winters.', rating: (6 + (i % 4) * 0.7).toFixed(1) });
-const cfg = { streamProviders: ['https://example/manifest.json'], signedIn: true, accountEmail: 'Living room', quality: 'auto', player: 'exo', translationLanguage: 'ell', subtitleSources: ['eng', 'fra'], showSourceFallback: true, translationLanguages: { ell: 'Greek', eng: 'English', fra: 'French', deu: 'German' }, subSize: 100, subColor: '#ffffff', subBackground: 0, subOutline: true, audioLanguage: 'eng', audioOptions: { eng: 'English', ell: 'Greek' }, audioOrder: ['eng'], uiLanguage: 'en', uiZoom: 100, catalogRegion: 'GR', catalogLanguage: 'en-US', hasSources: true, autoOnlineSubs: true, seekSeconds: 10, introSkip: 'auto', streamRules: {}, contentRules: {}, myApps: [], downloadDir: '/storage/emulated/0/Nemesis', deviceCaps: 'Android TV · 4K HDR', localModel: null };
+const cfg = { streamProviders: process.env.MOCK_NO_SOURCE ? [] : ['https://example/manifest.json'], signedIn: true, accountEmail: 'Living room', quality: 'auto', player: 'exo', translationLanguage: 'ell', subtitleSources: ['eng', 'fra'], showSourceFallback: true, translationLanguages: { ell: 'Greek', eng: 'English', fra: 'French', deu: 'German' }, subSize: 100, subColor: '#ffffff', subBackground: 0, subOutline: true, audioLanguage: 'eng', audioOptions: { eng: 'English', ell: 'Greek' }, audioOrder: ['eng'], uiLanguage: 'en', uiZoom: 100, catalogRegion: 'GR', catalogLanguage: 'en-US', hasSources: true, autoOnlineSubs: true, seekSeconds: 10, introSkip: 'auto', streamRules: {}, contentRules: {}, myApps: [], downloadDir: '/storage/emulated/0/Nemesis', deviceCaps: 'Android TV · 4K HDR', localModel: null };
 const routes = {
   '/api/config': () => cfg,
   '/api/library': () => ({ library: [item(1), item(2)].map(m => ({ ...m, title: m.name, size: 2e9 })), jobs: [], progress: {}, notices: [], disk: { free: 4e10, total: 1.2e11 }, downloadDir: cfg.downloadDir, settings: cfg }),
@@ -32,6 +32,7 @@ const routes = {
   '/api/apps': () => ({ apps: [], hidden: [] }),
   '/api/local': () => ({ libraries: [], items: [] }),
   '/api/remote': () => ({ enabled: false }),
+  '/api/sources/aiostreams': () => ({ example: 'https://aiostreams.elfhosted.com/', url: 'https://aiostreams.elfhosted.com/', qr: process.env.MOCK_QR || null }),
 };
 // Poster-like artwork for fictional titles: sky gradient, a glowing sun or moon, layered hills or a skyline,
 // grain, and the title set in large type on portrait posters.

@@ -372,6 +372,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         @JavascriptInterface fun version(): String = BuildConfig.VERSION_NAME
+        /** Opens the AIOStreams configure page inside the app; its install link is saved as the stream source. */
+        @JavascriptInterface fun setupAioStreams(instance: String) = runOnUiThread { AioSetupActivity.open(this@MainActivity, instance) }
         @JavascriptInterface fun voiceSearch() = runOnUiThread { startVoiceSearch() }
     }
 }

@@ -121,7 +121,7 @@ Sensors follow the device name, not its IP address, so they survive DHCP changes
 <details open>
 <summary><b>Discover and streams</b></summary>
 
-- **NeMetaData** catalogues: popular and trending, TMDB charts, **regional streaming-service catalogues**, localized titles and artwork, a **complete mini-series** row, genres, years, decades and ratings.
+- **MetaData TMDB** catalogues: popular and trending, TMDB charts, **regional streaming-service catalogues**, localized titles and artwork, a **complete mini-series** row, genres, years, decades and ratings.
 - **Endless Discover** that loads as you scroll and returns you to the same place.
 - **AIOStreams as the stream source**: paste the install link of your AIOStreams instance once. AIOStreams combines your add-ons; Nemesis **ranks its results for your device, audio language and subtitle fit**, with an **Instant only** switch for cached links.
 - **Stream rules**: cached only, resolution, HDR / Dolby Vision, REMUX, HEVC / AV1, file size, audio languages, release groups and keywords, for playback and downloads.
