@@ -69,11 +69,6 @@ class Config(private val ctx: Context) {
     @Volatile var homeAssistantUrl: String? = null   // e.g. http://192.168.1.10:8123
     @Volatile var homeAssistantToken: String? = null // long-lived access token (kept on the device only)
     @Volatile var homeAssistantDevice = ""    // name used in Home Assistant events
-    @Volatile var mqttBroker: String? = null
-    @Volatile var mqttUser: String? = null
-    @Volatile var mqttPassword: String? = null
-    /** With no broker above: use the MQTT login the paired Nemesis Server add-on offers (Home Assistant with no setup). */
-    @Volatile var mqttAuto = true
     @Volatile var myApps = emptyList<String>(); private set   // 4.1: package names shown on My Apps, in order
     @Volatile var myAppsHidden = emptySet<String>(); private set   // 4.1: apps in myApps shown only after the PIN
     private var appsPinSalt: String? = null
@@ -155,7 +150,6 @@ class Config(private val ctx: Context) {
         nightStart = j.optInt("nightStart", 1).coerceIn(0, 23); nightEnd = j.optInt("nightEnd", 7).coerceIn(0, 23)
         storageLimitGb = j.optInt("storageLimitGb", 0).coerceIn(0, 4000)
         homeAssistantUrl = j.str("homeAssistantUrl"); homeAssistantToken = j.str("homeAssistantToken"); homeAssistantDevice = j.optString("homeAssistantDevice", "")
-        mqttBroker = j.str("mqttBroker"); mqttUser = j.str("mqttUser"); mqttPassword = j.str("mqttPassword"); mqttAuto = j.optBoolean("mqttAuto", true)
         myApps = list(j.optJSONArray("myApps")).filter(MyApps::validPackage).distinct().take(MyApps.MAX)
         appsPinSalt = j.str("appsPinSalt"); appsPinHash = j.str("appsPinHash")
         if (appsPinSalt == null) appsPinHash = null
@@ -216,7 +210,6 @@ class Config(private val ctx: Context) {
         put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
         put("wifiOnly", wifiOnly); put("nightOnly", nightOnly); put("nightStart", nightStart); put("nightEnd", nightEnd); put("storageLimitGb", storageLimitGb)
         put("homeAssistantUrl", homeAssistantUrl ?: JSONObject.NULL); put("homeAssistantToken", homeAssistantToken ?: JSONObject.NULL); put("homeAssistantDevice", homeAssistantDevice)
-        put("mqttBroker", mqttBroker ?: JSONObject.NULL); put("mqttUser", mqttUser ?: JSONObject.NULL); put("mqttPassword", mqttPassword ?: JSONObject.NULL); put("mqttAuto", mqttAuto)
         put("myApps", JSONArray(myApps)); put("myAppsHidden", JSONArray(myAppsHidden.toList()))
         put("appsPinSalt", appsPinSalt ?: JSONObject.NULL); put("appsPinHash", appsPinHash ?: JSONObject.NULL)
         put("quality", quality); put("v3", true)
@@ -232,7 +225,6 @@ class Config(private val ctx: Context) {
         put("serverSource", serverSource != null)
         put("nativeControl", NativeControl.connected)
         remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
-        remove("mqttPassword"); put("hasMqttPassword", mqttPassword != null)
         remove("myApps"); remove("myAppsHidden"); remove("appsPinSalt"); remove("appsPinHash")   // only through /api/apps
         put("hasAppsPin", appsPinHash != null)
         put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null)
@@ -343,15 +335,6 @@ class Config(private val ctx: Context) {
         if (p.has("homeAssistantUrl")) homeAssistantUrl = p.optString("homeAssistantUrl").trim().trimEnd('/').takeIf { Regex("^https?://[^\\s]+$").matches(it) }
         if (p.has("homeAssistantToken")) homeAssistantToken = p.optString("homeAssistantToken").trim().takeIf { it.isNotEmpty() && it != "null" }
         if (p.has("homeAssistantDevice")) homeAssistantDevice = p.optString("homeAssistantDevice").trim().take(40)
-        if (p.has("mqttBroker")) mqttBroker = p.str("mqttBroker")?.trim()?.takeIf {
-            runCatching { java.net.URI(it) }.getOrNull()?.let { uri ->
-                uri.scheme in setOf("tcp", "ssl") && uri.host != null && uri.userInfo == null &&
-                    uri.path.isNullOrEmpty() && uri.query == null && uri.fragment == null && uri.port in 1..65535
-            } == true
-        }
-        if (p.has("mqttUser")) mqttUser = p.str("mqttUser")?.trim()
-        if (p.has("mqttPassword")) mqttPassword = p.str("mqttPassword")
-        if (p.has("mqttAuto")) mqttAuto = p.optBoolean("mqttAuto", true)
         if (p.has("quality") && p.optString("quality") in U.RES) quality = p.optString("quality")
         if (p.has("preferCompatible")) preferCompatible = p.optBoolean("preferCompatible")
         if (p.has("smartDownloads")) smartDownloads = p.optBoolean("smartDownloads")

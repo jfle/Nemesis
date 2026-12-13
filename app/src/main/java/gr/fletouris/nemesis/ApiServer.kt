@@ -319,7 +319,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 Core.cfg.update(b)
                 EpisodeAlerts.schedule(ctx, Core.cfg.episodeAlerts)
                 Core.library.invalidate()
-                if (listOf("mqttBroker", "mqttUser", "mqttPassword", "mqttAuto", "homeAssistantDevice", "homeAssistantUrl", "homeAssistantToken").any(b::has)) {
+                if (listOf("homeAssistantDevice", "homeAssistantUrl", "homeAssistantToken").any(b::has)) {
                     HomeAssistant.refreshDiscovery()
                 }
                 return json(Core.cfg.publicJson())
@@ -403,7 +403,11 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 if (Core.dl.activeFor(id) != null) throw ApiError(409, "It is still downloading — cancel it first.")
                 Core.library.delete(id); return json(JSONObject().put("ok", true))
             }
-            "/api/ai/config" -> { Core.ai.store.update(b); return json(Core.ai.store.publicJson()) }
+            "/api/ai/config" -> {
+                Core.ai.store.update(b)
+                Thread { AiSync.push() }.apply { name = "ai-sync-push" }.start()
+                return json(Core.ai.store.publicJson())
+            }
             "/api/remote/code" -> { RemoteSetup.newCode(); return json(RemoteSetup.status()) }
             "/api/remote/revoke" -> { RemoteSetup.revoke(b.str("id")); return json(RemoteSetup.status()) }
             "/api/remote/enabled" -> {

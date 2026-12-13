@@ -470,6 +470,21 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
             timeoutMs = timeoutMs.toInt()).json)
     }
 
+    /** The translation providers stored on the server, keys included, for this paired device. */
+    fun aiConfig(): JSONObject? {
+        if (!signedIn) return null
+        connect()
+        return try { org(api.call("GET", "/api/ai/config").json) }
+        catch (e: NemesisException) { if (e.status == 404) null else throw e }
+    }
+
+    /** Stores this device's translation providers on the server so every client uses them. */
+    fun putAiConfig(config: JSONObject) {
+        if (!signedIn) return
+        connect()
+        api.call("PUT", "/api/ai", body = Json.parseToJsonElement(config.toString()) as JsonObject)
+    }
+
     fun titleState(type: String, imdbId: String): JSONObject = guard {
         val s = features.titleState(type, imdbId)
         JSONObject().put("rating", s.rating ?: JSONObject.NULL).put("favorite", s.favorite).put("watchlist", s.inWatchlist)
@@ -536,18 +551,6 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     }
 
     private fun titleMeta(type: String, imdbId: String): TitleMeta? = client.meta(type, imdbId)?.let { TitleMeta(it.optString("name").ifBlank { imdbId }, it.str("poster")) }
-
-    /**
-     * The MQTT login a Nemesis Server add-on in Home Assistant hands to paired players on the home network, so
-     * players report to Home Assistant with no setup. Null when the server has none (not an add-on, no Mosquitto,
-     * or reached over the remote-access address).
-     */
-    fun homeAssistantMqtt(): JSONObject? {
-        if (!signedIn) return null
-        connect()
-        return try { org(api.call("GET", "/api/home-assistant/mqtt").json) }
-        catch (e: NemesisException) { if (e.status == 404) null else throw e }
-    }
 
     private fun deviceName(): String = runCatching {
         android.provider.Settings.Global.getString(context.contentResolver, "device_name")
