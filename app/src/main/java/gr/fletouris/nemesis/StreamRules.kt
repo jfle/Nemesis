@@ -47,7 +47,13 @@ data class StreamRules(
     }
 
     /** The first rule a stream breaks, in words, or null when it passes. Unknown facts (size, resolution) pass. */
-    fun blockedBy(f: Facts, allowedAudio: List<String>): String? {
+    fun blockedBy(f: Facts, allowedAudio: List<String>): String? = excludedBy(f) ?: limitedBy(f, allowedAudio)
+
+    /**
+     * Exclusions (Settings › Stream rules › Exclude, blocked groups and excluded words). These are always enforced,
+     * whatever source the stream came from (an AIOStreams link included), and are never relaxed when nothing passes.
+     */
+    fun excludedBy(f: Facts): String? {
         if (cachedOnly && !f.cached) return "not instantly available"
         when (f.release.source) {
             "cam" -> if (excludeCam) return "cinema recording (CAM/TS)"
@@ -55,11 +61,19 @@ data class StreamRules(
             "dvd" -> if (excludeDvd) return "DVD rip"
         }
         if (excludeRemux && ("remux" in f.tokens || f.release.source == "remux")) return "REMUX"
-        if (exclude3d && THREE_D.containsMatchIn(f.text)) return "3D"
+        if (exclude3d && ("3d" in f.tokens || THREE_D.containsMatchIn(f.text))) return "3D"
         if (excludeDv && "dv" in f.tokens) return "Dolby Vision"
         if (excludeHdr && "hdr" in f.tokens) return "HDR"
         if (excludeHevc && "hevc" in f.tokens) return "HEVC (x265)"
         if (excludeAv1 && "av1" in f.tokens) return "AV1"
+        val group = f.release.group
+        if (group != null) blockedGroups.firstOrNull { Release.normGroup(it) == group || it.equals(group, ignoreCase = true) }?.let { return "blocked group $it" }
+        excludedKeywords.firstOrNull { matches(it, f.text) }?.let { return "contains “$it”" }
+        return null
+    }
+
+    /** Limits (resolution, size, required words, audio). When no stream passes them, [whenNoneMatch] decides. */
+    fun limitedBy(f: Facts, allowedAudio: List<String>): String? {
         val ri = f.res?.let { StreamRank.LADDER.indexOf(it) } ?: -1    // 0 = 2160p … 4 = 480p
         if (ri >= 0) {
             ladderIndex(minRes)?.let { if (ri > it) return "below $minRes" }
@@ -71,9 +85,6 @@ data class StreamRules(
             if (min > 0 && gb < min) return "smaller than ${gbText(min)} GB"
             if (max > 0 && gb > max) return "larger than ${gbText(max)} GB"
         }
-        val group = f.release.group
-        if (group != null) blockedGroups.firstOrNull { it.equals(group, ignoreCase = true) }?.let { return "blocked group $it" }
-        excludedKeywords.firstOrNull { matches(it, f.text) }?.let { return "contains “$it”" }
         if (requiredKeywords.isNotEmpty() && requiredKeywords.none { matches(it, f.text) }) return "no required keyword"
         if (audioStrict && f.audio.isNotEmpty() && f.audio.none { it in allowedAudio }) return "audio not in your languages"
         return null

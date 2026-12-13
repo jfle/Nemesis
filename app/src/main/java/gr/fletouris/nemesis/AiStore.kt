@@ -75,8 +75,13 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
     @Volatile var mode = "fallback"
     @Volatile var localUrl = ""
     @Volatile var localModel = AiKinds.LOCAL_MODEL
-    /** false = the local model (Krikri) is only a backup after the cloud providers (default since 4.8.2). */
-    @Volatile var localModelFirst = false
+    /**
+     * 6.3: the local model is switched on or off. When on it is always tried first, above the cloud providers;
+     * when off it is not used at all. (Earlier versions could also use it as a backup after the cloud providers.)
+     */
+    @Volatile var localEnabled = false
+    /** Older players and settings files read this name; it now follows [localEnabled]. */
+    val localModelFirst get() = localEnabled
     @Volatile var entries: List<Entry> = emptyList()
 
     @Volatile private var migrated = false
@@ -85,7 +90,8 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
 
     fun keyOf(e: Entry): String = unseal(e.sealedKey)
     fun usable(e: Entry): Boolean = e.enabled && (e.kind == "custom" || keyOf(e).isNotEmpty())
-    fun hasAnyProvider(): Boolean = localUrl.isNotBlank() || entries.any { usable(it) }
+    fun hasAnyProvider(): Boolean = localActive() || entries.any { usable(it) }
+    fun localActive(): Boolean = localEnabled && localUrl.isNotBlank()
 
     @Synchronized private fun load() {
         val j = U.readJson(file) ?: return
@@ -93,8 +99,13 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         localUrl = j.optString("localUrl"); localModel = j.optString("localModel").ifBlank { AiKinds.LOCAL_MODEL }
         // 4.8.2: a side-by-side test showed DeepSeek translating far better than Krikri, so existing settings
         // switch once to cloud providers first with the local model as backup; later choices are kept.
-        if (j.has("orderV2")) localModelFirst = j.optBoolean("localModelFirst", false)
-        else { localModelFirst = false; migrated = true }
+        // 6.3: an explicit switch. A local model that was tried first stays on (and first); one that was only a
+        // backup after the cloud providers is switched off, so nothing changes until the user turns it on.
+        localEnabled = when {
+            j.has("localEnabled") -> j.optBoolean("localEnabled")
+            j.has("orderV2") -> { migrated = true; j.optBoolean("localModelFirst", false) && localUrl.isNotBlank() }
+            else -> { migrated = true; false }
+        }
         val a = j.optJSONArray("providers") ?: JSONArray()
         entries = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull {
             // Kinds that no longer exist (such as the sign-in providers removed in 6.1.1) are dropped.
@@ -104,7 +115,7 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
     }
 
     @Synchronized internal fun backup() = JSONObject().put("mode", mode).put("localUrl", localUrl).put("localModel", localModel)
-        .put("localModelFirst", localModelFirst).put("orderV2", true)
+        .put("localEnabled", localEnabled).put("localModelFirst", localEnabled).put("orderV2", true)
         .put("providers", JSONArray(entries.map { JSONObject().put("id", it.id).put("kind", it.kind).put("model", it.model).put("baseUrl", it.baseUrl).put("key", it.sealedKey).put("enabled", it.enabled) }))
 
     @Synchronized fun save() = U.writeAtomic(file, backup().toString(2))
@@ -116,7 +127,7 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
 
     /** What the UI may see: never a key, only its last four characters. */
     fun publicJson(): JSONObject = JSONObject().put("mode", mode).put("localUrl", localUrl).put("localModel", localModel)
-        .put("localModelFirst", localModelFirst)
+        .put("localEnabled", localEnabled)
         .put("providers", JSONArray(entries.map { e ->
             val k = keyOf(e)
             val kind = AiKinds.all[e.kind]!!
@@ -127,7 +138,7 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         .put("kinds", JSONArray(AiKinds.all.map { (id, k) -> JSONObject().put("id", id).put("label", k.label).put("model", k.model).put("baseUrl", k.baseUrl).put("keyUrl", k.keyUrl) }))
 
     @Synchronized fun sharedSnapshot(): JSONObject = JSONObject().put("mode", mode).put("localUrl", localUrl)
-        .put("localModel", localModel).put("localModelFirst", localModelFirst)
+        .put("localModel", localModel).put("localEnabled", localEnabled).put("localModelFirst", localEnabled)
         .put("providers", JSONArray(entries.map { e ->
             JSONObject().put("kind", e.kind).put("model", e.model).put("baseUrl", e.baseUrl).put("enabled", e.enabled)
                 .put("key", keyOf(e))
@@ -162,7 +173,8 @@ class AiStore(private val file: File, private val seal: (String) -> String = Vau
         if (p.has("mode")) mode = p.optString("mode").takeIf { it in listOf("fallback", "manual", "off") } ?: mode
         if (p.has("localUrl")) localUrl = p.optString("localUrl").trim().trimEnd('/').let { if (it.isEmpty() || Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(it)) it else "http://$it" }
         if (p.has("localModel")) localModel = p.optString("localModel").trim().ifBlank { AiKinds.LOCAL_MODEL }
-        if (p.has("localModelFirst")) localModelFirst = p.optBoolean("localModelFirst", localModelFirst)
+        if (p.has("localEnabled")) localEnabled = p.optBoolean("localEnabled", localEnabled)
+        else if (p.has("localModelFirst")) localEnabled = p.optBoolean("localModelFirst", localEnabled) // an older player's settings
         p.optJSONArray("providers")?.let { a ->
             val old = entries.associateBy { it.id }
             entries = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.take(AiKinds.MAX_PROVIDERS).mapNotNull { o ->

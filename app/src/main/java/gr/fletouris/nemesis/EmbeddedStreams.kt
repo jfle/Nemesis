@@ -8,6 +8,9 @@ internal object EmbeddedStreams {
     /** The public app uses one stream source: an AIOStreams-type aggregator does the combining and ranking. */
     const val MAX_PROVIDERS = 1
 
+    /** Only an example shown in the setup field: any AIOStreams instance works, and the user chooses it. */
+    const val EXAMPLE_AIOSTREAMS = "https://aiostreams.elfhosted.com/"
+
     fun manifestUrl(value: String): String? {
         // Provider pages hand out install links with their own app scheme; they point at the same https manifest.
         val url = value.trim().replace(Regex("^[a-z][a-z0-9+.-]*://", RegexOption.IGNORE_CASE)) { m ->

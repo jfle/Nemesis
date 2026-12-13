@@ -33,14 +33,19 @@ data class CategoryDef(
 }
 
 /**
- * Built-in and user-created categories. Built-ins are curated seeds plus TMDB keywords; custom categories are
- * created in Settings and populated from a title page. A title can belong to any number of categories.
+ * Your categories. There are no fixed ones: every category is created (or seeded once, below) as your own, can be
+ * edited and deleted, and gets titles from a title page or from the category's own title list in Settings.
+ * A title can belong to any number of categories.
  */
 object Categories {
     private lateinit var file: File
     private val custom = mutableListOf<CategoryDef>()
 
-    val builtIns = listOf(
+    /**
+     * Starting points, copied once into your own categories on a player that has none yet (earlier versions showed
+     * them as fixed "built-in" categories). After that they are ordinary categories you can edit or delete.
+     */
+    internal val seeds = listOf(
         CategoryDef(
             id = "reality",
             name = "Reality",
@@ -146,7 +151,17 @@ object Categories {
     fun init(dir: File) {
         file = File(dir, "categories.json")
         custom.clear()
-        val array = U.readJsonArray(file) ?: return
+        val seeded = File(dir, "categories.seeded")
+        val array = U.readJsonArray(file)
+        if (array == null || array.length() == 0) {
+            if (!seeded.exists()) {
+                custom += seeds.map { it.copy(id = "c_${it.id}", builtIn = false) }
+                persist()
+                runCatching { seeded.writeText("1") }
+            }
+            return
+        }
+        runCatching { if (!seeded.exists()) seeded.writeText("1") }
         for (i in 0 until array.length()) {
             val j = array.optJSONObject(i) ?: continue
             val id = j.str("id")?.takeIf { it.startsWith("c_") } ?: continue
@@ -162,7 +177,7 @@ object Categories {
     }
 
     @Synchronized
-    fun all(): List<CategoryDef> = builtIns + custom.toList()
+    fun all(): List<CategoryDef> = custom.toList()
 
     @Synchronized
     fun customCategories(): List<CategoryDef> = custom.toList()
@@ -170,12 +185,11 @@ object Categories {
     @Synchronized
     fun find(id: String): CategoryDef? = all().firstOrNull { it.id == id }
 
-    /** Creates or updates a custom category. Built-in ids cannot be overwritten. */
+    /** Creates or updates a category. */
     @Synchronized
     fun save(id: String?, name: String, description: String, keywords: List<String>, titles: List<String>? = null): CategoryDef {
         val cleanName = name.trim().take(40)
         require(cleanName.isNotEmpty()) { "Give the category a name." }
-        require(builtIns.none { it.id == id }) { "Built-in categories cannot be edited." }
         val cleanKeywords = keywords.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(12)
         val cleanTitles = titles?.map { it.trim() }?.filter { it.matches(Regex("^tt\\d+$")) }?.distinct()?.take(500)
         val old = id?.let { wanted -> custom.firstOrNull { it.id == wanted } }
@@ -226,7 +240,7 @@ object Categories {
         all().filter { it.matches(imdbId, name, genres) }.map { it.id }
 
     private fun persist() {
-        U.writeAtomic(file, JSONArray(all().filter { !it.builtIn }.map { it.json() }).toString())
+        U.writeAtomic(file, JSONArray(custom.map { it.json() }).toString())
     }
 
     private fun strings(array: JSONArray?): List<String> =

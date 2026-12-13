@@ -59,17 +59,16 @@ class AiTranslatorTest {
         assertEquals(listOf(1, 1, 1, 1), AiTranslator.makeBatches(long).map { it.size })
     }
 
-    @Test fun configuredProviderCanRunBeforeLocalModel() {
+    @Test fun localModelSwitchedOffIsNeverUsed() {
         val local = MockLlm("LOCAL").also { it.start() }
         val provider = MockLlm("PROVIDER").also { it.start() }
         try {
             val settings = store(local.base, provider.base to "key")
-            settings.update(JSONObject().put("localModelFirst", false))
+            settings.update(JSONObject().put("localEnabled", false))
             val translator = AiTranslator(settings)
+            assertEquals(listOf("Own server (OpenAI-compatible)"), translator.chain().map { it.label })
             assertEquals("PROVIDER Line 1", translator.translate(cues, "Greek").cues.first().text)
             assertEquals(0, local.chatCalls)
-            provider.chatStatus = 401
-            assertEquals("LOCAL Line 1", translator.translate(cues, "Greek").cues.first().text)
         } finally {
             local.stop()
             provider.stop()
@@ -103,7 +102,7 @@ class AiTranslatorTest {
     @Test fun localFirstThenProvidersInOrderAndFailedOnesAreSkipped() {
         val local = MockLlm("LOC").also { it.start() }; val a = MockLlm("A").also { it.start() }; val b = MockLlm("B").also { it.start() }
         try {
-            val st = store(local.base, a.base to "ka", b.base to "kb").apply { localModelFirst = true }   // optional order since 4.8.2
+            val st = store(local.base, a.base to "ka", b.base to "kb").apply { localEnabled = true }   // switched on: always first
             val tr = AiTranslator(st)
             assertEquals(listOf("Local model", "Own server (OpenAI-compatible)", "Own server (OpenAI-compatible)"), tr.chain().map { it.label })
 
@@ -138,7 +137,7 @@ class LocalSessionTest {
         try {
             val f = File.createTempFile("aistore", ".json").apply { delete(); deleteOnExit() }
             val st = AiStore(f, { it }, { it })
-            st.update(JSONObject().put("localUrl", "http://127.0.0.1:$port/v1").put("providers", org.json.JSONArray().put(JSONObject().put("kind", "custom").put("baseUrl", cloud.base).put("key", "k"))))
+            st.update(JSONObject().put("localEnabled", true).put("localUrl", "http://127.0.0.1:$port/v1").put("providers", org.json.JSONArray().put(JSONObject().put("kind", "custom").put("baseUrl", cloud.base).put("key", "k"))))
             val tr = AiTranslator(st)
             val t0 = System.currentTimeMillis()
             assertEquals(listOf("Own server (OpenAI-compatible)"), tr.chain().map { it.label })

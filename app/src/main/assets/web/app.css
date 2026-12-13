@@ -1069,3 +1069,7 @@ body.nav-away #navigation:not(.expanded):not(:focus-within) { opacity: 0; transf
 @media (max-width: 520px) { .server-card .r.address { flex-wrap: wrap; } .server-card .r.address .grow { flex-basis: 100%; } }
 
 .tmdb-credit img { flex: none; margin-right: 14px; }
+
+/* AIOStreams (ElfHosted) setup card: the QR code opens the configure page on a phone. */
+.aio-qr img { width: 120px; height: 120px; background: #fff; border-radius: 12px; padding: 6px; image-rendering: pixelated; display: block; }
+.aio-qr:empty { display: none; }

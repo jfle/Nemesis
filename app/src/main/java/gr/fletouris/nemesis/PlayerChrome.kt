@@ -471,6 +471,10 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
 
 /** Greek for the players' menus, buttons and messages; unknown text (track names, titles) passes through. */
 private val EL_PLAYER = mapOf(
+    "Set up AIOStreams, then press Install at the end. Nemesis saves the link by itself." to "Ρυθμίστε το AIOStreams και πατήστε Install στο τέλος. Το Nemesis αποθηκεύει μόνο του τον σύνδεσμο.",
+    "AIOStreams link saved. Your stream rules apply to its results." to "Ο σύνδεσμος AIOStreams αποθηκεύτηκε. Οι κανόνες ροών σας ισχύουν στα αποτελέσματά του.",
+    "Enter the https address of an AIOStreams instance." to "Πληκτρολογήστε τη διεύθυνση https μιας υπηρεσίας AIOStreams.",
+    "This link could not be saved." to "Ο σύνδεσμος δεν αποθηκεύτηκε.",
     "Close" to "Κλείσιμο", "Cancel" to "Άκυρο", "Done" to "Τέλος", "Try again" to "Δοκιμάστε ξανά", "Playback" to "Αναπαραγωγή",
     "Playback speed" to "Ταχύτητα αναπαραγωγής", "Picture fit" to "Προσαρμογή εικόνας", "Switch player" to "Αλλαγή προγράμματος αναπαραγωγής",
     "Subtitle timing" to "Χρονισμός υποτίτλων", "Choose another stream" to "Επιλογή άλλης ροής", "Choose a stream" to "Επιλογή ροής",

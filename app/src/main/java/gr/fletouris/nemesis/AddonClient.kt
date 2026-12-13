@@ -23,9 +23,9 @@ class AddonClient(private val cfg: Config) {
     private data class Hit(val at: Long, val value: Any)
     private val cache = ConcurrentHashMap<String, Hit>()
 
-    fun getJson(url: String, timeoutMs: Long = 12_000, bearer: String? = null): JSONObject {
+    fun getJson(url: String, timeoutMs: Long = 12_000, bearer: String? = null, agent: String = ua): JSONObject {
         val client = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        val request = Request.Builder().url(url).header("User-Agent", ua).header("Accept", "application/json")
+        val request = Request.Builder().url(url).header("User-Agent", agent).header("Accept", "application/json")
         if (bearer != null) request.header("Authorization", "Bearer $bearer")
         client.newCall(request.build()).execute().use { r ->
             if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code} from ${U.redact(url)}")
@@ -60,11 +60,13 @@ class AddonClient(private val cfg: Config) {
 
     fun streams(manifestUrl: String, type: String, id: String): List<JSONObject> {
         val url = "${base(manifestUrl)}/stream/$type/${idPart(id)}.json"
-        val j = try { getJson(url, cfg.sourceTimeoutMs) } catch (e: java.io.IOException) {
+        // AIOStreams adds its parsed facts (streamData) for clients whose agent starts with "AIO"; stream rules use them.
+        val agent = STREAM_DATA_AGENT + ua
+        val j = try { getJson(url, cfg.sourceTimeoutMs, agent = agent) } catch (e: java.io.IOException) {
             // one retry: a first search often times out while the addon warms its caches
-            try { getJson(url, cfg.sourceTimeoutMs) } catch (e2: java.io.InterruptedIOException) { throw java.io.IOException("timed out after ${cfg.sourceTimeoutMs / 1000} s") }
+            try { getJson(url, cfg.sourceTimeoutMs, agent = agent) } catch (e2: java.io.InterruptedIOException) { throw java.io.IOException("timed out after ${cfg.sourceTimeoutMs / 1000} s") }
         } catch (e: HttpException) {
-            if (e.status >= 500 || e.status == 429) { Thread.sleep(1500); getJson(url, cfg.sourceTimeoutMs) } else throw e
+            if (e.status >= 500 || e.status == 429) { Thread.sleep(1500); getJson(url, cfg.sourceTimeoutMs, agent = agent) } else throw e
         }
         val a = j.optJSONArray("streams") ?: JSONArray()
         return List(a.length()) { a.getJSONObject(it) }
@@ -87,4 +89,9 @@ class AddonClient(private val cfg: Config) {
     }
 
     fun meta(type: String, imdbId: String): JSONObject? = metadata.meta(type, imdbId)
+
+    companion object {
+        /** Agent prefix that asks an AIOStreams instance for each stream's parsed facts (its `streamData`). */
+        const val STREAM_DATA_AGENT = "AIOStreams-compatible "
+    }
 }

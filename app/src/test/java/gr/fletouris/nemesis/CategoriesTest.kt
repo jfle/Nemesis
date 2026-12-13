@@ -7,10 +7,14 @@ import java.nio.file.Files
 
 class CategoriesTest {
     @Test
-    fun builtInCategoriesOverlap() {
-        assertEquals(listOf("reality", "auctions"), Categories.forTitle("tt2128828", "Baggage Battles", listOf("Reality-TV")))
-        assertTrue(Categories.forTitle("tt0395891", "Pimp My Ride", listOf("Reality-TV")).containsAll(listOf("reality", "speed")))
-        assertTrue(Categories.forTitle("tt3247786", "Restoration Garage", listOf("Reality-TV")).containsAll(listOf("reality", "speed", "restoration")))
+    fun seedsBecomeOwnCategoriesOnceAndCanBeDeleted() {
+        val dir = Files.createTempDirectory("nemesis-seeds").toFile()
+        Categories.init(dir)
+        assertTrue(Categories.all().none { it.builtIn })
+        assertTrue(Categories.forTitle("tt2128828", "Baggage Battles", listOf("Reality-TV")).containsAll(listOf("c_reality", "c_auctions")))
+        Categories.all().forEach { assertTrue(Categories.delete(it.id)) }
+        Categories.init(dir)
+        assertEquals(emptyList<CategoryDef>(), Categories.all())   // deleted seeds never come back
     }
 
     @Test

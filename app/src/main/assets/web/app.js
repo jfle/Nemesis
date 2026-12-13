@@ -1326,15 +1326,16 @@ async function runSearch(q) {
 
 // ---------------------------------------------------------------- Categories
 let CATS = [];
-function categoryRow(category, editable) {
+function categoryRow(category) {
+  const n = category.titles?.length || 0;
   return `<div class="r"><span class="grow"><b>${esc(category.name)}</b><small>${esc(category.description || '')}</small>
-    <small>${category.titles?.length || 0} title${(category.titles?.length || 0) === 1 ? '' : 's'}</small></span>
-    ${editable ? `<button class="btn grey" data-cat-edit="${esc(category.id)}">Edit</button><button class="btn grey" data-cat-delete="${esc(category.id)}" aria-label="Delete ${esc(category.name)}">Delete</button>` : ''}</div>`;
+    <small>${n} title${n === 1 ? '' : 's'}</small></span>
+    <a class="btn grey" href="#/categories/${esc(category.id)}">Titles</a><button class="btn grey" data-cat-edit="${esc(category.id)}">Edit</button><button class="btn grey" data-cat-delete="${esc(category.id)}" aria-label="Delete ${esc(category.name)}">Delete</button></div>`;
 }
 function categoryEditor(category) {
   const editing = Boolean(category);
   sheet(`<h3>${editing ? 'Edit category' : 'New category'}</h3>
-    <p class="muted small">Titles are added from any movie or series page with “Add to category”.</p>
+    <p class="muted small">Add titles with “Titles” on the Categories page, or with “Add to category” on any movie or series page.</p>
     <label class="r"><span class="grow"><b>Name</b><small>A short name, for example Speed.</small></span><input id="cat-name" class="ta" maxlength="40" value="${esc(category?.name || '')}"></label>
     <label class="r"><span class="grow"><b>Keywords</b><small>Optional. Comma-separated words that help fill the category automatically, for example car, racing, restoration.</small></span><input id="cat-keywords" class="ta" value="${esc((category?.keywords || []).join(', '))}"></label>
     <label class="r"><span class="grow"><b>Description</b><small>Optional.</small></span><input id="cat-description" class="ta" maxlength="200" value="${esc(category?.description || '')}"></label>
@@ -1358,11 +1359,9 @@ async function drawCategories() {
     root.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; return;
   }
   CATS = categories;
-  const builtIn = categories.filter(c => c.builtIn);
-  const custom = categories.filter(c => !c.builtIn);
+  const custom = categories;
   root.innerHTML = `<p class="muted">Categories appear in Discover and in the Library filter. A title can be in several categories.</p>
-    <section><h2 class="section-title">Built-in</h2><div class="set">${builtIn.map(c => categoryRow(c, false)).join('')}</div></section>
-    <section><h2 class="section-title">My categories</h2><div class="set">${custom.length ? custom.map(c => categoryRow(c, true)).join('') : '<div class="r"><span class="grow muted">No custom categories yet.</span></div>'}</div></section>`;
+    <section><h2 class="section-title">My categories</h2><div class="set">${custom.length ? custom.map(categoryRow).join('') : '<div class="r"><span class="grow muted">No categories yet. Choose “New category” to create one.</span></div>'}</div></section>`;
   root.querySelectorAll('[data-cat-edit]').forEach(button => {
     button.onclick = () => categoryEditor(custom.find(c => c.id === button.dataset.catEdit));
   });
@@ -1374,6 +1373,54 @@ async function drawCategories() {
     };
   });
 }
+/** One category's titles: remove any, and add more by searching. */
+route(/^\/categories\/(c_[A-Za-z0-9_]+)$/, async (id) => {
+  const screen = location.hash;
+  $('#app').innerHTML = `${pageHeader('Category', { back: '#/categories' })}<div class="page" id="cat-titles"><p class="muted">Loading titles…</p></div>`;
+  const draw = async (focus) => {
+    let category; let items;
+    try {
+      ({ categories: CATS } = await api('/api/categories'));
+      category = CATS.find((c) => c.id === id);
+      if (!category) { $('#cat-titles').innerHTML = '<p class="form-error">This category no longer exists.</p>'; return; }
+      ({ items } = await api('/api/categories/titles', { id }));
+    } catch (e) { $('#cat-titles').innerHTML = `<p class="form-error">${esc(e.message)}</p>`; return; }
+    if (location.hash !== screen) return;
+    $('.page-heading h1')?.replaceChildren(document.createTextNode(category.name));
+    $('#cat-titles').innerHTML = `<p class="muted">${esc(category.description || '')}</p>
+      <div class="section-title">Add titles</div>
+      <form id="cat-search" class="connect-form"><label for="cat-q">Search for a movie or series</label>
+        <input id="cat-q" class="ta" type="search" autocapitalize="none" spellcheck="false" placeholder="Title">
+        <button class="btn grey" type="submit">Search</button></form>
+      <div class="set" id="cat-found"></div>
+      <div class="section-title">${items.length} title${items.length === 1 ? '' : 's'} in ${esc(category.name)}</div>
+      <div class="set">${items.length ? items.map((m) => `<div class="r"><span class="grow"><b>${esc(m.name)}</b><small>${esc([m.type === 'series' ? 'Series' : m.type === 'movie' ? 'Movie' : '', m.year].filter(Boolean).join(' · '))}</small></span>
+        ${m.type ? `<a class="btn grey" href="#/title/${esc(m.type)}/${esc(m.id)}">Open</a>` : ''}<button class="btn grey" data-cat-remove="${esc(m.id)}" aria-label="Remove ${esc(m.name)}">Remove</button></div>`).join('') : '<div class="r"><span class="grow muted">No titles yet. Search above to add some.</span></div>'}</div>`;
+    const change = async (imdbId, add) => {
+      try { await api('/api/categories/title', { id, imdbId, add }); toast(add ? 'Added to category' : 'Removed from category'); await draw(add ? '#cat-q' : null); }
+      catch (e) { toast(e.message); }
+    };
+    document.querySelectorAll('[data-cat-remove]').forEach((b) => { b.onclick = () => change(b.dataset.catRemove, false); });
+    $('#cat-search').onsubmit = async (event) => {
+      event.preventDefault();
+      const q = $('#cat-q').value.trim();
+      if (!q) return;
+      const found = $('#cat-found');
+      found.innerHTML = '<div class="r"><span class="grow muted">Searching…</span></div>';
+      try {
+        const { results } = await api(`/api/search?q=${encodeURIComponent(q)}`);
+        const have = new Set(category.titles || []);
+        const usable = results.filter((m) => /^tt\d+$/.test(m.id));
+        found.innerHTML = usable.length ? usable.slice(0, 12).map((m) => `<div class="r"><span class="grow"><b>${esc(m.name)}</b><small>${esc([m.type === 'series' ? 'Series' : 'Movie', m.year || m.releaseInfo].filter(Boolean).join(' · '))}</small></span>
+          ${have.has(m.id) ? '<span class="muted small">Already added</span>' : `<button class="btn blue" data-cat-add="${esc(m.id)}">Add</button>`}</div>`).join('') : `<div class="r"><span class="grow muted">No results for “${esc(q)}”.</span></div>`;
+        found.querySelectorAll('[data-cat-add]').forEach((b) => { b.onclick = () => change(b.dataset.catAdd, true); });
+        navigation.focus(found.querySelector('[data-cat-add]') || $('#cat-q'));
+      } catch (e) { found.innerHTML = `<div class="r"><span class="grow form-error">${esc(e.message)}</span></div>`; }
+    };
+    if (focus) navigation.focus($(focus));
+  };
+  await draw();
+});
 route(/^\/categories$/, async () => {
   $('#app').innerHTML = `${pageHeader('Categories', { back: '#/discover', action: `<button class="header-action" id="cat-new">New category</button>` })}<div class="page" id="category-body"><p class="muted">Loading categories…</p></div>`;
   $('#cat-new').onclick = () => categoryEditor(null);
@@ -2287,8 +2334,8 @@ let settingsTab = 'general';
 function sourceRows(s) {
   const names = s.translationLanguages || {};
   const sources = (s.subtitleSources || []).filter(code => code !== (s.translationLanguage || s.subtitleLanguage || 'eng'));
-  if (!sources.length) return ['<div class="r"><span class="grow"><b>No preferred languages</b><small>Any available language is translated, best match first.</small></span></div>'];
-  const ordinal = ['Tried first', 'Tried second', 'Tried third'];
+  if (!sources.length) return ['<div class="r"><span class="grow"><b>No preferred languages</b><small>Any available language is used, best match first.</small></span></div>'];
+  const ordinal = ['Tried first', 'Tried second', 'Tried third'];  // other languages still follow after these
   return sources.map((code, i) => `<div class="r source-row"><span class="grow"><b>${i + 1}. <span>${esc(names[code] || code)}</span></b><small>${ordinal[i] || `Tried ${i + 1}th`}</small></span>
     <span class="row-actions"><button class="chip-move" data-source-move="${code}" data-dir="-1" aria-label="Move ${esc(names[code] || code)} up"${i === 0 ? ' disabled' : ''}>↑</button><button class="chip-move" data-source-move="${code}" data-dir="1" aria-label="Move ${esc(names[code] || code)} down"${i === sources.length - 1 ? ' disabled' : ''}>↓</button><button class="chip-move" data-source-remove="${code}" aria-label="Remove ${esc(names[code] || code)}">✕</button></span></div>`);
 }
@@ -2339,10 +2386,10 @@ function drawSettings() {
       sel('maxSubsPerLang', 'Subtitles kept per language', 'How many matching subtitles are saved with each download, so you can switch if one is off.', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']], s.maxSubsPerLang ?? 2, true),
     ]),
     group('Preferred source languages', [
-      '<p class="r setting-note"><span class="grow"><small>Used only when no subtitle in your subtitle language is found in the video, in your downloads or on OpenSubtitles. A subtitle made for this exact release is preferred, then one with the same frame rate, then this order, then any other language.</small></span></p>',
+      '<p class="r setting-note"><span class="grow"><small>Used only when no subtitle in your subtitle language is found in the video, in your downloads or on OpenSubtitles. These languages only set the order, they never limit it: a subtitle made for this exact release is preferred, then one with the same frame rate, then this order, then any other language.</small></span></p>',
       ...sourceRows(s),
       `<button class="r setting-action" id="source-add"><span class="grow"><b>Add a language</b></span>${ICON.plus}</button>`,
-      sw('showSourceFallback', 'Show the source subtitle if there is no translation', 'Also shown while the first part is being translated.', true),
+      sw('showSourceFallback', 'Show the source subtitle if there is no translation', 'Your preferred languages first, then any other language. Also shown while the first part is being translated.', true),
     ]),
     group('Subtitle appearance', [
       subPreview(),
@@ -2767,7 +2814,7 @@ route(/^\/ai$/, async () => {
   const kindOf = (id) => c.kinds.find((k) => k.id === id);
   const modes = [['fallback', 'Automatic', 'Translate when no usable subtitle in your language is available.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
   let mode = c.mode;
-  let localModelFirst = c.localModelFirst !== false;
+  let localEnabled = c.localEnabled === true;
   const draw = () => {
   const restore = navigation.remember($('#app'));
     $('#app').innerHTML = `${pageHeader('AI subtitles', { back: '#/settings' })}<div class="page">
@@ -2775,14 +2822,16 @@ route(/^\/ai$/, async () => {
       <div class="section-title">When to translate</div>
       <div class="set">${modes.map(([k, t, d]) => `<button class="r" data-mode="${k}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${mode === k ? 'on' : ''}"></span></button>`).join('')}</div>
       <div class="section-title">Local model</div>
-      <label class="r"><span class="grow"><b>Try the local model first</b><small>Turn this off to use your listed providers first.</small></span><input id="local-model-first" type="checkbox" ${localModelFirst ? 'checked' : ''}></label>
-      <label class="small muted">Server address — e.g. http://192.168.1.10:1234/v1 (leave empty for none)</label>
+      <div class="set"><button class="r setting-action" id="local-enabled" aria-pressed="${localEnabled}"><span class="grow"><b>Use a local model</b><small>${localEnabled ? 'On: it is tried first, before the AI providers below.' : 'Off: only the AI providers below are used.'}</small></span><span class="switch ${localEnabled ? 'on' : ''}"></span></button></div>
+      <div id="local-fields" ${localEnabled ? '' : 'hidden'}>
+      <label class="small muted" for="lurl">Server address, for example http://192.168.1.10:1234/v1</label>
       <input id="lurl" class="ta" type="text" autocapitalize="none" value="${esc(c.localUrl)}" placeholder="http://192.168.1.10:1234/v1">
-      <label class="small muted" style="display:block;margin-top:10px">Model name</label>
+      <label class="small muted" for="lmodel" style="display:block;margin-top:10px">Model name</label>
       <input id="lmodel" class="ta" type="text" autocapitalize="none" value="${esc(c.localModel)}">
       <div class="row-actions"><button class="btn grey" id="ltest">Test local model</button></div>
+      </div>
       <div class="section-title">Providers, in order (max ${MAXP})</div>
-      <div class="set">${Array.from({ length: MAXP }, (_, i) => { const p = list[i]; return p ? `<div class="r slot" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel || 'automatic model')}</small></span>
+      <div class="set">${localEnabled ? `<div class="r slot local-slot"><span class="grow"><b>Local model · always first</b><small>${esc($('#lmodel')?.value || c.localModel || 'local model')} · ${esc($('#lurl')?.value || c.localUrl || 'no address yet')}</small></span></div>` : ''}${Array.from({ length: MAXP }, (_, i) => { const p = list[i]; return p ? `<div class="r slot" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel || 'automatic model')}</small></span>
           <button class="btn grey" aria-label="Move ${esc(p.label)} up" data-a="up" data-i="${i}">▲</button><button class="btn grey" aria-label="Move ${esc(p.label)} down" data-a="down" data-i="${i}">▼</button><button class="btn grey" data-a="test" data-i="${i}">Test</button><button class="btn grey" aria-label="Remove ${esc(p.label)}" data-a="del" data-i="${i}">✕</button></div>` : `<div class="r slot empty"><span class="grow muted">${i + 1}. — empty —</span></div>`; }).join('')}</div>
       <div class="section-title">Add a provider</div>
       <select id="nkind" class="ta">${groups.map(([g, ids]) => `<optgroup label="${g}">${ids.filter(kindOf).map((id) => `<option value="${id}">${esc(kindOf(id).label)}</option>`).join('')}</optgroup>`).join('')}</select>
@@ -2798,11 +2847,11 @@ route(/^\/ai$/, async () => {
     bind();
   };
   const out = (html) => { $('#out').innerHTML = html; };
-  const payload = () => ({ mode, localModelFirst, localUrl: $('#lurl').value, localModel: $('#lmodel').value,
+  const payload = () => ({ mode, localEnabled, localUrl: $('#lurl').value, localModel: $('#lmodel').value,
     providers: list.map((p) => ({ id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, enabled: p.enabled, ...(p.newKey ? { key: p.newKey } : {}) })) });
   const keep = () => { const v = { u: $('#lurl').value, m: $('#lmodel').value }; return v; };
   const bind = () => {
-    $('#local-model-first').onchange = (event) => { localModelFirst = event.target.checked; };
+    $('#local-enabled').onclick = () => { const v = keep(); localEnabled = !localEnabled; draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; $('#local-enabled').focus(); };
     const hint = () => { const k = kindOf($('#nkind').value); $('#nhint').innerHTML = k.id === 'anthropic' ? 'Experimental. Needs a paid API key — a Claude subscription cannot be used here. Get a key at console.anthropic.com' : k.keyUrl ? `Get a key at ${esc(new URL(k.keyUrl).host)}` : 'For an OpenAI-compatible server you run (leave the key empty if it needs none)'; $('#nmodel').placeholder = k.model ? `Model (default ${k.model})` : 'Model (optional — automatic)'; $('#nurl').placeholder = `Server address (default ${k.baseUrl})`; };
     $('#nkind').onchange = hint; hint();
     document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { const v = keep(); mode = b.dataset.mode; draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; }; });
@@ -2847,7 +2896,8 @@ route(/^\/ai$/, async () => {
 /** The server card: add an address, pair with a QR code, then status, addresses, sign out and diagnostics. */
 function serverBlock(st) {
   if (!st.configured) return `<div class="set server-card">
-      <div class="r"><span class="grow"><b>Add your Nemesis Server</b><small>At home, enter its address on your network (for example 192.168.1.10). Away from home, use its Home Assistant Cloud address, or a DynDNS name or public IP with its HTTPS port (for example myhome.dyndns.org:8443). Your library and watch history live there.</small></span></div>
+      <div id="server-found" class="server-found" role="status"><div class="r"><span class="grow muted">Looking for your Nemesis Server on this network…</span></div></div>
+      <div class="r"><span class="grow"><b>Add your Nemesis Server</b><small>Not found? At home, enter its address on your network (for example 192.168.1.10). Away from home, use its Home Assistant Cloud address, or a DynDNS name or public IP with its HTTPS port (for example myhome.dyndns.org:8443). Your library and watch history live there.</small></span></div>
       <form id="server-add" class="connect-form"><label for="server-url">Server address</label>
       <input id="server-url" class="ta" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="192.168.1.10:8787" required>
       <div id="server-error" class="form-error" role="alert"></div>
@@ -2865,7 +2915,7 @@ function serverBlock(st) {
     <form id="server-add" class="connect-form address-forms"><label for="server-url">Home network address</label>
       <input id="server-url" class="ta" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="192.168.1.10:8787">
       <button class="btn grey" type="submit">Add</button></form>
-    <form id="server-add-remote" class="connect-form address-forms"><label for="server-url-remote">Remote address (DynDNS name or public IP, HTTPS)</label>
+    <form id="server-add-remote" class="connect-form address-forms"><label for="server-url-remote">Remote address (DynDNS name or public IP, HTTPS). Added by itself once the server has one set up.</label>
       <input id="server-url-remote" class="ta" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="myhome.dyndns.org:8443">
       <button class="btn grey" type="submit">Add</button></form>
       <div id="server-error" class="form-error" role="alert"></div></div>
@@ -2906,6 +2956,23 @@ function bindServerBlock(box) {
     card.querySelector('#cert-cancel').onclick = () => { card.hidden = true; card.innerHTML = ''; };
     card.querySelector('#cert-trust').focus();
   };
+  // Home Assistant announces itself on the network; the Nemesis Server add-on answers on the same host.
+  const found = box.querySelector('#server-found');
+  if (found && !found.dataset.searched) {
+    found.dataset.searched = '1';
+    api('/api/server/discover').then((r) => {
+      if (!found.isConnected) return;
+      const servers = (r.servers || []).filter((x) => !x.known);
+      found.innerHTML = servers.length ? servers.map((x) => `<div class="r"><span class="grow"><b>Found: ${esc(x.name || 'Nemesis Server')}</b><small>Home Assistant at ${esc(x.host)}</small></span><button class="btn blue" data-found-url="${esc(x.url)}">Connect</button></div>`).join('')
+        : '<div class="r"><span class="grow muted">No Nemesis Server found on this network. Enter its address below.</span></div>';
+      found.querySelectorAll('[data-found-url]').forEach((b) => { b.onclick = () => add(b.dataset.foundUrl, b); });
+      navigation.focus(found.querySelector('[data-found-url]') || box.querySelector('#server-url'));
+    }).catch(() => { if (found.isConnected) found.innerHTML = ''; });
+  } else if (!found && !box.dataset.searched && APP) {
+    // Already paired: a home address found for this same server is added by itself.
+    box.dataset.searched = '1';
+    api('/api/server/discover').then((r) => { if (box.isConnected && r.status && (r.servers || []).some((x) => x.known)) refresh(r.status); }).catch(() => {});
+  }
   [['#server-add', '#server-url'], ['#server-add-remote', '#server-url-remote']].forEach(([f, i]) => {
     const form = box.querySelector(f);
     if (form) form.onsubmit = (event) => {
@@ -2993,17 +3060,24 @@ route(/^\/(sources|setup)$/, async (view) => {
     <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Add your AIOStreams link to play and download titles.") : "Pair this player with your Nemesis Server to sync your library and watch history."}</p>
     ${audioLanguageField(c)}
     ${acct}<div id="out" role="status"></div>
-    <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${!hasSources ? '<a class="btn grey" href="#/sources">Manage sources</a>' : ""}</div>
+    <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${!hasSources ? (APP ? '<button class="btn grey" id="aio-setup-first">Set up AIOStreams</button>' : '<a class="btn grey" href="#/sources">Manage sources</a>') : ""}</div>
   </section>` : "";
   $('#app').innerHTML = `${pageHeader(heading, { back: setup ? '#/library' : '#/settings' })}<div class="page">${setup ? setupPanel : `
     <div class="section-title">Nemesis Server</div>${acct}<div id="out" style="margin-top:10px"></div>
-    <div class="section-title">Stream source</div>
-    <p class="muted small">Paste the install link of your AIOStreams instance (stremio:// links work too). AIOStreams combines and ranks your stream add-ons; Nemesis plays the direct links it returns.</p>
+    <div class="section-title">Stream source: AIOStreams</div>
+    <p class="muted small">Nemesis has no sources of its own. It plays what your AIOStreams instance finds, and applies your stream rules to every result. Any AIOStreams instance works: a public one, for example ElfHosted's, or your own.</p>
+    <label class="small muted" for="aio-instance">AIOStreams instance address</label>
+    <input id="aio-instance" class="ta" type="url" spellcheck="false" autocapitalize="none" placeholder="for example https://aiostreams.elfhosted.com" value="">
+    <div class="set aio-card">
+      ${APP ? `<button class="r setting-action" id="aio-setup"><span class="grow"><b>${hasSources ? 'Change AIOStreams setup' : 'Set up AIOStreams here'}</b><small>Opens that instance's setup page in the player. Add your debrid service and the stream add-ons you want, then press Install at the end: Nemesis saves the link by itself.</small></span>${ICON.chev}</button>` : ''}
+      <div class="r"><span class="grow"><b>${APP ? 'Or set it up on a phone or computer' : 'Set it up on its own page'}</b><small>Open that instance's page (a QR code appears once you enter its address), set it up and install, then paste the install link below (stremio:// links work too). Typing is easier from a phone: see Settings › General.</small></span>
+        <span id="aio-qr" class="aio-qr" aria-hidden="true"></span></div>
+    </div>
     <label class="small muted" for="src">AIOStreams install link</label>
-    <input id="src" class="ta" type="url" spellcheck="false" autocapitalize="none" value="${esc((c.streamProviders || [])[0] || '')}">
-    <div class="row-actions"><button class="btn grey" id="test">Test source</button><button class="btn white" id="save">Save source</button></div>
+    <input id="src" class="ta" type="url" spellcheck="false" autocapitalize="none" placeholder="https://…/manifest.json" value="${esc((c.streamProviders || [])[0] || '')}">
+    <div class="row-actions">${APP ? '' : '<button class="btn grey" id="aio-open">Open setup page</button>'}<button class="btn grey" id="test">Test source</button><button class="btn white" id="save">Save source</button>${hasSources ? '<button class="btn grey" id="clear-src">Remove source</button>' : ''}</div>
     <div id="stream-output" role="status"></div>
-    <div class="section-title">NeMetaData</div>
+    <div class="section-title">MetaData TMDB</div>
     <p class="muted small">Add a TMDB API key to use TMDB charts, regional streaming catalogs and localized title details.</p>
     <label class="small muted" for="tmdb-key">TMDB API key or read access token</label>
     <input class="ta" id="tmdb-key" type="password" autocomplete="off" placeholder="${c.hasTmdbKey ? 'Key saved' : 'Enter a key'}">
@@ -3018,11 +3092,31 @@ route(/^\/(sources|setup)$/, async (view) => {
     <p class="muted small"><img src="/tmdb-logo.svg" alt="TMDB" width="16" height="16" style="vertical-align:middle;margin-right:6px">This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability provided by JustWatch.</p>
     `}</div>`;
   if (setup) bindAudioLanguage(c);
+  if ($('#aio-setup-first')) $('#aio-setup-first').onclick = () => { location.hash = '#/sources'; };
   const busy = (b, t) => { b.disabled = true; b.textContent = t; };
   bindServerBlock($('#server-box'));
   if (setup) return;
   const streamOutput = $('#stream-output');
   const sourceLinks = () => [$('#src').value.trim()].filter(Boolean);
+  // The instance: from the saved install link when there is one, otherwise the example, editable either way.
+  const saved = (c.streamProviders || [])[0];
+  const instance = $('#aio-instance');
+  instance.value = saved ? (() => { try { return new URL(saved).origin + '/'; } catch { return ''; } })() : '';
+  const instanceUrl = () => { const v = instance.value.trim(); return v ? (/^https?:\/\//i.test(v) ? v : `https://${v}`) : ''; };
+  // The QR code follows the address typed; there is no default instance.
+  const drawQr = () => {
+    const q = $('#aio-qr'); if (!q) return;
+    if (!/^https:\/\/[^\s/]+/i.test(instanceUrl())) { q.innerHTML = ''; return; }
+    api(`/api/sources/aiostreams?url=${encodeURIComponent(instanceUrl())}`)
+      .then((r) => { if (r.qr) q.innerHTML = `<img src="${esc(r.qr)}" width="120" height="120" alt="">`; }).catch(() => {});
+  };
+  drawQr(); instance.onchange = drawQr;
+  const needInstance = () => { if (!/^https:\/\/[^\s/]+/i.test(instanceUrl())) { toast('Enter the https address of an AIOStreams instance.'); instance.focus(); return null; } return instanceUrl(); };
+  if ($('#aio-setup')) $('#aio-setup').onclick = () => { const u = needInstance(); if (u) window.Android.setupAioStreams(u); };
+  if ($('#aio-open')) $('#aio-open').onclick = () => { const u = needInstance(); if (u) window.open(u, '_blank', 'noopener'); };
+  if ($('#clear-src')) $('#clear-src').onclick = async () => {
+    try { await api('/api/config', { streamProviders: [] }); LIB = null; toast('Source removed'); render(); } catch (e) { toast(e.message); }
+  };
   $('#save').onclick = async () => {
     try { await api('/api/config', { streamProviders: sourceLinks() }); LIB = null; toast('Source saved'); render(); } catch (e) { toast(e.message); }
   };
@@ -3056,7 +3150,7 @@ route(/^\/(sources|setup)$/, async (view) => {
 
 // Android back button + app resume hooks
 window.appBack = () => { if (navigation.close()) return true; if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/home') return false; if (h.startsWith('#/title/')) backFromDetails(); else history.back(); return true; };
-window.appResume = () => { if (/^#\/(downloads|settings)$|^#\/title\//.test(location.hash)) render(); };
+window.appResume = () => { if (/^#\/(downloads|settings|sources)$|^#\/title\//.test(location.hash)) render(); };
 
 // ---------------------------------------------------------------- boot
 if (APP) document.body.classList.add('app');
@@ -3264,7 +3358,7 @@ async function drawStreamRules(focusId) {
 
   root.innerHTML = [
     section(t('RULES_NAV'), [
-      note(`<b>${active} active ${active === 1 ? 'rule' : 'rules'}.</b> They apply to every stream list on this device — online playback and downloads. Typing is easier from a phone or computer: see Settings › General.`),
+      note(`<b>${active} active ${active === 1 ? 'rule' : 'rules'}.</b> They apply to every stream list on this device, online playback and downloads, including the results of your AIOStreams link. Typing is easier from a phone or computer: see Settings › General.`),
       note('All sources are debrid links, so seeders, peers and torrent age are not used. What matters is whether a file is already cached (instant).'),
       `<button class="r setting-action" id="rules-reset"><span class="grow"><b>Reset stream rules</b><small>Back to the defaults: leave out cinema recordings and 3D only.</small></span>${ICON.refresh}</button>`,
     ]),
@@ -3308,7 +3402,7 @@ async function drawStreamRules(focusId) {
       choice('emphasis', 'What matters most', 'How the remaining streams are ordered.', [['balanced', 'Balanced (recommended)'], ['quality', 'Best picture quality'], ['fast', 'Fastest start (smaller files)'], ['subtitles', 'Best subtitle match']]),
       choice('maxResults', 'Streams to show', '', [[10, '10'], [20, '20'], [40, '40']], true),
       choice('perResolution', 'Per resolution, at most', 'Keeps the list varied, for example 3 × 4K, 3 × 1080p…', [[0, 'No limit'], [2, '2'], [3, '3'], [5, '5'], [10, '10']], true),
-      choice('whenNoneMatch', 'When no stream passes the rules', '', [['relax', 'Show all streams, marked'], ['hide', 'Show none']]),
+      choice('whenNoneMatch', 'When no stream passes the limits', 'Resolution, size, required words and audio. Exclusions, blocked groups and left-out words are always enforced, also on AIOStreams results.', [['relax', 'Show all streams, marked'], ['hide', 'Show none']]),
     ]),
     section(t('RULES_CONTENT'), [
       note('Which titles Discover and recommendations leave out. Adult titles are always left out. This does not affect search or titles you open yourself.'),

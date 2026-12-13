@@ -573,6 +573,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val manifests = cfg.streamProviders
         if (manifests.isEmpty()) throw ApiError(400, "Add your AIOStreams link in Settings › Nemesis Server & stream source.")
         val out = mutableListOf<JSONObject>(); val errors = JSONArray()
+        var excludedCount = 0; val excludedReasons = LinkedHashMap<String, Int>()
         val seen = HashSet<Pair<String, String>>()
         var i = 0
         // 3.0: the OpenSubtitles list for this title, fetched alongside the streams, so each stream can be scored
@@ -628,21 +629,26 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             for (s in list.take(STREAMS_RANKED_PER_SOURCE)) {
                 val hints = s.optJSONObject("behaviorHints")
                 val headers = hints?.optJSONObject("proxyHeaders")?.optJSONObject("request")
+                val aio = AioStreamData.of(s)
+                if (aio?.skip == true) continue
                 if (!seen.add(s.optString("url") to (headers?.toString() ?: ""))) continue
-                val label = U.labelOf(s); val tok = U.qualityTokens(label)
-                val res = ladder.firstOrNull { it in tok }
+                val label = U.labelOf(s); val tok = U.qualityTokens(label) + aio?.tokens.orEmpty()
+                val res = aio?.resolution?.takeIf { it in ladder } ?: ladder.firstOrNull { it in tok }
                 val hevc = "hevc" in tok || "av1" in tok
-                val size = hints?.optLong("videoSize")?.takeIf { it > 0 } ?: U.parseSize(label)
+                val size = hints?.optLong("videoSize")?.takeIf { it > 0 } ?: aio?.size ?: U.parseSize(label)
                 val hinted = s.optJSONArray("audioLanguages") ?: hints?.optJSONArray("audioLanguages")
                 val reportedAudio = if (hinted != null) (0 until hinted.length()).map { AudioLanguages.code(hinted.optString(it)) }
                     .filter { it != "und" }.distinct() else emptyList()
-                val audio = reportedAudio.ifEmpty {
+                val audio = reportedAudio.ifEmpty { aio?.languages.orEmpty() }.ifEmpty {
                     val description = listOf("name", "title", "description").joinToString("\n") { s.optString(it) }
                     AudioLanguages.streamHints(description)
                 }
                 val audioRank = AudioLanguages.rank(audio, allowed)
-                val filename = hints?.str("filename")
-                val stremRel = Release.parse(listOfNotNull(filename, label).joinToString(" "), groupFrom = filename)
+                val filename = hints?.str("filename") ?: aio?.filename
+                val parsedRel = Release.parse(listOfNotNull(filename, label).joinToString(" "), groupFrom = filename)
+                // AIOStreams' own parse of the file wins where it has one: its display format may hide the release name.
+                val stremRel = if (aio == null) parsedRel else parsedRel.copy(source = aio.source ?: parsedRel.source,
+                    group = aio.group ?: parsedRel.group, resolution = aio.resolution ?: parsedRel.resolution)
                 val ranked = StreamRank.score(StreamRank.Input(label, filename, tok, res, size, i,
                     wantedSubMatch = if (wantedSubs.isEmpty()) null else StreamRank.bestMatch(stremRel, wantedSubs),
                     englishSubMatch = if (englishSubs.isEmpty()) null else StreamRank.bestMatch(stremRel, englishSubs),
@@ -650,9 +656,13 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     // streaming: no storage involved, so always the best this device can show; the quality setting is for downloads
                     if (online) "auto" else cfg.quality, cfg.preferCompatible)
                 val cid = cands.create(s, type, sid, m, name)
-                val cached = CACHED_STREAM.containsMatchIn(label)
-                val facts = StreamRules.Facts(label, filename, tok, res, size, ranked.release, audio, cached, type == "movie")
-                val blocked = rules.blockedBy(facts, allowed)
+                val cached = aio?.cached ?: CACHED_STREAM.containsMatchIn(label)
+                val facts = StreamRules.Facts(label, filename, tok, res, size, ranked.release.let { r ->
+                    if (aio == null) r else r.copy(source = stremRel.source, group = stremRel.group) }, audio, cached, type == "movie")
+                // Exclusions are enforced on every source, AIOStreams included, and never relaxed.
+                val excluded = rules.excludedBy(facts)
+                if (excluded != null) { excludedCount++; excludedReasons.merge(excluded, 1, Int::plus); continue }
+                val blocked = rules.limitedBy(facts, allowed)
                 val (extra, extraWhy) = rules.bonus(facts, ranked.why.any { it.contains("subtitle") })
                 out += JSONObject().put("cid", cid).put("source", name).put("name", s.optString("name").replace(Regex("\\s*\\n\\s*"), " "))
                     .put("autoSafe", !online || !cfg.safeAutoStreams || StreamRank.automaticVideoSafe(label, filename, caps))
@@ -685,6 +695,8 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val relaxed = passing.isEmpty() && options.isNotEmpty()
         val pool = if (!relaxed) passing else if (rules.whenNoneMatch == "relax") options else emptyList()
         if (relaxed && pool.isEmpty()) errors.put("No stream matches your stream rules (${options.size} found). Change them in Settings › Stream rules.")
+        if (options.isEmpty() && excludedCount > 0) errors.put("All $excludedCount streams found were left out by your stream rules (" +
+            excludedReasons.entries.take(3).joinToString(", ") { "${it.value} ${it.key}" } + "). Change them in Settings › Stream rules.")
         val ranked = pool.sortedWith(compareByDescending<JSONObject> { it.optBoolean("autoSafe") }
             .thenByDescending { it.optInt("audioRank") }
             .thenByDescending { it.optBoolean("audioConfirmed") }
@@ -699,7 +711,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         }
         val kept = limited.take(rules.maxResults).let { top -> if (top.none { it.optBoolean("recommended") }) top + limited.filter { it.optBoolean("recommended") } else top }
         return JSONObject().put("streams", JSONArray(kept)).put("errors", errors)
-            .put("rules", JSONObject().put("filtered", options.size - passing.size).put("relaxed", relaxed && pool.isNotEmpty()))
+            .put("rules", JSONObject().put("filtered", options.size - passing.size + excludedCount).put("excluded", excludedCount).put("relaxed", relaxed && pool.isNotEmpty()))
             .put("audioPolicy", allowed.joinToString(" or ") { AudioLanguages.display(it) })
     }
 

@@ -357,6 +357,24 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                 } catch (e: Exception) { res.errors += "${U.redact(c.url)}: ${e.message}" }
             }
         }
+        // Preferred source languages set the order, they don't limit: with nothing in your languages, the best
+        // subtitle in any other language is kept, so the download can still be translated offline.
+        if (res.saved.isEmpty() && res.existing.isEmpty() && cfg.showSourceFallback) {
+            val other = translationSources(matches.filter { it.lang !in wanted }, cfg.subtitleLanguage)
+            for (c in other.take(4)) {
+                val saved = runCatching {
+                    val (text, fmt) = decode(download(c.url, 20_000), c.lang)
+                    if (fmt == null || cues(text) < 5 || SubText.translationProgress(SubText.parse(text)) != null) return@runCatching null
+                    val name = "$baseName.${U.lang2(c.lang)}.$fmt"
+                    if (File(dir, name).exists()) return@runCatching null
+                    File(dir, name).writeText(text, Charsets.UTF_8)
+                    metaOut.put(name, JSONObject().put("release", c.release).put("fps", c.fps ?: JSONObject.NULL)
+                        .put("hash", c.hash).put("score", c.score).put("addon", c.source))
+                    name
+                }.getOrNull()
+                if (saved != null) { res.saved += saved; break }
+            }
+        }
         if (res.saved.isNotEmpty()) SubMeta.write(dir, baseName, metaOut)
         return res
     }

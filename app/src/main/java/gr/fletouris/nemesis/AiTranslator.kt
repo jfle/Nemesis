@@ -61,20 +61,18 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
 
     /** For Settings: "online" / "offline — why" for this session, or null when no local model is set. */
     fun localStatus(): String? {
-        if (store.localUrl.isBlank()) return null
+        if (!store.localActive()) return null
         val s = session ?: return "not checked yet"
-        return if (s.up) {
-            if (store.localModelFirst) "online, used first" else "online, used after the configured providers"
-        } else "offline — ${s.why}; using the cloud providers in order"
+        return if (s.up) "online, used first" else "offline — ${s.why}; using the cloud providers in order"
     }
 
     fun chain(): List<Prov> {
         val out = mutableListOf<Prov>()
-        val localFirst = store.localModelFirst
-        val local = if (store.localUrl.isNotBlank() && localUp()) {
+        // The local model, when switched on, is always first; the cloud providers follow in their order.
+        val local = if (store.localActive() && localUp()) {
             Prov("local", "custom", "openai", store.localModel.ifBlank { AiKinds.LOCAL_MODEL }, store.localUrl.trimEnd('/'), "", true)
         } else null
-        if (local != null && localFirst) out += local
+        if (local != null) out += local
         for (e in store.entries) {
             if (!e.enabled) continue
             val k = AiKinds.all[e.kind] ?: continue
@@ -83,7 +81,6 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
             val base = e.baseUrl.ifBlank { k.baseUrl }.trimEnd('/')
             out += Prov(e.id, e.kind, k.type, e.model.ifBlank { k.model }, base, key, false)
         }
-        if (local != null && !localFirst) out += local
         return out
     }
 

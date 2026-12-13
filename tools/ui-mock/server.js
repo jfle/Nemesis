@@ -4,7 +4,7 @@ const hues = [12, 205, 280, 150, 35, 330, 190, 260, 95, 0];
 const names = ['Northern Lights','The Long Night','Paper Tigers','Silent Harbor','Glass Kingdom','Ember Road','Night Shift','Blue Hour','The Orchard','Static'];
 const poster = (i, w = 300, h = 450) => `/mock/img/${i}/${w}/${h}.svg`;
 const item = (i, type = i % 2 ? 'series' : 'movie') => ({ id: 'tt' + (1000000 + i), type, name: names[i % 10], year: 2015 + (i % 10), poster: poster(i), background: poster(i, 1280, 720), description: 'A quiet story about light, distance and the people who wait for each other through long winters.', rating: (6 + (i % 4) * 0.7).toFixed(1) });
-const cfg = { streamProviders: ['https://example/manifest.json'], signedIn: true, accountEmail: 'Living room', quality: 'auto', player: 'exo', translationLanguage: 'ell', subtitleSources: ['eng', 'fra'], showSourceFallback: true, translationLanguages: { ell: 'Greek', eng: 'English', fra: 'French', deu: 'German' }, subSize: 100, subColor: '#ffffff', subBackground: 0, subOutline: true, audioLanguage: 'eng', audioOptions: { eng: 'English', ell: 'Greek' }, audioOrder: ['eng'], uiLanguage: 'en', uiZoom: 100, catalogRegion: 'GR', catalogLanguage: 'en-US', hasSources: true, autoOnlineSubs: true, seekSeconds: 10, introSkip: 'auto', streamRules: {}, contentRules: {}, myApps: [], downloadDir: '/storage/emulated/0/Nemesis', deviceCaps: 'Android TV · 4K HDR', localModel: null };
+const cfg = { streamProviders: process.env.MOCK_NO_SOURCE ? [] : ['https://example/manifest.json'], signedIn: true, accountEmail: 'Living room', quality: 'auto', player: 'exo', translationLanguage: 'ell', subtitleSources: ['eng', 'fra'], showSourceFallback: true, translationLanguages: { ell: 'Greek', eng: 'English', fra: 'French', deu: 'German' }, subSize: 100, subColor: '#ffffff', subBackground: 0, subOutline: true, audioLanguage: 'eng', audioOptions: { eng: 'English', ell: 'Greek' }, audioOrder: ['eng'], uiLanguage: 'en', uiZoom: 100, catalogRegion: 'GR', catalogLanguage: 'en-US', hasSources: true, autoOnlineSubs: true, seekSeconds: 10, introSkip: 'auto', streamRules: {}, contentRules: {}, myApps: [], downloadDir: '/storage/emulated/0/Nemesis', deviceCaps: 'Android TV · 4K HDR', localModel: null };
 const routes = {
   '/api/config': () => cfg,
   '/api/library': () => ({ library: [item(1), item(2)].map(m => ({ ...m, title: m.name, size: 2e9 })), jobs: [], progress: {}, notices: [], disk: { free: 4e10, total: 1.2e11 }, downloadDir: cfg.downloadDir, settings: cfg }),
@@ -26,12 +26,16 @@ const routes = {
   '/api/discover/filters': () => ({ catalogs: [{ type: 'movie', id: 'top', name: 'Popular', options: [], genres: [], years: false }] }),
   '/api/discover/page': (u) => { const skip = +u.searchParams.get('skip') || 0; return { items: Array.from({ length: 20 }, (_, j) => ({ ...item(skip + j), id: 'tt' + (2000000 + skip + j), name: names[(skip + j) % 10], type: 'movie' })), nextSkip: skip < 80 ? skip + 20 : 0 }; },
   '/api/server/add': () => ({ configured: true, signedIn: true, addresses: [], certificate: { address: 'Remote · 203.0.113.7:8443', fingerprint: '3F:A1:9C:00:7E:42:B8:D1:65:0A:9F:2C:11:E3:7B:54:C9:08:AE:61:F0:3D:92:47:BB:16:5E:C2:88:0D:74:39', subject: 'CN=nemesis', expires: Date.parse('2027-12-01') } }),
-  '/api/categories': () => ({ categories: [] }),
-  '/api/ai/config': () => ({ mode: 'fallback', providers: [], localUrl: '', localModel: '' }),
+  '/api/categories': () => ({ categories: [{ id: 'c_reality', name: 'Reality', description: 'Storage, auctions, restoration, makeovers and competitions.', titles: ['tt1000001', 'tt1000003'], keywords: ['reality'] }, { id: 'c_speed', name: 'Speed', description: 'Cars, bikes, racing, builds and repairs.', titles: ['tt1000005'], keywords: [] }] }),
+  '/api/categories/titles': () => ({ items: [{ id: 'tt1000001', name: names[1], type: 'movie', year: '2025' }, { id: 'tt1000003', name: names[3], type: 'series', year: '2021–' }] }),
+  '/api/ai/config': () => ({ mode: 'fallback', localEnabled: false, localUrl: 'http://192.168.1.35:1234/v1', localModel: 'llama-krikri-8b-instruct@q4_k_m',
+    providers: [{ id: 'p1', kind: 'deepseek', label: 'DeepSeek', model: '', enabled: true, hasKey: true, keyTail: 'a1b2', defaultModel: 'deepseek-chat' }],
+    kinds: [{ id: 'deepseek', label: 'DeepSeek', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com/v1', keyUrl: 'https://platform.deepseek.com' }, { id: 'custom', label: 'Own server (OpenAI-compatible)', model: '', baseUrl: 'http://192.168.1.10:1234/v1', keyUrl: '' }] }),
   '/api/update': () => ({ current: '6.1.0', latest: '6.1.0' }),
   '/api/apps': () => ({ apps: [], hidden: [] }),
   '/api/local': () => ({ libraries: [], items: [] }),
   '/api/remote': () => ({ enabled: false }),
+  '/api/sources/aiostreams': () => ({ example: 'https://aiostreams.elfhosted.com/', url: 'https://aiostreams.elfhosted.com/', qr: process.env.MOCK_QR || null }),
 };
 // Poster-like artwork for fictional titles: sky gradient, a glowing sun or moon, layered hills or a skyline,
 // grain, and the title set in large type on portrait posters.

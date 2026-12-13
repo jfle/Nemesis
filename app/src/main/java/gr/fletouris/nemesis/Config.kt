@@ -115,7 +115,8 @@ class Config(private val ctx: Context) {
         tmdbKey = j.str("tmdbKey")
         catalogRegion = j.optString("catalogRegion").takeIf { REGION.matches(it) } ?: deviceRegion()
         catalogLanguage = j.optString("catalogLanguage").takeIf { LANGUAGE.matches(it) } ?: deviceCatalogLanguage()
-        player = PlaybackLauncher.preference(j.optString("player"))
+        // 6.3: Media3 is the default player. Settings saved before then switch to it once; a later choice is kept.
+        player = if (j.optBoolean("playerDefaultV2")) PlaybackLauncher.preference(j.optString("player")) else "media3"
         autoOnlineSubs = j.optBoolean("autoOnlineSubs", true)
         safeAutoStreams = j.optBoolean("safeAutoStreams", true)
         seekSeconds = j.optInt("seekSeconds", 10).takeIf { it in listOf(1, 2, 5, 10, 15, 20, 30) } ?: 10
@@ -191,7 +192,7 @@ class Config(private val ctx: Context) {
         put("streamProviders", JSONArray(streamProviders))
         put("tmdbKey", tmdbKey ?: JSONObject.NULL)
         put("catalogRegion", catalogRegion); put("catalogLanguage", catalogLanguage)
-        put("player", player)
+        put("player", player); put("playerDefaultV2", true)
         put("autoOnlineSubs", autoOnlineSubs)
         put("safeAutoStreams", safeAutoStreams)
         put("seekSeconds", seekSeconds)

@@ -65,7 +65,11 @@ internal class OnlineSubtitlePicker(
                 ?: return@launch
             if (!isActive) return@launch
             result = found
-            val attempts = Subtitles.automaticAttempts(found, languages, translate)
+            // Preferred source languages only set the order: when none of them has a subtitle, any other language
+            // found is shown untranslated as the last resort (not when the video carries subtitles of its own).
+            val others = if (Core.cfg.showSourceFallback && embeddedLanguage == null && languages.size == preferred.size)
+                found.tracks.filter { !it.ai && it.lang !in preferred && it.lang != "und" }.map { it.lang }.distinct() else emptyList()
+            val attempts = Subtitles.automaticAttempts(found, languages + others, translate)
             val titleId = U.parseId(stream.optString("mediaId")).clean
             android.util.Log.i("NemesisSubtitles", "Automatic subtitle search for $titleId: ${found.tracks.size} tracks, ${attempts.size} attempts, lookupFailed=${found.failed}")
             var waitedForDuration = false
