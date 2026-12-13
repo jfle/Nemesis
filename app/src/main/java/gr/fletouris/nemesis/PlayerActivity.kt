@@ -151,6 +151,8 @@ class PlayerActivity : AppCompatActivity() {
         }
         root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         ui = PlayerOverlay(this) { finish() }
+        PlayerRemote.attach(this, { target -> player?.takeIf { it.isCurrentMediaItemSeekable }?.seekTo(target) },
+            { nextId != null || streamKey != null && OnlinePlayback.isEpisode(id) }) { playNext() }
         ui.setPlayer("Media3")
         titleView = ui.title
         castControls = ui.extras
@@ -973,5 +975,5 @@ class PlayerActivity : AppCompatActivity() {
         if (pos.toDouble() / dur > 0.92) return // finished → markWatched handles it
         Thread { runCatching { Core.history.reportPosition(cur, pos, dur) } }.start()
     }
-    override fun onDestroy() { Playing.stopped(); handler.removeCallbacks(uiTick); handler.removeCallbacks(hideChrome); save(); release(); super.onDestroy() }
+    override fun onDestroy() { PlayerRemote.detach(this); Playing.stopped(); handler.removeCallbacks(uiTick); handler.removeCallbacks(hideChrome); save(); release(); super.onDestroy() }
 }
