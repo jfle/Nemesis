@@ -2,6 +2,10 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.4.0
+
+Use the shared AIOStreams source from Nemesis Server 1.5.0 when configured. Existing local sources remain available as a fallback. Browse Library, Discover, seasons and episodes from the Home Assistant media player.
+
 ## 6.3.0
 
 - **Set up AIOStreams from the player.** Enter the address of any AIOStreams instance under Settings › Nemesis Server & stream source and choose **Set up AIOStreams here**: its setup page opens in the player, and when you press Install there Nemesis saves the install link by itself. Pasting the link (or scanning a QR code to set it up on a phone) still works.

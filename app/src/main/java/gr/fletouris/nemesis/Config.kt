@@ -11,7 +11,9 @@ import java.util.Locale
 class Config(private val ctx: Context) {
     private val file = File(ctx.filesDir, "config.json")
     var downloadDir: File = defaultDir()
-    @Volatile var streamProviders = emptyList<String>(); private set
+    @Volatile private var localProviders = emptyList<String>()
+    @Volatile var serverSource: String? = null
+    val streamProviders get() = serverSource?.let { listOf(it) } ?: localProviders
     @Volatile var tmdbKey: String? = null; private set
     @Volatile var catalogRegion = deviceRegion(); private set
     @Volatile var catalogLanguage = deviceCatalogLanguage(); private set
@@ -111,7 +113,7 @@ class Config(private val ctx: Context) {
 
     private fun read(j: JSONObject) {
         j.str("downloadDir")?.let { downloadDir = File(it) }
-        streamProviders = list(j.optJSONArray("streamProviders")).mapNotNull(EmbeddedStreams::manifestUrl).distinct().take(EmbeddedStreams.MAX_PROVIDERS)
+        localProviders = list(j.optJSONArray("streamProviders")).mapNotNull(EmbeddedStreams::manifestUrl).distinct().take(EmbeddedStreams.MAX_PROVIDERS)
         tmdbKey = j.str("tmdbKey")
         catalogRegion = j.optString("catalogRegion").takeIf { REGION.matches(it) } ?: deviceRegion()
         catalogLanguage = j.optString("catalogLanguage").takeIf { LANGUAGE.matches(it) } ?: deviceCatalogLanguage()
@@ -189,7 +191,7 @@ class Config(private val ctx: Context) {
 
     @Synchronized fun toJson(): JSONObject = JSONObject().apply {
         put("downloadDir", downloadDir.absolutePath)
-        put("streamProviders", JSONArray(streamProviders))
+        put("streamProviders", JSONArray(localProviders))
         put("tmdbKey", tmdbKey ?: JSONObject.NULL)
         put("catalogRegion", catalogRegion); put("catalogLanguage", catalogLanguage)
         put("player", player); put("playerDefaultV2", true)
@@ -227,6 +229,7 @@ class Config(private val ctx: Context) {
     private fun legacySources(values: List<String>) = sources(values).filter { it != subtitleLanguage }.ifEmpty { listOf("eng") }
 
     @Synchronized fun publicJson(): JSONObject = toJson().apply {
+        put("serverSource", serverSource != null)
         remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
         remove("mqttPassword"); put("hasMqttPassword", mqttPassword != null)
         remove("myApps"); remove("myAppsHidden"); remove("appsPinSalt"); remove("appsPinHash")   // only through /api/apps
@@ -293,7 +296,7 @@ class Config(private val ctx: Context) {
                 EmbeddedStreams.manifestUrl(it) ?: throw ApiError(400, "Enter direct stream provider links. Pi and Nabu Casa add-on links cannot be used here.")
             }.distinct()
             if (providers.size > EmbeddedStreams.MAX_PROVIDERS) throw ApiError(400, "Use one stream source: your AIOStreams link.")
-            streamProviders = providers
+            localProviders = providers
         }
         if (p.has("tmdbKey")) tmdbKey = p.str("tmdbKey")?.trim()?.takeIf(String::isNotEmpty)
         if (p.has("catalogRegion")) p.optString("catalogRegion").uppercase().takeIf(REGION::matches)?.let { catalogRegion = it }

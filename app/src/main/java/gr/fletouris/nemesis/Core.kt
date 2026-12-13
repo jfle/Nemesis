@@ -68,6 +68,9 @@ object Core {
         nemesis = NemesisAccount(app, client)
         account = LibraryAccount(nemesis)
         nemesis.flushSoon()
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor().scheduleWithFixedDelay({
+            runCatching { nemesis.refreshSource() }
+        }, 0, 60, java.util.concurrent.TimeUnit.SECONDS)
         history = History(cfg, account, client, data) { progress }
         browse.history = history
         intros = IntroSkip(data, client, library)

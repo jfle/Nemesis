@@ -146,6 +146,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     val profileName: String? get() = profile?.profileName
 
     @Synchronized private fun saveProfile(p: ServerProfile?) {
+        if (p?.instanceId != profile?.instanceId || p?.profileId != profile?.profileId) Core.cfg.serverSource = null
         profile = p
         kv.write("server", p?.toJson()?.toString())
     }
@@ -301,7 +302,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
                     sync.clear()
                     saveProfile(p.copy(profileId = r.session.key.profileId, profileName = name))
                     if (changeListener != null) feed.start()
-                    Thread { runCatching { learnAddresses(force = true) } }.start()
+                    Thread { runCatching { refreshSource() }; runCatching { learnAddresses(force = true) } }.start()
                     JSONObject().put("state", "approved").put("profile", name ?: JSONObject.NULL)
                 }
             }
@@ -437,6 +438,26 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     }
 
     private fun org(j: kotlinx.serialization.json.JsonElement) = JSONObject(j.toString())
+
+    fun refreshSource() {
+        val id = accountId ?: return
+        val response = guard { org(api.call("GET", "/api/player/source").json) }
+        if (!response.has("source")) return
+        val key = response.str("source")?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+        val url = key?.let { "nemesis-source://$it/manifest.json" }
+        synchronized(this) {
+            if (accountId == id && Core.cfg.serverSource != url) {
+                Core.cfg.serverSource = url
+                Core.library.invalidate()
+                changeSeq++
+            }
+        }
+    }
+
+    fun sourceResource(resource: String, timeoutMs: Long): JSONObject = guard {
+        org(api.call("POST", "/api/player/source", body = buildJsonObject { put("resource", resource) },
+            timeoutMs = timeoutMs.toInt()).json)
+    }
 
     fun titleState(type: String, imdbId: String): JSONObject = guard {
         val s = features.titleState(type, imdbId)

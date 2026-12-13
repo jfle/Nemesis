@@ -52,8 +52,16 @@ class AddonClient(private val cfg: Config) {
     fun base(manifestUrl: String) = manifestUrl.replace(Regex("/manifest\\.json(\\?.*)?$", RegexOption.IGNORE_CASE), "")
     private fun idPart(id: String) = if (Regex("^[\\w:.-]+$").matches(id)) id else URLEncoder.encode(id, "UTF-8")
 
+    fun sourceJson(url: String, timeoutMs: Long, agent: String = ua): JSONObject {
+        if (!url.startsWith("nemesis-source://")) return getJson(url, timeoutMs, agent = agent)
+        val current = cfg.serverSource ?: throw ApiError(400, "Shared source disconnected.")
+        val prefix = base(current) + "/"
+        require(url.startsWith(prefix)) { "Shared source changed. Search again." }
+        return Core.nemesis.sourceResource(url.removePrefix(prefix), timeoutMs)
+    }
+
     fun manifest(url: String): JSONObject = try {
-        cached("manifest:$url", 3_600_000) { getJson(url, 8_000) }
+        cached("manifest:$url", 3_600_000) { sourceJson(url, 8_000) }
     } catch (e: Exception) {
         JSONObject().put("name", U.redact(url)).put("_error", e.message ?: "error")
     }
@@ -62,11 +70,11 @@ class AddonClient(private val cfg: Config) {
         val url = "${base(manifestUrl)}/stream/$type/${idPart(id)}.json"
         // AIOStreams adds its parsed facts (streamData) for clients whose agent starts with "AIO"; stream rules use them.
         val agent = STREAM_DATA_AGENT + ua
-        val j = try { getJson(url, cfg.sourceTimeoutMs, agent = agent) } catch (e: java.io.IOException) {
+        val j = try { sourceJson(url, cfg.sourceTimeoutMs, agent = agent) } catch (e: java.io.IOException) {
             // one retry: a first search often times out while the addon warms its caches
-            try { getJson(url, cfg.sourceTimeoutMs, agent = agent) } catch (e2: java.io.InterruptedIOException) { throw java.io.IOException("timed out after ${cfg.sourceTimeoutMs / 1000} s") }
+            try { sourceJson(url, cfg.sourceTimeoutMs, agent = agent) } catch (e2: java.io.InterruptedIOException) { throw java.io.IOException("timed out after ${cfg.sourceTimeoutMs / 1000} s") }
         } catch (e: HttpException) {
-            if (e.status >= 500 || e.status == 429) { Thread.sleep(1500); getJson(url, cfg.sourceTimeoutMs, agent = agent) } else throw e
+            if (e.status >= 500 || e.status == 429) { Thread.sleep(1500); sourceJson(url, cfg.sourceTimeoutMs, agent = agent) } else throw e
         }
         val a = j.optJSONArray("streams") ?: JSONArray()
         return List(a.length()) { a.getJSONObject(it) }
@@ -81,10 +89,10 @@ class AddonClient(private val cfg: Config) {
             if (!filename.isNullOrEmpty()) add("filename=${enc(filename)}")
         }
         for (x in extras) runCatching {
-            val a = getJson("$b/$x.json", timeoutMs).optJSONArray("subtitles")
+            val a = sourceJson("$b/$x.json", timeoutMs).optJSONArray("subtitles")
             if (a != null && a.length() > 0) return List(a.length()) { a.getJSONObject(it) }
         }
-        val a = getJson("$b.json", timeoutMs).optJSONArray("subtitles") ?: JSONArray()
+        val a = sourceJson("$b.json", timeoutMs).optJSONArray("subtitles") ?: JSONArray()
         return List(a.length()) { a.getJSONObject(it) }
     }
 

@@ -140,7 +140,14 @@ internal object HomeAssistantDiscovery {
             // Commands from Home Assistant. Old retained commands are ignored so a reconnect never replays one.
             active.subscribe("$base/command", 1, IMqttMessageListener { _, message ->
                 if (message.isRetained || message.payload.size > 4096) return@IMqttMessageListener
-                runCatching { PlayerRemote.handle(JSONObject(String(message.payload, Charsets.UTF_8))) }
+                runCatching {
+                    val command = JSONObject(String(message.payload, Charsets.UTF_8))
+                    if (command.optString("command") == "browse") {
+                        HomeAssistantBrowse.request(command) { data ->
+                            active.publish("$base/browse", data.toByteArray(Charsets.UTF_8), 1, false)
+                        }
+                    } else PlayerRemote.handle(command)
+                }
                     .onFailure { android.util.Log.w("HomeAssistant", "Ignored a Home Assistant command: ${it.message}") }
             })
         }
@@ -168,7 +175,7 @@ internal object HomeAssistantDiscovery {
         val volume = PlayerRemote.volume()
         val info = JSONObject().put("name", name).put("manufacturer", android.os.Build.MANUFACTURER)
             .put("model", android.os.Build.MODEL).put("sw_version", BuildConfig.VERSION_NAME)
-            .put("commands", JSONArray(listOf("play", "pause", "toggle", "stop", "seek", "next", "play_media", "open") +
+            .put("commands", JSONArray(listOf("play", "pause", "toggle", "stop", "seek", "next", "play_media", "open", "browse") +
                 if (volume != null) listOf("volume_set", "volume_up", "volume_down", "mute") else emptyList()))
             .toString()
         if (info != lastInfo) { send(active, "$base/info", info); lastInfo = info }
