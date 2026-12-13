@@ -319,7 +319,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 Core.cfg.update(b)
                 EpisodeAlerts.schedule(ctx, Core.cfg.episodeAlerts)
                 Core.library.invalidate()
-                if (listOf("mqttBroker", "mqttUser", "mqttPassword", "homeAssistantDevice", "homeAssistantUrl", "homeAssistantToken").any(b::has)) {
+                if (listOf("mqttBroker", "mqttUser", "mqttPassword", "mqttAuto", "homeAssistantDevice", "homeAssistantUrl", "homeAssistantToken").any(b::has)) {
                     HomeAssistant.refreshDiscovery()
                 }
                 return json(Core.cfg.publicJson())

@@ -505,6 +505,18 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
 
     private fun titleMeta(type: String, imdbId: String): TitleMeta? = client.meta(type, imdbId)?.let { TitleMeta(it.optString("name").ifBlank { imdbId }, it.str("poster")) }
 
+    /**
+     * The MQTT login a Nemesis Server add-on in Home Assistant hands to paired players on the home network, so
+     * players report to Home Assistant with no setup. Null when the server has none (not an add-on, no Mosquitto,
+     * or reached over the remote-access address).
+     */
+    fun homeAssistantMqtt(): JSONObject? {
+        if (!signedIn) return null
+        connect()
+        return try { org(api.call("GET", "/api/home-assistant/mqtt").json) }
+        catch (e: NemesisException) { if (e.status == 404) null else throw e }
+    }
+
     private fun deviceName(): String = runCatching {
         android.provider.Settings.Global.getString(context.contentResolver, "device_name")
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()

@@ -76,6 +76,7 @@ object Core {
         Thread { loadSilero() }.apply { name = "vad-load"; priority = Thread.MIN_PRIORITY }.start()
         ready = true
         ConfigReplication.start()
+        HomeAssistant.start()
         RemoteSetup.init(data)
         // 3.0.1: every download is (re)synced once by the current engine — audio-based, split-aware
         Thread {
