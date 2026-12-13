@@ -147,7 +147,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             val man = client.manifest(m)
             if (man.has("_error") || EmbeddedStreams.isWrapper(man) || !servesStreams(man, type, sid)) continue
             val list = runCatching {
-                val a = client.getJson("${client.base(m)}/stream/$type/$sid.json", 15_000).optJSONArray("streams") ?: JSONArray()
+                val a = client.sourceJson("${client.base(m)}/stream/$type/$sid.json", 15_000).optJSONArray("streams") ?: JSONArray()
                 (0 until a.length()).mapNotNull { a.optJSONObject(it) }
             }.getOrNull() ?: continue
             answered = true

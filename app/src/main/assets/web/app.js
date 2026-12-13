@@ -3050,7 +3050,7 @@ route(/^\/(sources|setup)$/, async (view) => {
   const setup = view === 'setup';
   const c = await api('/api/config');
   if (location.hash !== `#/${view}`) return;
-  const hasSources = c.streamProviders.length > 0;
+  const hasSources = c.serverSource || c.streamProviders.length > 0;
   const server = await api('/api/server/status').catch(() => ({ configured: false, signedIn: false, addresses: [] }));
   if (location.hash !== `#/${view}`) return;
   const acct = `<div id="server-box">${serverBlock(server)}</div>`;
@@ -3065,6 +3065,8 @@ route(/^\/(sources|setup)$/, async (view) => {
   $('#app').innerHTML = `${pageHeader(heading, { back: setup ? '#/library' : '#/settings' })}<div class="page">${setup ? setupPanel : `
     <div class="section-title">Nemesis Server</div>${acct}<div id="out" style="margin-top:10px"></div>
     <div class="section-title">Stream source: AIOStreams</div>
+    ${c.serverSource ? '<p class="muted">AIOStreams is managed by Nemesis Server. Change it in Home Assistant under Nemesis Server settings. Stream rules still apply on this device.</p>' : ''}
+    <div ${c.serverSource ? 'hidden' : ''}>
     <p class="muted small">Nemesis has no sources of its own. It plays what your AIOStreams instance finds, and applies your stream rules to every result. Any AIOStreams instance works: a public one, for example ElfHosted's, or your own.</p>
     <label class="small muted" for="aio-instance">AIOStreams instance address</label>
     <input id="aio-instance" class="ta" type="url" spellcheck="false" autocapitalize="none" placeholder="for example https://aiostreams.elfhosted.com" value="">
@@ -3076,7 +3078,7 @@ route(/^\/(sources|setup)$/, async (view) => {
     <label class="small muted" for="src">AIOStreams install link</label>
     <input id="src" class="ta" type="url" spellcheck="false" autocapitalize="none" placeholder="https://…/manifest.json" value="${esc((c.streamProviders || [])[0] || '')}">
     <div class="row-actions">${APP ? '' : '<button class="btn grey" id="aio-open">Open setup page</button>'}<button class="btn grey" id="test">Test source</button><button class="btn white" id="save">Save source</button>${hasSources ? '<button class="btn grey" id="clear-src">Remove source</button>' : ''}</div>
-    <div id="stream-output" role="status"></div>
+    <div id="stream-output" role="status"></div></div>
     <div class="section-title">MetaData TMDB</div>
     <p class="muted small">Add a TMDB API key to use TMDB charts, regional streaming catalogs and localized title details.</p>
     <label class="small muted" for="tmdb-key">TMDB API key or read access token</label>

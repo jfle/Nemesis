@@ -20,11 +20,11 @@ class NemesisClient(
 
     /** Unauthenticated call. Returns the parsed JSON body for any 2xx; throws a mapped exception otherwise. */
     fun call(method: String, path: String, query: Map<String, String?> = emptyMap(), body: JsonElement? = null,
-             auth: Boolean = true): Response {
+             auth: Boolean = true, timeoutMs: Int = 15_000): Response {
         var attempt = 0
         while (true) {
             val token = if (auth) validAccessToken() else null
-            val res = send(method, path, query, body, token)
+            val res = send(method, path, query, body, token, timeoutMs)
             if (res.status == 401 && auth && attempt == 0) {
                 val reason = errorReason(res)
                 if (reason in DEAD_REASONS) throw dead(res)
@@ -58,13 +58,13 @@ class NemesisClient(
 
     // ---------------------------------------------------------------- internals
 
-    private fun send(method: String, path: String, query: Map<String, String?>, body: JsonElement?, token: String?): HttpResponse {
+    private fun send(method: String, path: String, query: Map<String, String?>, body: JsonElement?, token: String?, timeoutMs: Int = 15_000): HttpResponse {
         val headers = buildMap {
             put("accept", "application/json")
             if (body != null) put("content-type", "application/json")
             if (token != null) put("authorization", "Bearer $token")
         }
-        return http.execute(HttpRequest(method, joinUrl(baseUrl, path, query), headers, body?.toString()))
+        return http.execute(HttpRequest(method, joinUrl(baseUrl, path, query), headers, body?.toString(), timeoutMs))
     }
 
     private fun validAccessToken(): String {

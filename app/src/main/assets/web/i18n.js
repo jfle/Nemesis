@@ -397,6 +397,7 @@ const EL_TEXT = new Map(Object.entries({
   '2. Paste its install link here': '2. Επικόλληση του συνδέσμου εγκατάστασης εδώ',
   'AIOStreams install link': 'Σύνδεσμος εγκατάστασης AIOStreams',
   'Open ElfHosted AIOStreams': 'Άνοιγμα ElfHosted AIOStreams',
+  'AIOStreams is managed by Nemesis Server. Change it in Home Assistant under Nemesis Server settings. Stream rules still apply on this device.': 'Το AIOStreams ρυθμίζεται κεντρικά στον Nemesis Server μέσω του Home Assistant. Οι κανόνες ροών αυτής της συσκευής εξακολουθούν να ισχύουν.',
   'Test source': 'Δοκιμή πηγής',
   'Save source': 'Αποθήκευση πηγής',
   'Remove source': 'Αφαίρεση πηγής',
