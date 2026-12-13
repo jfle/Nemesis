@@ -10,18 +10,26 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Home Assistant integration: fires "nemesis_playback" events (playing, paused, stopped) so automations can dim
- * the lights or pause the robot vacuum. Control goes the other way through Home Assistant's Android TV integration:
- * media keys and nemesis://play/… links.
+ * the lights or pause the robot vacuum, and reports over MQTT, where Home Assistant's Nemesis integration finds the
+ * player and controls it (play, pause, seek, volume… see [HomeAssistantDiscovery] and [PlayerRemote]).
  */
 object HomeAssistant {
-    private val exec = Executors.newSingleThreadExecutor()
+    private val exec = Executors.newSingleThreadScheduledExecutor()
     private val http = OkHttpClient.Builder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build()
     @Volatile private var last = ""
     private var artworkId = ""
     private var mediaInfo: JSONObject? = null
 
     fun configured() = Core.cfg.homeAssistantUrl != null && Core.cfg.homeAssistantToken != null
-    private fun reporting() = configured() || Core.cfg.mqttBroker != null
+    private fun reporting() = configured() || Core.cfg.mqttBroker != null || Core.cfg.mqttAuto && Core.nemesis.signedIn
+
+    /** Connects to Home Assistant at app start and keeps the link up, so the player can be controlled at any time. */
+    fun start() {
+        exec.scheduleWithFixedDelay({
+            runCatching { if (reporting()) HomeAssistantDiscovery.tick() }
+                .onFailure { android.util.Log.w("HomeAssistant", "MQTT link: ${it.message}") }
+        }, 5, 30, TimeUnit.SECONDS)
+    }
 
     private fun report(event: String, data: JSONObject) {
         if (configured()) runCatching { fire(event, data) }

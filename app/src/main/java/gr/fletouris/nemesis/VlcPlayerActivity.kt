@@ -119,6 +119,9 @@ class VlcPlayerActivity : AppCompatActivity() {
         val episode = if (parsed.isEpisode) U.epCode(parsed.season!!, parsed.episode!!) else ""
         val episodeInfo = if (parsed.isEpisode) Core.library.title(parsed.imdbId)?.episodes?.get("${parsed.season}:${parsed.episode}") else null
         ui = PlayerOverlay(this) { finish() }
+        PlayerRemote.attach(this, { seek(it) }, { onlineKey != null && OnlinePlayback.isEpisode(id) }) {
+            if (onlineKey != null) { save(false); onlinePlayback.next(id, onlineKey, ended = false) }
+        }
         ui.mediaId = id
         ui.source = if (onlineKey == null) "downloaded" else "online"
         ui.playerKind = "vlc"
@@ -593,6 +596,7 @@ class VlcPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        PlayerRemote.detach(this)
         Playing.stopped()
         subSync.close()
         onlinePlayback.close()
