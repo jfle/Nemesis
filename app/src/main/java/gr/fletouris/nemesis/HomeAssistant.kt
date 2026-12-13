@@ -9,9 +9,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Home Assistant integration: fires "nemesis_playback" events (playing, paused, stopped) so automations can dim
- * the lights or pause the robot vacuum, and reports over MQTT, where Home Assistant's Nemesis integration finds the
- * player and controls it (play, pause, seek, volume… see [HomeAssistantDiscovery] and [PlayerRemote]).
+ * Home Assistant integration: optional "nemesis_playback" and "nemesis_activity"
+ * events over the Home Assistant REST API, and the player state that the
+ * Nemesis Server relays to Home Assistant's Nemesis Player integration.
+ *
+ * The server keeps an authenticated WebSocket to this app, so no broker is
+ * involved. See [HomeAssistantDiscovery] and [PlayerRemote].
  */
 object HomeAssistant {
     private val exec = Executors.newSingleThreadScheduledExecutor()
@@ -21,26 +24,23 @@ object HomeAssistant {
     private var mediaInfo: JSONObject? = null
 
     fun configured() = Core.cfg.homeAssistantUrl != null && Core.cfg.homeAssistantToken != null
-    private fun reporting() = configured() || Core.cfg.mqttBroker != null || Core.cfg.mqttAuto && Core.nemesis.signedIn
+    private fun reporting() = configured() || Core.nemesis.signedIn
 
-    /** Connects to Home Assistant at app start and keeps the link up, so the player can be controlled at any time. */
+    /** Starts the connection to the paired Nemesis Server. */
     fun start() {
-        exec.scheduleWithFixedDelay({
-            runCatching { if (reporting()) HomeAssistantDiscovery.tick() }
-                .onFailure { android.util.Log.w("HomeAssistant", "MQTT link: ${it.message}") }
-        }, 5, 30, TimeUnit.SECONDS)
+        NativeControl.start()
     }
 
     private fun report(event: String, data: JSONObject) {
         if (configured()) runCatching { fire(event, data) }
             .onFailure { android.util.Log.w("HomeAssistant", "Could not report $event", it) }
         if (event != "nemesis_media") runCatching { HomeAssistantDiscovery.report(event, data) }
-            .onFailure { android.util.Log.w("HomeAssistant", "MQTT publishing failed", it) }
+            .onFailure { android.util.Log.w("HomeAssistant", "State reporting failed", it) }
     }
 
     fun refreshDiscovery() {
         exec.execute { runCatching { HomeAssistantDiscovery.publish() }
-            .onFailure { android.util.Log.w("HomeAssistant", "MQTT discovery failed", it) } }
+            .onFailure { android.util.Log.w("HomeAssistant", "State reporting failed", it) } }
     }
 
     /**
@@ -78,6 +78,7 @@ object HomeAssistant {
             .put("app_version", BuildConfig.VERSION_NAME)
         exec.execute { report("nemesis_activity", data) }
     }
+
     /** Sends a nemesis_media event: play/pause/stop of another app's media session. See [MediaWatcher]. */
     fun media(data: JSONObject) {
         if (!runCatching { configured() }.getOrDefault(false)) return
@@ -85,10 +86,9 @@ object HomeAssistant {
             .put("app_version", BuildConfig.VERSION_NAME)
         exec.execute { runCatching { fire("nemesis_media", data) }.onFailure { android.util.Log.w("HomeAssistant", "media event failed: ${it.message}") } }
     }
+
     /** Sends one event and returns null on success or the reason it failed. */
     fun fire(event: String, data: JSONObject): String? = post("events/$event", data)
-
-    internal fun setSensor(entity: String, state: JSONObject): Boolean = post("states/$entity", state) == null
 
     private fun post(path: String, data: JSONObject): String? {
         val url = Core.cfg.homeAssistantUrl ?: return "No server address"

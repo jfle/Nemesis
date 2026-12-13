@@ -67,6 +67,7 @@ object Core {
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
         nemesis = NemesisAccount(app, client)
         account = LibraryAccount(nemesis)
+        AiSync.start()
         nemesis.flushSoon()
         java.util.concurrent.Executors.newSingleThreadScheduledExecutor().scheduleWithFixedDelay({
             runCatching { nemesis.refreshSource() }

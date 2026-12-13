@@ -146,7 +146,10 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     val profileName: String? get() = profile?.profileName
 
     @Synchronized private fun saveProfile(p: ServerProfile?) {
-        if (p?.instanceId != profile?.instanceId || p?.profileId != profile?.profileId) Core.cfg.serverSource = null
+        if (p?.instanceId != profile?.instanceId || p?.profileId != profile?.profileId) {
+            Core.cfg.serverSource = null
+            NativeControl.disconnect()
+        }
         profile = p
         kv.write("server", p?.toJson()?.toString())
     }
@@ -439,6 +442,14 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
 
     private fun org(j: kotlinx.serialization.json.JsonElement) = JSONObject(j.toString())
 
+    fun controlRequest(): Pair<OkHttpClient, Request>? {
+        val url = connect().trimEnd('/') + "/api/player/control/" + HomeAssistantDiscovery.id
+        if (!EndpointSelector.isPrivate(url)) return null
+        val http = client.http.newBuilder().followRedirects(false).pingInterval(20, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS).also { CertPins.apply(it, url, pins()) }.build()
+        return http to Request.Builder().url(url).header("Authorization", "Bearer " + api.bearer()).build()
+    }
+
     fun refreshSource() {
         val id = accountId ?: return
         val response = guard { org(api.call("GET", "/api/player/source").json) }
@@ -457,6 +468,21 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     fun sourceResource(resource: String, timeoutMs: Long): JSONObject = guard {
         org(api.call("POST", "/api/player/source", body = buildJsonObject { put("resource", resource) },
             timeoutMs = timeoutMs.toInt()).json)
+    }
+
+    /** The translation providers stored on the server, keys included, for this paired device. */
+    fun aiConfig(): JSONObject? {
+        if (!signedIn) return null
+        connect()
+        return try { org(api.call("GET", "/api/ai/config").json) }
+        catch (e: NemesisException) { if (e.status == 404) null else throw e }
+    }
+
+    /** Stores this device's translation providers on the server so every client uses them. */
+    fun putAiConfig(config: JSONObject) {
+        if (!signedIn) return
+        connect()
+        api.call("PUT", "/api/ai", body = Json.parseToJsonElement(config.toString()) as JsonObject)
     }
 
     fun titleState(type: String, imdbId: String): JSONObject = guard {
@@ -525,18 +551,6 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     }
 
     private fun titleMeta(type: String, imdbId: String): TitleMeta? = client.meta(type, imdbId)?.let { TitleMeta(it.optString("name").ifBlank { imdbId }, it.str("poster")) }
-
-    /**
-     * The MQTT login a Nemesis Server add-on in Home Assistant hands to paired players on the home network, so
-     * players report to Home Assistant with no setup. Null when the server has none (not an add-on, no Mosquitto,
-     * or reached over the remote-access address).
-     */
-    fun homeAssistantMqtt(): JSONObject? {
-        if (!signedIn) return null
-        connect()
-        return try { org(api.call("GET", "/api/home-assistant/mqtt").json) }
-        catch (e: NemesisException) { if (e.status == 404) null else throw e }
-    }
 
     private fun deviceName(): String = runCatching {
         android.provider.Settings.Global.getString(context.contentResolver, "device_name")
