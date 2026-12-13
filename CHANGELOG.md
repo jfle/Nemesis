@@ -2,6 +2,10 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.5.0
+
+Home Assistant controls and browsing now use the paired connection to Nemesis Server 1.6.0 on the home network. The Integrations page shows connection status. Existing optional sensor reporting continues in the background.
+
 ## 6.4.0
 
 Use the shared AIOStreams source from Nemesis Server 1.5.0 when configured. Existing local sources remain available as a fallback. Browse Library, Discover, seasons and episodes from the Home Assistant media player.

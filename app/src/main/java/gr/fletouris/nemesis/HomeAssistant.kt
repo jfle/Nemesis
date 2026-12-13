@@ -21,10 +21,11 @@ object HomeAssistant {
     private var mediaInfo: JSONObject? = null
 
     fun configured() = Core.cfg.homeAssistantUrl != null && Core.cfg.homeAssistantToken != null
-    private fun reporting() = configured() || Core.cfg.mqttBroker != null || Core.cfg.mqttAuto && Core.nemesis.signedIn
+    private fun reporting() = configured() || Core.cfg.mqttBroker != null || Core.nemesis.signedIn
 
     /** Connects to Home Assistant at app start and keeps the link up, so the player can be controlled at any time. */
     fun start() {
+        NativeControl.start()
         exec.scheduleWithFixedDelay({
             runCatching { if (reporting()) HomeAssistantDiscovery.tick() }
                 .onFailure { android.util.Log.w("HomeAssistant", "MQTT link: ${it.message}") }

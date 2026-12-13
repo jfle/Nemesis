@@ -230,6 +230,7 @@ class Config(private val ctx: Context) {
 
     @Synchronized fun publicJson(): JSONObject = toJson().apply {
         put("serverSource", serverSource != null)
+        put("nativeControl", NativeControl.connected)
         remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
         remove("mqttPassword"); put("hasMqttPassword", mqttPassword != null)
         remove("myApps"); remove("myAppsHidden"); remove("appsPinSalt"); remove("appsPinHash")   // only through /api/apps

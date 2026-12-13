@@ -2449,19 +2449,12 @@ function drawSettings() {
   else if (settingsTab === 'integrations') body = [
     group(t('SETTINGS_NAV_INTEGRATIONS'), [sw('episodeAlerts', t('SETTINGS_NEW_EPISODES'), t('SETTINGS_NEW_EPISODES_DESC'), false)]),
     group('Home Assistant', [
+      s.signedIn ? '<div class="r"><span class="grow"><b>' + (s.nativeControl ? 'Connected through Nemesis Server' : 'Waiting for Nemesis Server') + '</b><small>Library, Discover and playback controls use the paired connection.</small></span></div>' : '',
       `<div class="r"><span class="grow"><b>Home Assistant</b><small>Sends play, pause and stop events (event type nemesis_playback) so automations can dim the lights. To control playback from Home Assistant, add the player in Home Assistant when it appears under Discovered (Nemesis integration, installed by the Nemesis Server add-on): play, pause, stop, seek, next episode, volume and play a title.</small></span></div>`,
       `<label class="r setting-select"><span class="grow"><b>Server address</b><small>For example http://192.168.1.10:8123</small></span><input id="ha-url" type="url" autocomplete="off" aria-label="Server address" value="${esc(s.homeAssistantUrl || '')}" placeholder="http://homeassistant.local:8123"></label>`,
       `<label class="r setting-select"><span class="grow"><b>Access token</b><small>A long-lived access token from your Home Assistant profile. Stored on this device only; leave empty to remove.</small></span><input id="ha-token" type="password" autocomplete="off" aria-label="Access token" placeholder="${s.hasHomeAssistantToken ? 'Saved' : 'eyJ…'}"></label>`,
       `<label class="r setting-select"><span class="grow"><b>Device name</b><small>Shown in the events, e.g. Living Room TV</small></span><input id="ha-device" type="text" autocomplete="off" aria-label="Device name" value="${esc(s.homeAssistantDevice || '')}"></label>`,
       s.homeAssistantUrl && s.hasHomeAssistantToken ? `<button class="r setting-action" id="ha-test"><span class="grow"><b>Send a test event</b></span>${ICON.chev}</button>` : '',
-    ]),
-    group('Home Assistant sensor discovery', [
-      sw('mqttAuto', 'Use the Nemesis Server’s broker', 'When this player is paired with the Nemesis Server add-on in Home Assistant and no broker is set below, it reports through Home Assistant’s MQTT broker with no setup, and appears in Home Assistant by itself.', true),
-      `<div class="r"><span class="grow"><b>MQTT broker</b><small>Or set the same broker as Home Assistant’s MQTT integration here. Nemesis Player publishes its playback, foreground app and remote activity, and takes play, pause, seek and volume commands.</small></span></div>`,
-      `<label class="r setting-select"><span class="grow"><b>Broker address</b><small>For example tcp://homeassistant.local:1883 or ssl://host:8883</small></span><input id="mqtt-url" type="url" autocomplete="off" value="${esc(s.mqttBroker || '')}"></label>`,
-      `<label class="r setting-select"><span class="grow"><b>Broker username</b></span><input id="mqtt-user" type="text" autocomplete="off" value="${esc(s.mqttUser || '')}"></label>`,
-      `<label class="r setting-select"><span class="grow"><b>Broker password</b></span><input id="mqtt-password" type="password" autocomplete="new-password" placeholder="${s.hasMqttPassword ? 'Saved' : ''}"></label>`,
-      '<button class="r setting-action" id="mqtt-save"><span class="grow"><b>Save sensor discovery settings</b></span></button>',
     ]),
   ].join('');
   else if (settingsTab === 'apps') body = `<div id="apps-settings" class="apps-settings"><p class="muted">${esc(t('LOADING'))}</p></div>`;
@@ -2567,19 +2560,7 @@ function drawSettings() {
     if (input) input.onchange = async () => { try { Object.assign(s, await api('/api/config', { [key]: input.value.trim() })); toast('Saved'); } catch (e) { toast(e.message); } };
   }
   const haToken = $('#ha-token');
-  if ($('#mqtt-save')) $('#mqtt-save').onclick = async () => {
-    const broker = $('#mqtt-url').value.trim();
-    const password = $('#mqtt-password').value;
-    try {
-      const saved = await api('/api/config', { mqttBroker: broker, mqttUser: $('#mqtt-user').value.trim(),
-        ...(password || !broker ? { mqttPassword: password } : {}) });
-      if (broker && !saved.mqttBroker) { toast('Enter a broker address with a scheme and port.'); return; }
-      Object.assign(s, saved);
-      drawSettings();
-      $('#mqtt-save')?.focus();
-      toast(t('TOAST_SAVED'));
-    } catch (e) { toast(e.message); }
-  };
+
   if (haToken) haToken.onchange = async () => {
     try {
       const saved = await api('/api/config', { homeAssistantToken: haToken.value.trim() });
@@ -2613,7 +2594,7 @@ function drawSettings() {
   document.querySelectorAll('[data-t]').forEach((b) => {
     b.onclick = async () => {
       const k = b.dataset.t;
-      const defaultOn = ['autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'tunneling', 'progressSync', 'autoUpdate', 'mqttAuto'].includes(k);
+      const defaultOn = ['autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'tunneling', 'progressSync', 'autoUpdate'].includes(k);
       const enabled = defaultOn ? LIB.settings[k] === false : !LIB.settings[k];
       try {
         await api('/api/config', { [k]: enabled });

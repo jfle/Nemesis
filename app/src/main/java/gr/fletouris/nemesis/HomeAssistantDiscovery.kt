@@ -45,7 +45,7 @@ internal object HomeAssistantDiscovery {
     private val detailKeys = listOf("id", "imdb_id", "media_type", "title", "episode", "episode_title", "season",
         "episode_number", "position", "duration", "progress", "resolution", "source", "player", "poster")
 
-    fun report(event: String, message: JSONObject) {
+    @Synchronized fun report(event: String, message: JSONObject) {
         when (event) {
             "nemesis_playback" -> {
                 if (message.optString("state") == "test") return
@@ -106,7 +106,21 @@ internal object HomeAssistantDiscovery {
     }.getOrNull()
 
     // ------------------------------------------------------------------ MQTT
+    @Synchronized fun sendNativeState() {
+        if (!NativeControl.connected) return
+        val volume = PlayerRemote.volume()
+        val commands = listOf("play","pause","toggle","stop","seek","next","play_media","open","browse") +
+            if (volume != null) listOf("volume_set","volume_up","volume_down","mute") else emptyList()
+        NativeControl.state(JSONObject().put("event", "state")
+            .put("name", Core.cfg.homeAssistantDevice.ifBlank { android.os.Build.MODEL })
+            .put("commands", JSONArray(commands)).put("volume", volume)
+            .put("playback", state["playback"] ?: "stopped")
+            .put("details", JSONObject(details.toString()).put("app_version", BuildConfig.VERSION_NAME)
+                .put("updated_at", Instant.now().toString()).put("can_next", PlayerRemote.canNext)))
+    }
+
     @Synchronized fun publish() {
+        sendNativeState()
         val cfg = Core.cfg
         if (cfg.mqttBroker == null && cfg.mqttAuto) refreshAuto()
         val target = cfg.mqttBroker?.let { Broker(it, cfg.mqttUser, cfg.mqttPassword) } ?: auto.takeIf { cfg.mqttAuto }

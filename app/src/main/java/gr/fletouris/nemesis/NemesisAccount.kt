@@ -146,7 +146,10 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     val profileName: String? get() = profile?.profileName
 
     @Synchronized private fun saveProfile(p: ServerProfile?) {
-        if (p?.instanceId != profile?.instanceId || p?.profileId != profile?.profileId) Core.cfg.serverSource = null
+        if (p?.instanceId != profile?.instanceId || p?.profileId != profile?.profileId) {
+            Core.cfg.serverSource = null
+            NativeControl.disconnect()
+        }
         profile = p
         kv.write("server", p?.toJson()?.toString())
     }
@@ -438,6 +441,14 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     }
 
     private fun org(j: kotlinx.serialization.json.JsonElement) = JSONObject(j.toString())
+
+    fun controlRequest(): Pair<OkHttpClient, Request>? {
+        val url = connect().trimEnd('/') + "/api/player/control/" + HomeAssistantDiscovery.id
+        if (!EndpointSelector.isPrivate(url)) return null
+        val http = client.http.newBuilder().followRedirects(false).pingInterval(20, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS).also { CertPins.apply(it, url, pins()) }.build()
+        return http to Request.Builder().url(url).header("Authorization", "Bearer " + api.bearer()).build()
+    }
 
     fun refreshSource() {
         val id = accountId ?: return

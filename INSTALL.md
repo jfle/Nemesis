@@ -170,7 +170,7 @@ triggers:
       state: playing
 ```
 
-**MQTT discovery (optional):** configure the same MQTT broker in Home Assistant and in **Settings › Integrations**, and enable discovery in Home Assistant. Nemesis then registers as a device with the sensors above and the poster image entity.
+**Home Assistant controls:** Pair with Nemesis Server 1.6 or newer on the home network. Settings › Integrations shows the connection status. The media player uses the paired connection for browsing and control. Optional MQTT sensors and artwork are configured automatically when the server supplies a broker.
 
 **Control from Home Assistant:** Play, Pause and Stop work through the Android TV integration. To start a specific title, open `nemesis://play/movie/<imdb-id>` or `nemesis://play/series/<imdb-id>:<season>:<episode>` on the device.
 
