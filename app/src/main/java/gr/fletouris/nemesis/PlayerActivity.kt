@@ -362,6 +362,15 @@ class PlayerActivity : AppCompatActivity() {
         ui.isPaused = { player?.playWhenReady != true }
         ui.source = if (local != null) "downloaded" else "online"
         ui.playerKind = "media3"
+        ui.subtitles = {
+            when (subChoice) {
+                null -> "No track selected"
+                "off" -> "Off"
+                "builtin" -> "Embedded"
+                else -> (if (subChoice == "addon") "Online" else "Local") +
+                    (if (cues.isEmpty()) " (no cues)" else " ($subOffset ms)")
+            }
+        }
         ui.progressProvider = { player?.let { it.currentPosition to it.duration } ?: (-1L to -1L) }
         ui.resolutionProvider = { player?.videoSize?.height ?: 0 }
         nextIcon.visibility = if (nextId != null || candidate != null && OnlinePlayback.isEpisode(id)) View.VISIBLE else View.GONE
@@ -517,6 +526,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    NativeControl.lastError = error.errorCodeName
                     Core.diagnostics.error("Media3 playback", error, error.errorCode)
                     if (candidate == null) {
                         if (PlaybackLauncher.fallback(this@PlayerActivity, "media3", id, null, pl.currentPosition)) return

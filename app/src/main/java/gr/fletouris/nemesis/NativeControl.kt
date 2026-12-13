@@ -16,7 +16,33 @@ internal object NativeControl {
         private set
     private var retry = 2L
 
+    @Volatile var lastError = ""
+    @Volatile private var diagnosticsAt = 0L
+    @Volatile private var freeMb = 0L
+    @Volatile private var ack = ""
+    private val tasks = Executors.newSingleThreadScheduledExecutor()
+
+    fun telemetry(): JSONObject {
+        val u = Updater.status()
+        return Core.history.health().put("freeMb", freeMb).put("diagnosticsAt", diagnosticsAt)
+            .put("ack", ack).put("update", u.getString("state")).put("progress", u.getInt("progress"))
+            .put("latest", u.optString("latest", "")).put("attempt", u.optInt("attempt"))
+            .put("error", when {
+                u.getString("state") == "error" -> u.optString("error", "Update failed")
+                Core.history.refreshFailed -> "Library refresh failed"
+                else -> lastError
+            })
+    }
+
+    private fun diagnose() {
+        freeMb = Core.app.filesDir.usableSpace / 1048576
+        diagnosticsAt = System.currentTimeMillis()
+    }
+
     fun start() {
+        tasks.scheduleWithFixedDelay({
+            runCatching { diagnose(); Core.history.schedule(); Updater.maintain() }
+        }, 5, 60, TimeUnit.SECONDS)
         worker.scheduleWithFixedDelay({
             runCatching {
                 if (connected) HomeAssistantDiscovery.sendNativeState()
@@ -60,7 +86,23 @@ internal object NativeControl {
                     if (webSocket !== socket || owner != Core.nemesis.accountId || text.length > 4096) return
                     runCatching {
                         val input = JSONObject(text)
-                        if (input.optString("command") == "browse") {
+                        if (input.optString("command") == "operations") {
+                            if (webSocket !== socket) return
+                            ack = input.optString("request").take(40)
+                            HomeAssistantDiscovery.sendNativeState()
+                            tasks.execute {
+                                if (webSocket !== socket) return@execute
+                                runCatching {
+                                    when (input.optString("action")) {
+                                        "diagnose" -> diagnose()
+                                        "sync" -> Core.history.schedule(true)
+                                        "check" -> Updater.check(true)
+                                        "update" -> Updater.request()
+                                    }
+                                }.onFailure { lastError = "Remote operation failed" }
+                                HomeAssistantDiscovery.sendNativeState()
+                            }
+                        } else if (input.optString("command") == "browse") {
                             HomeAssistantBrowse.request(input) { reply ->
                                 if (webSocket === socket) webSocket.send(JSONObject(reply).put("event","browse").toString())
                             }

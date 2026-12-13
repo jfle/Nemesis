@@ -125,6 +125,11 @@ class VlcPlayerActivity : AppCompatActivity() {
         ui.mediaId = id
         ui.source = if (onlineKey == null) "downloaded" else "online"
         ui.playerKind = "vlc"
+        ui.subtitles = {
+            val track = runCatching { player?.spuTrack }.getOrNull()
+            if (track == null || track < 0) "Off"
+            else (selectedAddonLanguage ?: "Track $track") + " ($subDelayMs ms)"
+        }
         ui.progressProvider = { lastPosition to duration }
         ui.resolutionProvider = { runCatching { player?.currentVideoTrack?.height ?: 0 }.getOrDefault(0) }
         ui.setTitles(title.ifBlank { tr("Online playback", "Online αναπαραγωγή") }, listOf(episode, episodeInfo?.title.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))

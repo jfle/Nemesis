@@ -1431,13 +1431,15 @@ route(/^\/categories$/, async () => {
 let forceLibraryRefresh = false;
 let LIBF = { type: 'all', category: 'all', filter: 'all', sort: 'recent' }; let SLIB = null;
 let LIB_CATS = [];
-const LIB_FILTERS = [['all', 'All'], ['unwatched', 'Unwatched'], ['progress', 'In progress'], ['downloaded', 'Downloaded']];
+const LIB_FILTERS = [['all', 'Remaining'], ['watched', 'Watched'], ['unwatched', 'Unwatched'], ['progress', 'In progress'], ['downloaded', 'Downloaded']];
 const LIB_TYPES = [['all', 'All'], ['movie', 'Movies'], ['series', 'Series']];
 function libMatch(m, filter = LIBF.filter) {
   if (LIBF.type !== 'all' && m.type !== LIBF.type) return false;
   if (LIBF.category !== 'all' && !(m.categories || []).includes(LIBF.category)) return false;
+  if (filter === 'watched') return m.status === 'watched';
+  if (m.status === 'watched') return false;
   switch (filter) {
-    case 'unwatched': return m.type === 'series' ? m.unwatched > 0 : m.status !== 'watched';
+    case 'unwatched': return m.status === 'new';
     case 'progress': return m.status === 'progress' || (m.type === 'series' && m.watched > 0 && m.unwatched > 0);
     case 'downloaded': return m.type === 'series' ? m.downloaded > 0 : m.download && m.download.state === 'downloaded';
     default: return true;
@@ -1464,7 +1466,7 @@ function drawLibrary() {
   const restore = navigation.remember(box);
   const items = SLIB.items;
   const cont = items.filter((m) => !m.dismissed && libMatch(m, 'all')).filter((m) => (m.type === 'movie' && m.status === 'progress') || (m.type === 'series' && m.next && m.watched > 0)).slice(0, 15);
-  const saved = items.filter((item) => item.inLibrary !== false);
+  const saved = items.filter((item) => item.inLibrary !== false || item.status === 'watched');
   const list = libSorted(saved);
   const limit = Math.max(42, box.querySelectorAll('[data-lib]').length, (history.state?.focus?.index || 0) + 10);
   const counts = Object.fromEntries(LIB_FILTERS.map(([k]) => [k, saved.filter((m) => libMatch(m, k)).length]));
@@ -1474,7 +1476,7 @@ function drawLibrary() {
     ${filterSelect('libsort', 'Sort by', [['recent', 'Recent'], ['last-watched', 'Last watched'], ['az', 'A-Z'], ['za', 'Z-A'],
       ['most-watched', 'Most watched'], ['watched', 'Watched first'], ['not-watched', 'Unwatched first']], LIBF.sort)}
     </div>${cont.length && LIBF.filter === 'all' ? shelf(t('CONTINUE_WATCHING'), cont.map((m) => contCard({ ...m, next: m.next?.id, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join(''), 'h2') : ''}
-    <div class="lib-heading"><h2>Saved titles</h2><span>${list.length} ${list.length === 1 ? "title" : "titles"}</span></div>
+    <div class="lib-heading"><h2>${LIBF.filter === 'watched' ? 'Watched' : 'Remaining titles'}</h2><span>${list.length} ${list.length === 1 ? "title" : "titles"}</span></div>
     <div class="chips" aria-label="Library filters">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${LIBF.filter === k}">${l}<span>${counts[k]}</span></button>`).join('')}
     </div>
     ${list.length ? `<div class="lgrid">${list.slice(0, limit).map(libCard).join('')}</div>` : `<div class="empty"><h2>${items.length ? 'No matching titles' : 'Your library is empty'}</h2><p class="muted">${items.length ? 'Choose a different filter to see more titles.' : 'Add titles to your library, then refresh here.'}</p></div>`}`;
@@ -3170,7 +3172,7 @@ async function installUpdate(button) {
 if (APP) setTimeout(async () => {
   try {
     const u = await api('/api/update');
-    if (u.auto && u.available && sessionStorage.getItem('update-offered') !== u.latest) {
+    if (u.auto && u.available && u.state === "permission" && sessionStorage.getItem('update-offered') !== u.latest) {
       sessionStorage.setItem('update-offered', u.latest);
       if (actionSheet.hidden) updateSheet(u);
     }

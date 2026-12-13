@@ -373,7 +373,12 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             .put("poster", item.str("poster") ?: JSONObject.NULL).put("lastWatched", history.lastWatched(item))
             .put("added", item.str("_ctime") ?: "").put("inLibrary", !item.optBoolean("removed"))
             .put("dismissed", history.isDismissed(id)).put("timesWatched", state?.optInt("timesWatched") ?: 0)
-            .put("status", status?.optString("status") ?: if (type == "series" && history.lastWatched(item) > 0) "progress" else "new")
+            .put("status", status?.optString("status") ?: when {
+                type != "series" -> "new"
+                state?.optBoolean("seriesComplete") == true -> "watched"
+                history.lastWatched(item) > 0 -> "progress"
+                else -> "new"
+            })
             .put("pct", status?.optInt("pct") ?: 0).put("download", stateFor(id))
     }
 
@@ -389,8 +394,12 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     // A live event needs the new history, not every series' episode list.
     private val libraryLock = Any()
     fun refreshHistory() {
-        val account = Core.account.accountId ?: return
         history?.all(force = true)
+        invalidateHistory()
+    }
+
+    fun invalidateHistory() {
+        val account = Core.account.accountId ?: return
         synchronized(libraryLock) {
             client.invalidate("account-library:${OnlinePlayback.sourceKey(account)}")
         }
@@ -403,7 +412,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         return client.cached(key, 120_000) {
         val h = history ?: return@cached JSONArray()
         val synced = h.all(force = force)
-        if (h.refreshFailed) {
+        if (h.refreshFailed && synced.isEmpty()) {
             client.invalidate(key)
             throw ApiError(503, "Unable to sync your library. Check the server connection and retry.")
         }
@@ -427,10 +436,10 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                         val watched = eps.count { it.optBoolean("watched") }
                         val dlCount = eps.count { it.getJSONObject("download").getString("state") == "downloaded" }
                         val next = (t.opt("upNext") as? String)?.let { n -> eps.firstOrNull { it.getString("id") == n } }
-                            ?: if (watched == 0) eps.firstOrNull() else null
-                        val unwatchedAfter = if (next == null) 0 else eps.drop(eps.indexOf(next)).count { !it.optBoolean("watched") }
+                            ?: eps.firstOrNull { !it.optBoolean("watched") }
+                        val unwatchedAfter = eps.size - watched
                         card.put("total", eps.size).put("watched", watched).put("unwatched", unwatchedAfter).put("downloaded", dlCount)
-                            .put("status", when { watched == 0 -> "new"; next == null -> "watched"; else -> "progress" })
+                            .put("status", when { watched == 0 -> "new"; watched == eps.size -> "watched"; else -> "progress" })
                         next?.let { n ->
                             val p = U.parseId(n.getString("id"))
                             card.put("next", JSONObject().put("id", n.getString("id")).put("code", U.epCode(p.season!!, p.episode!!))

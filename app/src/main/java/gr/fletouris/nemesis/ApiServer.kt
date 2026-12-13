@@ -337,7 +337,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/server/pair/start" -> return json(Core.nemesis.startPairing())
             "/api/server/pair/status" -> {
                 val result = Core.nemesis.pollPairing()
-                if (result.optString("state") == "approved") { Core.history.clear(); Thread { runCatching { Core.history.all(force = true) } }.start() }
+                if (result.optString("state") == "approved") { Core.history.clear(); Core.history.schedule(force = true) }
                 return json(result)
             }
             "/api/server/rate", "/api/server/favorite", "/api/server/watchlist" -> {

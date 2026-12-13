@@ -16,7 +16,37 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
               dataDir: File, private val progress: () -> Progress) {
     private val file = File(dataDir, "history.json")
     @Volatile private var items: Map<String, JSONObject> = load()
-    @Volatile private var fetchedAt = 0L
+    @Volatile private var fetchedAt = file.lastModified()
+    private val scheduled = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile var onRefresh: (() -> Unit)? = null
+    @Volatile private var syncing = false
+
+    fun health() = JSONObject().put("items", items.size).put("lastSync", fetchedAt)
+        .put("sync", when {
+            syncing -> "Syncing"
+            refreshFailed -> "Offline cache"
+            fetchedAt == 0L -> "Initial sync"
+            System.currentTimeMillis() - fetchedAt > 360_000 -> "Delayed"
+            else -> "Current"
+        })
+
+    fun schedule(force: Boolean = false) {
+        if (account.accountId == null || (!force && !due()) || !scheduled.compareAndSet(false, true)) return
+        Thread {
+            try {
+                val before = fetchedAt
+                all(force, background = true)
+                if (before != fetchedAt) {
+                    Core.browse.invalidateHistory()
+                    onRefresh?.invoke()
+                }
+            } finally { scheduled.set(false) }
+        }.apply { name = "library-refresh"; priority = Thread.MIN_PRIORITY; start() }
+    }
+
+    private fun due() = System.currentTimeMillis().let {
+        it - fetchedAt !in 0..300_000L && it - attemptedAt !in 0..30_000L
+    }
     @Volatile private var attemptedAt = 0L
 
     @Volatile private var preview: Map<String, JSONObject> = emptyMap()
@@ -32,11 +62,15 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
     }
 
     /** Library items keyed by imdb id; refreshed from the account at most every 5 minutes. */
-    fun all(force: Boolean = false): Map<String, JSONObject> {
+    fun all(force: Boolean = false, background: Boolean = false): Map<String, JSONObject> {
         val key = account.accountId ?: return emptyMap()
-        fun due(now: Long) = force || (now - fetchedAt > 300_000 && now - attemptedAt > 15_000)
-        if (due(System.currentTimeMillis())) synchronized(this) {
-            if (due(System.currentTimeMillis())) {
+        if (!force && !background && (items.isNotEmpty() || fetchedAt > 0)) {
+            schedule()
+            return items
+        }
+        if (force || due()) synchronized(this) {
+            if (force || due()) {
+                syncing = true
                 attemptedAt = System.currentTimeMillis()
                 runCatching {
                     val a = if (items.isEmpty()) account.libraryItems { rows ->
@@ -50,6 +84,7 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
                         U.writeAtomic(file, JSONArray(items.values).toString())
                     }
                 }.onFailure { refreshFailed = true }
+                syncing = false
             }
         }
         return items
@@ -219,7 +254,7 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
     fun refreshSoon() {
         if (account.accountId == null || !cfg.progressSync) return
         if (System.currentTimeMillis() - fetchedAt < 60_000) return
-        Thread { runCatching { all(force = true) } }.start()
+        schedule(force = true)
     }
 
     fun snapshot(): Map<String, JSONObject> = items

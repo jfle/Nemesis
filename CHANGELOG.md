@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.7.0
+
+- Library opens from local history during background sync. Watched separates completed movies and series from Remaining.
+- Player reporting includes subtitle selection, sync and update health. Active and paused playback renew their state every 15 seconds.
+- Signed updates retry failed transfers, verify the release digest and signer, and check the installed build after restart. Android confirmation still applies.
+
 ## 6.5.0
 
 Home Assistant controls and browsing now use the paired connection to Nemesis Server 1.6.0 on the home network. The Integrations page shows connection status. Existing optional sensor reporting continues in the background.

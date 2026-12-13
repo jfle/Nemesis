@@ -191,6 +191,11 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         showFullscreen()
         foreground = true
+        Updater.foreground = true
+        Core.history.onRefresh = {
+            runOnUiThread { if (foreground) web.evaluateJavascript("window.serverChanged && window.serverChanged()", null) }
+        }
+        Core.history.schedule()
         Core.startServer()
         Core.cfg.refreshDir(); Core.library.invalidate()
         web.evaluateJavascript("window.appResume && window.appResume()", null)
@@ -217,6 +222,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         foreground = false
+        Updater.foreground = false
+        Core.history.onRefresh = null
         Core.nemesis.stopLive()
         // 4.1: hidden apps lock again as soon as Nemesis Player leaves the screen (including after opening one of them)
         MyApps.lockAll()

@@ -375,6 +375,7 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
     /** "downloaded" or "online". */
     var source = ""
     var playerKind = ""
+    var subtitles: () -> String = { "Unknown" }
     /** Current position and duration in ms, read when an event is sent. */
     var progressProvider: (() -> Pair<Long, Long>)? = null
     /** Video height in pixels (1080, 2160…), 0 when unknown. */
@@ -394,7 +395,7 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
                 .put("media_type", if (p.isEpisode) "episode" else "movie")
                 .put("title", title.text.toString()).put("episode", line)
                 .put("episode_title", line.substringAfter(" · ", "").trim())
-                .put("source", source).put("player", playerKind)
+                .put("source", source).put("player", playerKind).put("subtitles", subtitles())
             if (p.isEpisode) data.put("season", p.season).put("episode_number", p.episode)
             if (pos >= 0) data.put("position", pos / 1000)
             if (dur > 0) data.put("duration", dur / 1000).put("progress", (pos.coerceAtLeast(0) * 1000 / dur) / 10.0)
@@ -406,9 +407,9 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
 
     private fun currentState() = if (buffering) "buffering" else if (reportedPlaying) "playing" else "paused"
 
-    /** Called about every 15 s: a heartbeat once a minute while playing, so Home Assistant sees the position move. */
+    /** Called about every 15 s: refresh active sessions including pause, so Home Assistant sees the position move. */
     private fun heartbeat() {
-        if (started && (reportedPlaying || buffering) && SystemClock.elapsedRealtime() - lastHeartbeat >= 60_000) report(currentState(), force = true)
+        if (started && SystemClock.elapsedRealtime() - lastHeartbeat >= 15_000) report(currentState(), force = true)
     }
 
     fun setPlaying(button: ImageButton, playing: Boolean) {

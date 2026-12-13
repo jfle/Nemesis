@@ -92,9 +92,12 @@ object LibraryItemTranslation {
         val offset = if (latestDone || dismissed) 0L else ((latest?.num("playheadSeconds") ?: 0.0) * 1000).toLong()
         val duration = ((latest?.num("durationSeconds") ?: 0.0) * 1000).toLong()
         val movieWatched = !series && watchedTargets.any { ep(it) == null }
+        var complete = false
         val watchedField = if (series) {
             val ids = videoIds(imdb)
             val set = watchedTargets.mapNotNull { t -> ep(t)?.let { "$imdb:${it.first}:${it.second}" } }.toSet()
+            val regular = ids.orEmpty().filter { (WatchedField.parseEpisode(it)?.season ?: 0) > 0 }
+            complete = regular.isNotEmpty() && regular.all { it in set }
             if (set.isEmpty() || ids == null) null else WatchedField.encode(set, ids)
         } else null
         val timeWatched = (watchedTargets.sumOf { it.num("durationSeconds") ?: 0.0 } * 1000).toLong()
@@ -112,6 +115,7 @@ object LibraryItemTranslation {
                 put("video_id", if (series) latest?.let { ep(it) }?.let { "$imdb:${it.first}:${it.second}" } ?: "" else "")
                 if (series) latest?.let { ep(it) }?.let { put("season", it.first); put("episode", it.second) }
                     ?: run { put("season", 0); put("episode", 0) }
+                if (series) put("seriesComplete", complete)
                 if (watchedField != null) put("watched", watchedField) else put("watched", JsonNull)
                 put("noNotif", itemState?.bool("noNotif") ?: false)
             }

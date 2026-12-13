@@ -40,6 +40,11 @@ class TranslationTest {
         )
         val r = LibraryItemTranslation.translate(items, history, emptyList(), { if (it == "tt2") eps else null })
         val show = r.items.single()
+        assertEquals(false, st(show).bool("seriesComplete"))
+        fun complete(ids: List<String>) = st(LibraryItemTranslation.translate(items, history, emptyList(), { ids }).items.single()).bool("seriesComplete")
+        assertTrue(complete(listOf("tt2:0:1", "tt2:1:1", "tt2:2:1")))
+        assertEquals(false, complete(emptyList()))
+        assertEquals(false, complete(listOf("tt2:1:1", "tt2:1:2", "tt2:2:1")))
         assertEquals(setOf("tt2:1:1", "tt2:2:1"), WatchedField.decode(st(show).str("watched")!!, eps))
         assertEquals("tt2:2:1", st(show).str("video_id")); assertEquals(2, st(show).int("timesWatched"))
         assertEquals(0L, st(show).long("timeOffset")) // the latest episode was finished

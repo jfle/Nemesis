@@ -29,6 +29,7 @@ internal class Diagnostics(dir: File) {
     }
 
     fun error(event: String, cause: Throwable? = null, code: Int? = null) {
+        NativeControl.lastError = event.take(80) + (code?.let { " ($it)" } ?: "")
         val entry = JSONObject().put("date", System.currentTimeMillis()).put("event", event)
             .put("version", BuildConfig.VERSION_NAME)
         if (code != null) entry.put("code", code)

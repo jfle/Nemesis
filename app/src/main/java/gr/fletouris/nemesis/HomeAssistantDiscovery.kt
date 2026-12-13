@@ -24,12 +24,14 @@ internal object HomeAssistantDiscovery {
 
     /** Fields of a playback event that Home Assistant shows as sensors and on the media player. */
     private val detailKeys = listOf("id", "imdb_id", "media_type", "title", "episode", "episode_title", "season",
-        "episode_number", "position", "duration", "progress", "resolution", "source", "player", "poster")
+        "episode_number", "position", "duration", "progress", "resolution", "source", "player", "poster", "subtitles")
 
+    private var playbackAt = 0L
     @Synchronized fun report(event: String, message: JSONObject) {
         when (event) {
             "nemesis_playback" -> {
                 if (message.optString("state") == "test") return
+                playbackAt = android.os.SystemClock.elapsedRealtime()
                 state["playback"] = message.optString("state")
                 val stopped = state["playback"] == "stopped"
                 state["title"] = if (stopped) "Idle" else message.optString("title").ifBlank { "Idle" }
@@ -53,6 +55,12 @@ internal object HomeAssistantDiscovery {
     /** Reports the current state to Nemesis Server, which Home Assistant reads over its local socket. */
     @Synchronized fun sendNativeState() {
         if (!NativeControl.connected) return
+        if (state["playback"] != "stopped" && android.os.SystemClock.elapsedRealtime() - playbackAt > 60_000) {
+            state["playback"] = "stopped"
+            state["title"] = "Idle"
+            state["poster"] = ""
+            details = JSONObject()
+        }
         val volume = PlayerRemote.volume()
         val commands = listOf("play", "pause", "toggle", "stop", "seek", "next", "play_media", "open", "browse") +
             if (volume != null) listOf("volume_set", "volume_up", "volume_down", "mute") else emptyList()
@@ -68,7 +76,7 @@ internal object HomeAssistantDiscovery {
             .put("name", Core.cfg.homeAssistantDevice.ifBlank { "Nemesis Player · ${android.os.Build.MODEL}" })
             .put("commands", JSONArray(commands)).put("volume", volume)
             .put("playback", state["playback"] ?: "stopped")
-            .put("details", body))
+            .put("operations", NativeControl.telemetry()).put("details", body))
     }
 
     @Synchronized fun publish() = sendNativeState()
