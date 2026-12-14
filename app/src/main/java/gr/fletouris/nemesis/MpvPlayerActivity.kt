@@ -333,13 +333,12 @@ class MpvPlayerActivity : AppCompatActivity() {
         if (Core.cfg.passthrough) m.setOptionString("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
         m.setOptionString("keep-open", "yes")
         m.setOptionString("cache", "yes")
-        // Low-memory TV boxes (2 GB, swapping): a smaller cache leaves room for the system.
-        val lowEnd = (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).let { am ->
-            val info = android.app.ActivityManager.MemoryInfo().also(am::getMemoryInfo)
-            am.isLowRamDevice || info.totalMem < 3_500_000_000L
-        }
+        // Low-memory TV boxes (Mi Box S 2nd gen, 2 GB): a smaller cache leaves room for the decoder, and late
+        // frames are dropped at the output instead of stalling the whole pipeline.
+        val lowEnd = DeviceProbe.lowMemory(this)
         m.setOptionString("demuxer-max-bytes", if (lowEnd) "32MiB" else "64MiB")
-        m.setOptionString("demuxer-max-back-bytes", if (lowEnd) "16MiB" else "32MiB")
+        m.setOptionString("demuxer-max-back-bytes", if (lowEnd) "8MiB" else "32MiB")
+        if (lowEnd) m.setOptionString("framedrop", "vo")
         m.setOptionString("alang", AudioLanguages.allowed(Core.cfg.audioLanguage).joinToString(","))
         m.setOptionString("slang", Core.cfg.subtitleLangs.joinToString(","))
         m.setOptionString("sub-auto", "no")

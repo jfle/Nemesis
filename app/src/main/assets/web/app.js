@@ -2743,7 +2743,7 @@ function diagnosticDuration(ms) {
 route(/^\/ai\/history$/, async () => {
   const runs = await api('/api/ai/history');
   if (location.hash !== '#/ai/history') return;
-  const providers = [['local', 'Local'], ['cloud', 'Cloud']];
+  const providers = [['cloud', 'AtlasMedia Server']];
   const totals = providers.map(([key, label]) => {
     const active = runs.filter(run => run[key].attempts > 0);
     const cues = active.reduce((sum, run) => sum + run[key].cues, 0);
@@ -2761,7 +2761,7 @@ route(/^\/ai\/history$/, async () => {
   }).join('');
   $('#app').innerHTML = `${pageHeader('Translation history', { back: '#/ai' })}<div class="page">
     ${runs.length ? `<h2 class="section-title">Provider totals</h2><div class="set">${totals}</div>
-      <p class="muted small">Totals cover up to 100 recent runs. A run can use both providers. Request times add together parallel attempts.</p>
+      <p class="muted small">Totals cover up to 100 recent runs. Request time is the round trip to AtlasMedia Server.</p>
       <h2 class="section-title">Recent runs</h2><div class="set">${recent}</div>`
     : '<p class="muted">New subtitle translations will appear here after they finish.</p>'}
   </div>`;
@@ -2800,90 +2800,35 @@ route(/^\/sync-log$/, async () => {
 });
 
 route(/^\/ai$/, async () => {
-  let c = await api('/api/ai/config');
+  const c = await api('/api/ai/config');
   if (location.hash !== '#/ai') return;
-  let list = c.providers.map((p) => ({ ...p }));
-  const MAXP = 10;
-  const groups = [['API key', ['openai', 'gemini', 'xai', 'openrouter', 'deepseek', 'mistral', 'groq', 'together', 'cerebras', 'fireworks']], ['Own server', ['custom']], ['Experimental', ['anthropic']]];
-  const kindOf = (id) => c.kinds.find((k) => k.id === id);
-  const modes = [['fallback', 'Automatic', 'Translate when no usable subtitle in your language is available.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this tablet.']];
-  let mode = c.mode;
-  let localEnabled = c.localEnabled === true;
-  const draw = () => {
-  const restore = navigation.remember($('#app'));
-    $('#app').innerHTML = `${pageHeader('AI subtitles', { back: '#/settings' })}<div class="page">
-      <div class="set"><a class="r" href="#/ai/history"><span class="grow"><b>Translation history</b><small>Local and cloud timings and recent runs.</small></span>${ICON.chev}</a></div>
-      <div class="section-title">When to translate</div>
-      <div class="set">${modes.map(([k, t, d]) => `<button class="r" data-mode="${k}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${mode === k ? 'on' : ''}"></span></button>`).join('')}</div>
-      <div class="section-title">Local model</div>
-      <div class="set"><button class="r setting-action" id="local-enabled" aria-pressed="${localEnabled}"><span class="grow"><b>Use a local model</b><small>${localEnabled ? 'On: it is tried first, before the AI providers below.' : 'Off: only the AI providers below are used.'}</small></span><span class="switch ${localEnabled ? 'on' : ''}"></span></button></div>
-      <div id="local-fields" ${localEnabled ? '' : 'hidden'}>
-      <label class="small muted" for="lurl">Server address, for example http://192.168.1.10:1234/v1</label>
-      <input id="lurl" class="ta" type="text" autocapitalize="none" value="${esc(c.localUrl)}" placeholder="http://192.168.1.10:1234/v1">
-      <label class="small muted" for="lmodel" style="display:block;margin-top:10px">Model name</label>
-      <input id="lmodel" class="ta" type="text" autocapitalize="none" value="${esc(c.localModel)}">
-      <div class="row-actions"><button class="btn grey" id="ltest">Test local model</button></div>
-      </div>
-      <div class="section-title">Providers, in order (max ${MAXP})</div>
-      <div class="set">${localEnabled ? `<div class="r slot local-slot"><span class="grow"><b>Local model · always first</b><small>${esc($('#lmodel')?.value || c.localModel || 'local model')} · ${esc($('#lurl')?.value || c.localUrl || 'no address yet')}</small></span></div>` : ''}${Array.from({ length: MAXP }, (_, i) => { const p = list[i]; return p ? `<div class="r slot" data-i="${i}"><span class="grow"><b>${i + 1}. ${esc(p.label)}${p.enabled ? '' : ' (off)'}</b><small>${p.hasKey ? `key …${esc(p.keyTail)}` : p.kind === 'custom' ? 'no key' : '⚠ no key'} · ${esc(p.model || p.defaultModel || 'automatic model')}</small></span>
-          <button class="btn grey" aria-label="Move ${esc(p.label)} up" data-a="up" data-i="${i}">▲</button><button class="btn grey" aria-label="Move ${esc(p.label)} down" data-a="down" data-i="${i}">▼</button><button class="btn grey" data-a="test" data-i="${i}">Test</button><button class="btn grey" aria-label="Remove ${esc(p.label)}" data-a="del" data-i="${i}">✕</button></div>` : `<div class="r slot empty"><span class="grow muted">${i + 1}. — empty —</span></div>`; }).join('')}</div>
-      <div class="section-title">Add a provider</div>
-      <select id="nkind" class="ta">${groups.map(([g, ids]) => `<optgroup label="${g}">${ids.filter(kindOf).map((id) => `<option value="${id}">${esc(kindOf(id).label)}</option>`).join('')}</optgroup>`).join('')}</select>
-      <input id="nkey" class="ta" type="password" autocapitalize="none" autocomplete="off" placeholder="API key" style="margin-top:8px">
-      <input id="nmodel" class="ta" type="text" autocapitalize="none" placeholder="Model (optional)" style="margin-top:8px">
-      <input id="nurl" class="ta" type="text" autocapitalize="none" placeholder="Server address (optional)" style="margin-top:8px">
-      <div class="muted small" id="nhint" style="margin-top:6px"></div>
-      <div class="row-actions"><button class="btn grey" id="ntest">Test</button><button class="btn blue" id="nadd">Add to list</button></div>
-      <div id="out" class="muted small" role="status" style="margin-top:12px"></div>
-      <div class="row-actions" style="margin-top:18px"><button class="btn white" id="save">Save</button></div>
-    </div>`;
-    restore();
-    bind();
-  };
-  const out = (html) => { $('#out').innerHTML = html; };
-  const payload = () => ({ mode, localEnabled, localUrl: $('#lurl').value, localModel: $('#lmodel').value,
-    providers: list.map((p) => ({ id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, enabled: p.enabled, ...(p.newKey ? { key: p.newKey } : {}) })) });
-  const keep = () => { const v = { u: $('#lurl').value, m: $('#lmodel').value }; return v; };
-  const bind = () => {
-    $('#local-enabled').onclick = () => { const v = keep(); localEnabled = !localEnabled; draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; $('#local-enabled').focus(); };
-    const hint = () => { const k = kindOf($('#nkind').value); $('#nhint').innerHTML = k.id === 'anthropic' ? 'Experimental. Needs a paid API key — a Claude subscription cannot be used here. Get a key at console.anthropic.com' : k.keyUrl ? `Get a key at ${esc(new URL(k.keyUrl).host)}` : 'For an OpenAI-compatible server you run (leave the key empty if it needs none)'; $('#nmodel').placeholder = k.model ? `Model (default ${k.model})` : 'Model (optional — automatic)'; $('#nurl').placeholder = `Server address (default ${k.baseUrl})`; };
-    $('#nkind').onchange = hint; hint();
-    document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { const v = keep(); mode = b.dataset.mode; draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; }; });
-    document.querySelectorAll('[data-a]').forEach((b) => {
-      b.onclick = async () => {
-        const i = +b.dataset.i; const v = keep();
-        if (b.dataset.a === 'test') {
-          const p = list[i]; out('Testing…');
-          try { const r = await api('/api/ai/test', { id: p.id, kind: p.kind, model: p.model, baseUrl: p.baseUrl, ...(p.newKey ? { key: p.newKey } : {}) }); out(r.ok ? `✓ ${esc(p.label)} works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
-          return;
-        }
-        if (b.dataset.a === 'up' && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
-        if (b.dataset.a === 'down' && i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]];
-        if (b.dataset.a === 'del') list.splice(i, 1);
-        draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m;
-      };
-    });
-    $('#ltest').onclick = async () => {
-      out('Testing…');
-      try { const r = await api('/api/ai/test', { local: true, baseUrl: $('#lurl').value.trim(), model: $('#lmodel').value.trim() }); out(r.ok ? `✓ Local model works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
+  const modes = [['fallback', 'Automatic', 'Translate when no usable subtitle in your language is available.'], ['manual', 'Only when I ask', 'Use the "Generate AI subtitles" button on a download.'], ['off', 'Off', 'Never translate on this device.']];
+  const providers = (c.providers || []).filter(p => p.enabled && p.hasKey);
+  const describe = (p) => p.label + (p.model ? ' · ' + p.model : '');
+  const status = providers.length
+    ? `Translations run on AtlasMedia Server: ${providers.map(describe).join(' → ')}`
+    : (c.message || 'No translation provider is configured on AtlasMedia Server yet.');
+  $('#app').innerHTML = `${pageHeader('AI subtitles', { back: '#/settings' })}<div class="page">
+    <div class="set"><a class="r" href="#/ai/history"><span class="grow"><b>Translation history</b><small>Timings and recent runs for this device.</small></span>${ICON.chev}</a></div>
+    <div class="section-title">When to translate</div>
+    <div class="set">${modes.map(([k, t, d]) => `<button class="r" data-mode="${k}"><span class="grow"><b>${t}</b><small>${d}</small></span><span class="radio ${c.mode === k ? 'on' : ''}"></span></button>`).join('')}</div>
+    <div class="section-title">Providers, in order</div>
+    <div class="set">${providers.length
+      ? providers.map((p, i) => `<div class="r" tabindex="0"><span class="grow"><b>${i + 1}. ${esc(describe(p))}</b><small>${p.source === 'server' ? 'Set on AtlasMedia Server' : 'Set by the profile owner'}${p.hasKey ? '' : ' · no key'}</small></span></div>`).join('')
+      : '<div class="r"><span class="grow muted">No provider configured.</span></div>'}</div>
+    <p class="muted">${esc(status)}</p>
+    ${c.serverPage ? `<div class="row-actions"><a class="btn grey" href="${esc(c.serverPage)}" target="_blank" rel="noopener">Open AtlasMedia Server</a></div>` : ''}
+    <p class="muted small">API keys and the provider order are set on AtlasMedia Server and used by every paired client. This device only chooses when to translate.</p>
+  </div>`;
+  document.querySelectorAll('[data-mode]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        await api('/api/ai/config', { mode: b.dataset.mode });
+        document.querySelectorAll('[data-mode]').forEach((m) => m.querySelector('.radio').classList.toggle('on', m === b));
+        toast('Saved');
+      } catch (e) { toast(e.message); }
     };
-    $('#ntest').onclick = async () => {
-      out('Testing…');
-      try { const r = await api('/api/ai/test', { kind: $('#nkind').value, key: $('#nkey').value, model: $('#nmodel').value.trim(), baseUrl: $('#nurl').value.trim() }); out(r.ok ? `✓ Works (${Math.round(r.ms / 100) / 10} s): “${esc(r.sample)}”` : `<span style="color:#ff6b6b">${esc(r.error)}</span>`); } catch (e) { out(esc(e.message)); }
-    };
-    $('#nadd').onclick = () => {
-      const kind = $('#nkind').value; const key = $('#nkey').value.trim();
-      if (!key && kind !== 'custom') { out('<span style="color:#ff6b6b">Enter an API key first.</span>'); return; }
-      if (list.length >= MAXP) { out(`All ${MAXP} slots are used.`); return; }
-      const v = keep();
-      list.push({ id: '', kind, label: kindOf(kind).label, model: $('#nmodel').value.trim(), baseUrl: $('#nurl').value.trim(), enabled: true, hasKey: !!key, keyTail: key.slice(-4), defaultModel: kindOf(kind).model, newKey: key });
-      draw(); $('#lurl').value = v.u; $('#lmodel').value = v.m; out(`Added in slot ${list.length} — press Save to keep the list.`);
-    };
-    $('#save').onclick = async () => {
-      try { c = await api('/api/ai/config', payload()); list = c.providers.map((p) => ({ ...p })); mode = c.mode; draw(); out('Saved'); toast('Saved'); } catch (e) { toast(e.message); }
-    };
-  };
-  draw();
+  });
 });
 
 // ---------------------------------------------------------------- AtlasMedia Server (library account)

@@ -58,16 +58,14 @@ object Core {
         dl = Downloader(data, cfg, client, library, subs) { startService() }
         syncer = SubSyncer(cfg, subs, library).also { dl.syncer = it }
         dl.cands = cands
-        val aiStore = AiStore(File(app.filesDir, "ai-providers.json"))
+        nemesis = NemesisAccount(app, client)
         // 6.1.1 removed the ChatGPT and Grok plan sign-ins: forget any tokens they stored.
         runCatching { File(app.filesDir, "ai-creds").deleteRecursively() }
-        ai = AiSubs(cfg, subs, aiStore, AiTranslator(aiStore, client.http).also { it.diagnostics = diagnostics }, library, syncer,
+        ai = AiSubs(cfg, subs, nemesis, diagnostics, app, library, syncer,
             File(app.cacheDir, "ai-subtitles")) { dl.notice(it) }.also { dl.ai = it }
         browse = Browse(cfg, client, library, cands, dl, genres)
         progress = Progress(data) { id -> Thread { onFinished(id) }.start() }
-        nemesis = NemesisAccount(app, client)
         account = LibraryAccount(nemesis)
-        AiSync.start()
         nemesis.flushSoon()
         java.util.concurrent.Executors.newSingleThreadScheduledExecutor().scheduleWithFixedDelay({
             runCatching { nemesis.refreshSource() }

@@ -431,9 +431,9 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
         block()
     }
 
-    private fun <T> guard(block: () -> T): T {
+    private fun <T> guard(retryOnConnectionFailure: Boolean = true, block: () -> T): T {
         if (!signedIn) throw ApiError(400, "Pair this player with your AtlasMedia Server first.")
-        return try { connect(); withFailover(block) }
+        return try { connect(); if (retryOnConnectionFailure) withFailover(block) else block() }
         catch (e: SessionDeadException) { signOutLocally(); throw ApiError(401, "Your server session ended. Pair this player again.") }
         catch (e: RateLimitedException) { throw ApiError(429, "Too many requests. Try again in ${e.retryAfterSec} seconds.") }
         catch (e: NemesisException) { throw ApiError(if (e.status in 400..499) e.status else 502, e.message ?: "The server refused the change.") }
@@ -470,19 +470,22 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
             timeoutMs = timeoutMs.toInt()).json)
     }
 
-    /** The translation providers stored on the server, keys included, for this paired device. */
-    fun aiConfig(): JSONObject? {
-        if (!signedIn) return null
-        connect()
-        return try { org(api.call("GET", "/api/ai/config").json) }
-        catch (e: NemesisException) { if (e.status == 404) null else throw e }
+    fun translationStatus(): JSONObject = guard {
+        org(api.call("GET", "/api/ai").json)
+            .put("serverPage", api.baseUrl.trimEnd('/') + "/web-player")
     }
 
-    /** Stores this device's translation providers on the server so every client uses them. */
-    fun putAiConfig(config: JSONObject) {
-        if (!signedIn) return
-        connect()
-        api.call("PUT", "/api/ai", body = Json.parseToJsonElement(config.toString()) as JsonObject)
+    fun translateLines(lines: List<String>, language: String): List<String> = guard(retryOnConnectionFailure = false) {
+        val body = buildJsonObject {
+            put("lines", kotlinx.serialization.json.JsonArray(lines.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            put("language", language)
+        }
+        val translations = api.call("POST", "/api/ai/translate", body = body, timeoutMs = 115_000)
+            .json["lines"] as? kotlinx.serialization.json.JsonArray ?: error("Server returned no translated lines.")
+        translations.map {
+            (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { value -> value.isString }?.content
+                ?: error("Server returned an invalid subtitle line.")
+        }
     }
 
     fun titleState(type: String, imdbId: String): JSONObject = guard {

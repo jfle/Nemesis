@@ -419,11 +419,22 @@ class PlayerActivity : AppCompatActivity() {
         tunneled = Core.cfg.tunneling && isTelevision() && !request.getBooleanExtra("noTunnel", false) &&
             playbackSpeeds[preferenceIndex("speed", 1, playbackSpeeds.size)] == 1f
         selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(tunneled))
-        android.util.Log.i("NemesisPlayer", "Media3 start: tunneling=$tunneled ffmpeg=on")
+        val lowMemory = DeviceProbe.lowMemory(this)
         synchronized(heard) { heard.clear() }
+        android.util.Log.i("NemesisPlayer", "Media3 start: tunneling=$tunneled ffmpeg=on lowMemory=$lowMemory")
+        // On a 2 GB TV box (Mi Box S 2nd gen) a minute of 4K is hundreds of MB of buffers, which pushes the
+        // decoder into swap and shows up as stutter. Keep the forward buffer short and cap its bytes there.
+        val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                if (lowMemory) 10_000 else 30_000,
+                if (lowMemory) 45_000 else 120_000,
+                1_000, 2_500)
+            .setBackBuffer(if (lowMemory) 20_000 else 60_000, true)
+            .apply { if (lowMemory) setTargetBufferBytes(48 * 1024 * 1024) }
+            .build()
         val builder = ExoPlayer.Builder(this, factory).setTrackSelector(selector)
             .setSeekBackIncrementMs(SeekControls.stepMs).setSeekForwardIncrementMs(SeekControls.stepMs)
-            .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 120_000, 1_000, 2_500).setBackBuffer(60_000, true).build())
+            .setLoadControl(loadControl)
         if (online != null) {
             val headers = online.optJSONObject("headers")
             val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(PlayerHttp.client).setUserAgent(Core.client.ua)

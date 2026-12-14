@@ -117,12 +117,12 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                 }
             }
         }
-        val translations = if (ai.store.mode != "off" && ai.store.hasAnyProvider()) {
+        val translations = if (ai.canTranslate()) {
             val local = downloaded?.let { Core.library.find(id) }?.takeIf { it.video == downloaded }
             val saved = local?.let { savedTranslationOptions(it, target) }.orEmpty()
             saved + translationOptions(sources, target)
         } else emptyList()
-        val manual = if (ai.store.mode != "off" && ai.store.hasAnyProvider()) {
+        val manual = if (ai.canTranslate()) {
             val local = downloaded?.let { Core.library.find(id) }?.takeIf { it.video == downloaded }
             val saved = local?.let { savedTranslationOptions(it, target, anyLanguage = true) }.orEmpty()
             // Up to 4 subtitles per language, so a long list of English releases can't push the other languages out.

@@ -219,6 +219,11 @@ class VlcPlayerActivity : AppCompatActivity() {
                 // Hardware decoding: fast HEVC and clean frames after a seek (VLC falls back to software by itself).
                 media.setHWDecoderEnabled(true, false)
                 media.addOption(":no-avcodec-corrupted")
+                // High-bitrate streams arrive in bursts over Wi-Fi. A 2 GB box needs a deeper network buffer to
+                // ride them out, and a longer file cache for local UHD files.
+                val lowMemory = DeviceProbe.lowMemory(this@VlcPlayerActivity)
+                media.addOption(":network-caching=${if (lowMemory) 4000 else 2000}")
+                media.addOption(":file-caching=${if (lowMemory) 1500 else 800}")
                 if (local != null) media.addOption(":no-sub-autodetect-file")
                 media.addOption(":audio-language=${AudioLanguages.allowed(Core.cfg.audioLanguage).joinToString(",")}")
                 media.addOption(":sub-language=${Core.cfg.subtitleLangs.joinToString(",")}")
