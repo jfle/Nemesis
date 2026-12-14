@@ -1,4 +1,4 @@
-# Developing Nemesis Player
+# Developing AtlasMedia Player
 
 How to build the app and how the code is organised. For installing and using the app, see [INSTALL.md](../INSTALL.md).
 
@@ -22,7 +22,7 @@ JDK 17+ and Android SDK (platform 36). Create `local.properties` with `sdk.dir=/
 - `Downloader.kt` handles the queue, resumable OkHttp downloads, the candidates store and watch progress. `DownloadService.kt` keeps downloads alive in the background.
 - `Library.kt` indexes the folders on disk. `Subtitles.kt` handles OpenSubtitles, release matching and encodings. `EmbeddedMetadata.kt` builds catalogs locally. `Browse.kt` queries the stream source (one AIOStreams-type add-on) and ranks results. `StreamRules.kt` holds the stream and catalogue rules.
 - `LocalMedia.kt` is Local files: libraries on device storage, USB / SD and SMB shares (jcifs-ng), scanning and title matching, and the `/local/file/<library>/<path>` byte-range stream the players use.
-- `NemesisAccount.kt` pairs with Nemesis Server and syncs the library through `:nemesis-core` (`NemesisClient`, `LibrarySync`, `LibraryItemTranslation`); `LibraryAccount.kt` is its facade and `History.kt` reads and writes watch history.
+- `NemesisAccount.kt` pairs with AtlasMedia Server and syncs the library through `:nemesis-core` (`NemesisClient`, `LibrarySync`, `LibraryItemTranslation`); `LibraryAccount.kt` is its facade and `History.kt` reads and writes watch history.
 - `SubSync.kt` is the pure-Kotlin sync engine (SRT/VTT/ASS, OpenSubtitles hash, Matroska text-track reader, offset + frame-rate alignment). `SplitSync.kt` is the split-aware aligner (FFT cross-correlation + dynamic programming). `AudioSpeech.kt` finds speech in the audio. `SubSyncer.kt` runs them after downloads and writes `<video>.subsync.json`.
 - `ReleaseInfo.kt` parses release names and ranks streams for the device and for subtitle fit. `DeviceProbe.kt` reads the screen and hardware decoders.
 - `MainActivity.kt` shows the UI in a WebView. `PlayerActivity.kt`, `VlcPlayerActivity.kt` and `MpvPlayerActivity.kt` are the players, sharing `PlayerChrome.kt`.
@@ -31,10 +31,10 @@ JDK 17+ and Android SDK (platform 36). Create `local.properties` with `sdk.dir=/
 
 The release version and Android build number are defined in `gradle.properties` as
 `nemesisVersionName` and `nemesisVersionCode`. Increase the build number for every release.
-Settings › About Nemesis Player reads both values from the running build.
+Settings › About AtlasMedia Player reads both values from the running build.
 
 Package id `gr.fletouris.nemesis`, deep-link scheme `nemesis://`, Home Assistant events
-`nemesis_playback` / `nemesis_media` / `nemesis_activity`, and the shared download folder `Nemesis/`.
+`nemesis_playback` / `nemesis_media` / `nemesis_activity`, and the shared download folder `AtlasMedia/`.
 
 ## Release signing
 
@@ -54,7 +54,7 @@ published APK must come from the one release key. The key is never committed.
    ```
    or set `NEMESIS_KEYSTORE_FILE`, `NEMESIS_KEYSTORE_PASSWORD`, `NEMESIS_KEY_ALIAS`, `NEMESIS_KEY_PASSWORD`.
 3. `./gradlew assembleRelease` → `app/build/outputs/apk/release/app-release.apk`. Publish it as
-   `NemesisPlayer-<version>.apk` on a GitHub release tagged `v<version>`; the in-app updater picks
+   `AtlasMediaPlayer-<version>.apk` on a GitHub release tagged `v<version>`; the in-app updater picks
    the latest release's `.apk` asset.
 
 Without a configured key `assembleRelease` produces an unsigned APK, on purpose: a build signed with a

@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Home Assistant integration: optional "nemesis_playback" and "nemesis_activity"
  * events over the Home Assistant REST API, and the player state that the
- * Nemesis Server relays to Home Assistant's Nemesis Player integration.
+ * AtlasMedia Server relays to Home Assistant's AtlasMedia Player integration.
  *
  * The server keeps an authenticated WebSocket to this app, so no broker is
  * involved. See [HomeAssistantDiscovery] and [PlayerRemote].
@@ -26,7 +26,7 @@ object HomeAssistant {
     fun configured() = Core.cfg.homeAssistantUrl != null && Core.cfg.homeAssistantToken != null
     private fun reporting() = configured() || Core.nemesis.signedIn
 
-    /** Starts the connection to the paired Nemesis Server. */
+    /** Starts the connection to the paired AtlasMedia Server. */
     fun start() {
         NativeControl.start()
     }

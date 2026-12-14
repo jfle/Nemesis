@@ -173,7 +173,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
 
     // Upcoming episodes from saved series, with metadata fetched in parallel.
     fun calendar(): JSONArray {
-        // The Nemesis Server's calendar (TMDB air dates, already-watched episodes left out) when it has one.
+        // The AtlasMedia Server's calendar (TMDB air dates, already-watched episodes left out) when it has one.
         Core.nemesis.calendar(60)?.let { return it }
         val followed = history?.all()?.values.orEmpty().filter { !it.optBoolean("removed") && it.optString("type") == "series" }
         val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
@@ -580,7 +580,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val rules = cfg.streamRules
         val allowed = rules.audioLanguages.ifEmpty { AudioLanguages.allowed(cfg.audioLanguage) }
         val manifests = cfg.streamProviders
-        if (manifests.isEmpty()) throw ApiError(400, "Add your AIOStreams link in Settings › Nemesis Server & stream source.")
+        if (manifests.isEmpty()) throw ApiError(400, "Add your AIOStreams link in Settings › AtlasMedia Server & stream source.")
         val out = mutableListOf<JSONObject>(); val errors = JSONArray()
         var excludedCount = 0; val excludedReasons = LinkedHashMap<String, Int>()
         val seen = HashSet<Pair<String, String>>()

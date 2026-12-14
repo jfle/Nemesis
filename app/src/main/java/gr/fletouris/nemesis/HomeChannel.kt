@@ -14,7 +14,7 @@ import android.os.SystemClock
 import java.util.concurrent.Executors
 
 /**
- * "Nemesis Player" row on the Google TV home screen: Continue watching, and choosing a card starts
+ * "AtlasMedia Player" row on the Google TV home screen: Continue watching, and choosing a card starts
  * playback straight away (movie where you left off, or the next episode of a series).
  */
 object HomeChannel {

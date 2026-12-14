@@ -139,7 +139,7 @@ object LocalMedia {
 
     /** Folders and videos in a device folder (any mounted volume). Used when choosing a library folder. */
     fun browseDevice(path: String): JSONObject {
-        if (!Core.cfg.hasAllFiles()) throw ApiError(403, "Allow All files access for Nemesis Player to browse folders.")
+        if (!Core.cfg.hasAllFiles()) throw ApiError(403, "Allow All files access for AtlasMedia Player to browse folders.")
         val dir = File(path)
         if (!dir.isDirectory || !allowedDevicePath(dir)) throw ApiError(400, "This folder isn't available.")
         val entries = (dir.listFiles() ?: emptyArray()).filter { !it.name.startsWith(".") }

@@ -22,7 +22,7 @@ import org.json.JSONObject
 
 /**
  * Sets up the stream source without copying links: the configure page of the AIOStreams instance the user names
- * (any instance; ElfHosted's public one is only the example) opens inside Nemesis Player. When the user presses Install (or Copy URL) at the end, the install link is caught
+ * (any instance; ElfHosted's public one is only the example) opens inside AtlasMedia Player. When the user presses Install (or Copy URL) at the end, the install link is caught
  * here, saved as the stream source and the page closes. Nothing else from the page is kept.
  */
 class AioSetupActivity : AppCompatActivity() {
@@ -64,7 +64,7 @@ class AioSetupActivity : AppCompatActivity() {
             setBackgroundColor(Color.rgb(16, 16, 22)); setPadding(pad, pad / 2, pad, pad / 2)
             addView(TextView(this@AioSetupActivity).apply {
                 setTextColor(Color.WHITE); textSize = 15f
-                text = el("Set up AIOStreams, then press Install at the end. Nemesis saves the link by itself.")
+                text = el("Set up AIOStreams, then press Install at the end. AtlasMedia saves the link by itself.")
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(Button(this@AioSetupActivity).apply { text = el("Cancel"); setOnClickListener { finish() } })
         }
@@ -84,7 +84,7 @@ class AioSetupActivity : AppCompatActivity() {
                     return request.url.scheme?.lowercase() !in setOf("http", "https")
                 }
                 override fun onPageFinished(view: WebView, url: String?) {
-                    // "Copy URL" buttons write the link to the clipboard; pass a copy to Nemesis as well.
+                    // "Copy URL" buttons write the link to the clipboard; pass a copy to AtlasMedia as well.
                     view.evaluateJavascript("""(function(){try{var c=navigator.clipboard;if(!c||c.__nemesis)return;var w=c.writeText.bind(c);
                         c.writeText=function(t){try{NemesisAio.copied(String(t))}catch(e){}return w(t)};c.__nemesis=1;}catch(e){}})();""", null)
                 }

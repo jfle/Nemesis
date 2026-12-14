@@ -112,7 +112,7 @@ class KeystoreTokenStore(private val kv: KeyValueStore) : TokenStore {
 }
 
 /**
- * The player's connection to its Nemesis Server: server profile, endpoint choice, device pairing and library sync.
+ * The player's connection to its AtlasMedia Server: server profile, endpoint choice, device pairing and library sync.
  * The library account. Addon URLs, debrid keys and Home Assistant tokens never go to the server.
  */
 class NemesisAccount(private val context: Context, private val client: AddonClient) {
@@ -156,11 +156,11 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
 
     /** Picks the base URL for this session (last good, LAN, cloud, manual), at most once a minute unless forced. */
     @Synchronized fun connect(force: Boolean = false): String {
-        val p = profile ?: throw ApiError(400, "Add your Nemesis Server first.")
+        val p = profile ?: throw ApiError(400, "Add your AtlasMedia Server first.")
         if (!force && System.currentTimeMillis() - connectedAt < 60_000) return api.baseUrl
         val probes = selector.race(EndpointSelector.ordered(p), p.instanceId)
         lastProbes = probes
-        val win = probes.firstOrNull { it.ok } ?: throw ApiError(503, "Your Nemesis Server is not reachable on any of its addresses.")
+        val win = probes.firstOrNull { it.ok } ?: throw ApiError(503, "Your AtlasMedia Server is not reachable on any of its addresses.")
         api.baseUrl = win.baseUrl
         connectedAt = System.currentTimeMillis()
         val meta = win.instance?.metadataConfigured ?: p.metadataConfigured
@@ -194,7 +194,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
                     return status().put("certificate", JSONObject().put("address", describe(url))
                         .put("fingerprint", seen.fingerprint).put("subject", seen.subject).put("expires", seen.notAfter))
                 }
-                throw ApiError(400, "No Nemesis Server answered at this address (${probe.error ?: "unknown error"}).")
+                throw ApiError(400, "No AtlasMedia Server answered at this address (${probe.error ?: "unknown error"}).")
             }
             val current = profile
             val pinned = if (confirmed != null && key != null) mapOf(key to confirmed) else emptyMap()
@@ -212,7 +212,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     }
 
     /**
-     * Looks for the Nemesis Server add-on next to Home Assistant on this network. A server this player already uses
+     * Looks for the AtlasMedia Server add-on next to Home Assistant on this network. A server this player already uses
      * gets the found home address added by itself; any other is listed so it can be connected with one tap.
      */
     fun discover(): JSONObject {
@@ -270,12 +270,12 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
 
     /** Starts pairing: the TV shows a QR code of the approval page and the code as text. */
     @Synchronized fun startPairing(): JSONObject {
-        val p = profile ?: throw ApiError(400, "Add your Nemesis Server first.")
+        val p = profile ?: throw ApiError(400, "Add your AtlasMedia Server first.")
         connect(force = true)
         val challenge = try { Pairing(api, tokens).start(deviceName(), platform()) }
             catch (e: RateLimitedException) { throw ApiError(429, "Too many attempts. Try again in ${e.retryAfterSec} seconds.") }
             catch (e: NemesisException) { throw ApiError(502, e.message ?: "Pairing could not start.") }
-            catch (e: IOException) { throw ApiError(503, "Your Nemesis Server is not reachable.") }
+            catch (e: IOException) { throw ApiError(503, "Your AtlasMedia Server is not reachable.") }
         pairing = challenge to System.currentTimeMillis()
         nextPollAt = System.currentTimeMillis() + challenge.intervalSec * 1000L
         return pairingJson(challenge).put("server", p.name)
@@ -366,7 +366,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
 
     /** The library as libraryItem documents. */
     fun libraryItems(onLibrary: ((JSONArray) -> Unit)? = null): JSONArray {
-        if (!signedIn) throw ApiError(400, "Pair this player with your Nemesis Server first.")
+        if (!signedIn) throw ApiError(400, "Pair this player with your AtlasMedia Server first.")
         try {
             connect()
             val items = withFailover {
@@ -380,7 +380,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
         } catch (e: NemesisException) {
             throw ApiError(502, e.message ?: "The server could not be read.")
         } catch (e: IOException) {
-            throw ApiError(503, "Your Nemesis Server is not reachable.")
+            throw ApiError(503, "Your AtlasMedia Server is not reachable.")
         }
     }
 
@@ -432,12 +432,12 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     }
 
     private fun <T> guard(block: () -> T): T {
-        if (!signedIn) throw ApiError(400, "Pair this player with your Nemesis Server first.")
+        if (!signedIn) throw ApiError(400, "Pair this player with your AtlasMedia Server first.")
         return try { connect(); withFailover(block) }
         catch (e: SessionDeadException) { signOutLocally(); throw ApiError(401, "Your server session ended. Pair this player again.") }
         catch (e: RateLimitedException) { throw ApiError(429, "Too many requests. Try again in ${e.retryAfterSec} seconds.") }
         catch (e: NemesisException) { throw ApiError(if (e.status in 400..499) e.status else 502, e.message ?: "The server refused the change.") }
-        catch (e: IOException) { throw ApiError(503, "Your Nemesis Server is not reachable.") }
+        catch (e: IOException) { throw ApiError(503, "Your AtlasMedia Server is not reachable.") }
     }
 
     private fun org(j: kotlinx.serialization.json.JsonElement) = JSONObject(j.toString())

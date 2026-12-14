@@ -1,7 +1,7 @@
 package gr.fletouris.nemesis
 
 /**
- * Where playback starts: Nemesis Player's own saved position, or the library account's when it was saved later
+ * Where playback starts: AtlasMedia Player's own saved position, or the library account's when it was saved later
  * (watched on another device). Returns ms, 0 = from the start.
  */
 internal object Resume {

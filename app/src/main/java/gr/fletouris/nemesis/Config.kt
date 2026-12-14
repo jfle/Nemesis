@@ -80,7 +80,7 @@ class Config(private val ctx: Context) {
     var smartDownloads = true
     var deleteWatched = false
     @Volatile var episodeAlerts = false
-    // The library account is the paired Nemesis Server (NemesisAccount). Its tokens live in the Keystore-sealed
+    // The library account is the paired AtlasMedia Server (NemesisAccount). Its tokens live in the Keystore-sealed
     // no-backup store and are never part of these settings, Config Master replication or backups.
     val sourceTimeoutMs = 45_000L   // aggregator addons search many scrapers; cold searches can take 20 s+
     val subtitleTimeoutMs = 300_000L

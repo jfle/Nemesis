@@ -2,6 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.9.0
+
+- **Nemesis Player is now AtlasMedia Player**, with a new logo of the Titan Atlas carrying the sky. It works with AtlasMedia Server (formerly Nemesis Server).
+- This is an in-place update: same app, same settings, downloads, pairing and Home Assistant entities. Release files are now named `AtlasMediaPlayer-x.y.z.apk`.
+
 ## 6.7.0
 
 - Library opens from local history during background sync. Watched separates completed movies and series from Remaining.
@@ -10,18 +15,18 @@ Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/release
 
 ## 6.5.0
 
-Home Assistant controls and browsing now use the paired connection to Nemesis Server 1.6.0 on the home network. The Integrations page shows connection status. Existing optional sensor reporting continues in the background.
+Home Assistant controls and browsing now use the paired connection to AtlasMedia Server 1.6.0 on the home network. The Integrations page shows connection status. Existing optional sensor reporting continues in the background.
 
 ## 6.4.0
 
-Use the shared AIOStreams source from Nemesis Server 1.5.0 when configured. Existing local sources remain available as a fallback. Browse Library, Discover, seasons and episodes from the Home Assistant media player.
+Use the shared AIOStreams source from AtlasMedia Server 1.5.0 when configured. Existing local sources remain available as a fallback. Browse Library, Discover, seasons and episodes from the Home Assistant media player.
 
 ## 6.3.0
 
-- **Set up AIOStreams from the player.** Enter the address of any AIOStreams instance under Settings › Nemesis Server & stream source and choose **Set up AIOStreams here**: its setup page opens in the player, and when you press Install there Nemesis saves the install link by itself. Pasting the link (or scanning a QR code to set it up on a phone) still works.
-- **Stream rules apply to AIOStreams results too.** Nemesis reads the facts AIOStreams reports for each stream (cached state, quality, 3D, HDR/Dolby Vision, codec, group) as well as the file name. Exclusions (instant only, CAM/TS, TV, DVD, REMUX, 3D, Dolby Vision, HDR, HEVC, AV1, blocked groups, left-out words) are always enforced, even when nothing else is left; "When no stream passes" now only relaxes the limits (resolution, size, required words, audio).
+- **Set up AIOStreams from the player.** Enter the address of any AIOStreams instance under Settings › AtlasMedia Server & stream source and choose **Set up AIOStreams here**: its setup page opens in the player, and when you press Install there AtlasMedia saves the install link by itself. Pasting the link (or scanning a QR code to set it up on a phone) still works.
+- **Stream rules apply to AIOStreams results too.** AtlasMedia reads the facts AIOStreams reports for each stream (cached state, quality, 3D, HDR/Dolby Vision, codec, group) as well as the file name. Exclusions (instant only, CAM/TS, TV, DVD, REMUX, 3D, Dolby Vision, HDR, HEVC, AV1, blocked groups, left-out words) are always enforced, even when nothing else is left; "When no stream passes" now only relaxes the limits (resolution, size, required words, audio).
 - **Categories are all your own.** The fixed built-in categories are gone. A player without categories gets the former ones once as ordinary categories you can edit or delete. Each category has a **Titles** page to search for and add titles, or remove them.
-- **Server found automatically.** The player finds the Nemesis Server add-on next to Home Assistant on your network and connects with one tap. Once paired, the server's remote (HTTPS) address and its certificate are added by themselves.
+- **Server found automatically.** The player finds the AtlasMedia Server add-on next to Home Assistant on your network and connects with one tap. Once paired, the server's remote (HTTPS) address and its certificate are added by themselves.
 - **Media3 is the default player.** Existing settings switch to Media3 once; you can still choose another player.
 - **Preferred source languages only set the order.** When none of them has a subtitle, any other language is still used, shown and (for downloads) saved for translation.
 - **Local AI model switch.** Turn the local model on or off. When on, it is always tried first, above the AI providers.
@@ -29,17 +34,17 @@ Use the shared AIOStreams source from Nemesis Server 1.5.0 when configured. Exis
 
 ## 6.2.1
 
-- Nemesis Player is now licensed under the **GNU GPL version 3 or later**. Third-party licenses and an additional permission for the Google Cast libraries are in THIRD_PARTY_NOTICES.md and ship with the app.
+- AtlasMedia Player is now licensed under the **GNU GPL version 3 or later**. Third-party licenses and an additional permission for the Google Cast libraries are in THIRD_PARTY_NOTICES.md and ship with the app.
 - **TMDB credit**: Settings › About and the catalog settings show the TMDB logo and notice ("This product uses the TMDB API but is not endorsed or certified by TMDB").
 
 ## 6.2.0
 
-- **AIOStreams is the stream source.** Nemesis now connects to one AIOStreams instance instead of mixing several stream add-ons itself. Set up your add-ons and debrid service in AIOStreams and paste its install link under Settings › Nemesis Server & stream source. If you had several stream add-ons, only the first is kept: replace it with your AIOStreams link.
+- **AIOStreams is the stream source.** AtlasMedia now connects to one AIOStreams instance instead of mixing several stream add-ons itself. Set up your add-ons and debrid service in AIOStreams and paste its install link under Settings › AtlasMedia Server & stream source. If you had several stream add-ons, only the first is kept: replace it with your AIOStreams link.
 - The import of AIOStreams export files is removed; paste the instance's install link instead.
 
 ## 6.1.1
 
-Nemesis follows the Stremio add-on model: it ships no content sources or unofficial sign-ins. Stream add-ons and aggregators are added from each add-on's own install link.
+AtlasMedia follows the Stremio add-on model: it ships no content sources or unofficial sign-ins. Stream add-ons and aggregators are added from each add-on's own install link.
 
 - **Stream providers come only from install links you add.** Importing a stream-source export adds the manifest addresses it contains. Entries that only hold service credentials are no longer turned into add-on links; open that add-on's own configure page and paste the install link it gives you.
 - **Stream aggregators such as AIOStreams are supported.** Paste the install link of the AIOStreams instance you configured; it works like any other stream add-on next to your existing ones.
@@ -47,9 +52,9 @@ Nemesis follows the Stremio add-on model: it ships no content sources or unoffic
 
 ## 6.1.0: first public release
 
-Nemesis Player is the media player built for Home Assistant homes. Highlights of this first public release:
+AtlasMedia Player is the media player built for Home Assistant homes. Highlights of this first public release:
 
-- **Nemesis Server pairing** by QR code: library, continue watching, watched episodes, resume points, watchlist, favorites, ratings, calendar and new-episode alerts, synced live across every screen, with automatic home and remote addresses.
+- **AtlasMedia Server pairing** by QR code: library, continue watching, watched episodes, resume points, watchlist, favorites, ratings, calendar and new-episode alerts, synced live across every screen, with automatic home and remote addresses.
 - **Home Assistant integration**: sensors with MQTT discovery, `nemesis_playback`, `nemesis_media` and `nemesis_activity` events, and `nemesis://` links to open or play any title.
 - **Three playback engines** (Media3, VLC, mpv) with automatic fallback, FFmpeg audio decoders, frame-rate matching, tunneled 4K HDR, intro skipping and casting.
 - **Discover and NemeStreams**: regional catalogues, endless browsing, and ranked streams with Stream rules.

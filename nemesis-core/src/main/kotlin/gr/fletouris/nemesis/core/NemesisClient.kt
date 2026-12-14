@@ -5,7 +5,7 @@ import kotlinx.serialization.json.*
 data class InstanceInfo(val name: String, val version: String, val instanceId: String, val metadataConfigured: Boolean)
 
 /**
- * Authenticated Nemesis API client for one server instance and (once signed in) one profile.
+ * Authenticated AtlasMedia API client for one server instance and (once signed in) one profile.
  * Bearer auth, proactive refresh at 80% of the access TTL, single-flight refresh with rotation,
  * and error mapping per the server contract (docs/nemesis-openapi.yaml). Never logs tokens.
  */
@@ -41,7 +41,7 @@ class NemesisClient(
     fun instanceInfo(): InstanceInfo {
         val j = call("GET", "/api", auth = false).json
         return InstanceInfo(
-            j.str("name") ?: "Nemesis", j.str("version") ?: "", j.str("instanceId")
+            j.str("name") ?: "AtlasMedia", j.str("version") ?: "", j.str("instanceId")
                 ?: throw NemesisException("Server did not report an instanceId"),
             (j["config"] as? JsonObject)?.str("metadata") == "configured",
         )

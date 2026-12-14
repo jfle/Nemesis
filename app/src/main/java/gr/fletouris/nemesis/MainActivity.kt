@@ -125,7 +125,7 @@ class MainActivity : AppCompatActivity() {
             addJavascriptInterface(Bridge(), "Android")
         }
         root.addView(web, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        // the screen never dims or sleeps while Nemesis Player is open (downloads and browsing, as well as the player)
+        // the screen never dims or sleeps while AtlasMedia Player is open (downloads and browsing, as well as the player)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
@@ -161,7 +161,7 @@ class MainActivity : AppCompatActivity() {
 
     /** nemesis://play/<movie|series>/<id> (Google TV row, Home Assistant, adb): start playback straight away. */
     private fun playLink(intent: Intent): String? {
-        // "Search for … on Nemesis Player" from Google Assistant or the system search.
+        // "Search for … on AtlasMedia Player" from Google Assistant or the system search.
         if (intent.action == Intent.ACTION_SEARCH || intent.action == "com.google.android.gms.actions.SEARCH_ACTION") {
             val q = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty().take(100)
             return if (q.isEmpty()) "search" else "search/${Uri.encode(q)}"
@@ -200,7 +200,7 @@ class MainActivity : AppCompatActivity() {
         Core.cfg.refreshDir(); Core.library.invalidate()
         web.evaluateJavascript("window.appResume && window.appResume()", null)
         HomeChannel.refresh(this)
-        // Live updates from the Nemesis Server while the player is on screen: refetch, then let the page redraw.
+        // Live updates from the AtlasMedia Server while the player is on screen: refetch, then let the page redraw.
         Core.nemesis.flushSoon()
         Core.nemesis.startLive {
             runCatching { Core.browse.refreshHistory() }
@@ -225,7 +225,7 @@ class MainActivity : AppCompatActivity() {
         Updater.foreground = false
         Core.history.onRefresh = null
         Core.nemesis.stopLive()
-        // 4.1: hidden apps lock again as soon as Nemesis Player leaves the screen (including after opening one of them)
+        // 4.1: hidden apps lock again as soon as AtlasMedia Player leaves the screen (including after opening one of them)
         MyApps.lockAll()
         web.evaluateJavascript("window.appsRelock && window.appsRelock()", null)
         super.onPause()
@@ -358,7 +358,7 @@ class MainActivity : AppCompatActivity() {
             PlaybackLauncher.choose(this@MainActivity, id)
         }
         @JavascriptInterface fun openTrailer(ytId: String) = runOnUiThread {
-            // Play inside Nemesis Player; the YouTube app (with its profile chooser) is only a fallback.
+            // Play inside AtlasMedia Player; the YouTube app (with its profile chooser) is only a fallback.
             if (!runCatching { TrailerActivity.open(this@MainActivity, ytId) }.getOrDefault(false)) TrailerActivity.openExternally(this@MainActivity, ytId)
         }
         @JavascriptInterface fun isTelevision(): Boolean = packageManager.hasSystemFeature("android.software.leanback")

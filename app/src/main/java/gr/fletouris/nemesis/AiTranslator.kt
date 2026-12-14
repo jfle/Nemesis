@@ -187,7 +187,7 @@ class AiTranslator(private val store: AiStore, http: OkHttpClient = OkHttpClient
         }
         val headers = mutableMapOf("Content-Type" to "application/json")
         if (p.key.isNotEmpty()) headers["Authorization"] = "Bearer ${p.key}"
-        if (p.kind == "openrouter") { headers["HTTP-Referer"] = "https://github.com/jfle/Nemesis"; headers["X-Title"] = "Nemesis Player" }
+        if (p.kind == "openrouter") { headers["HTTP-Referer"] = "https://github.com/jfle/Nemesis"; headers["X-Title"] = "AtlasMedia Player" }
         repeat(4) {
             try {
                 val j = post("${p.baseUrl}/chat/completions", headers, body, if (p.local) (if (quick) 30_000 else 600_000) else 180_000, if (p.local) 0 else 3)

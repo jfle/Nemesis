@@ -21,7 +21,7 @@ import org.json.JSONObject
  *  - "remote": a key press from a physical remote / keyboard / game pad (at most one event every 30 s)
  *  - "touch": a screen touch (tablet; same 30 s limit)
  *  - "virtual_key": a key injected by software (ADB / Home Assistant); reported, but not proof that someone is there
- *  - "app_opened" / "app_closed": Nemesis Player came to the front / left the screen (box asleep, other app, Home)
+ *  - "app_opened" / "app_closed": AtlasMedia Player came to the front / left the screen (box asleep, other app, Home)
  *
  * Works for every screen without touching each activity: the window callback of each activity is wrapped once.
  */
@@ -30,7 +30,7 @@ object ActivityReporter : Application.ActivityLifecycleCallbacks {
     @Volatile private var lastSent = 0L
     @Volatile private var screen = ""
     private var visible = 0
-    /** Package on screen: from [RemoteWatcher] when it runs, otherwise Nemesis Player while it is in front. */
+    /** Package on screen: from [RemoteWatcher] when it runs, otherwise AtlasMedia Player while it is in front. */
     @Volatile var foregroundApp = ""
     private val launchable = HashMap<String, Boolean>()
     private val labels = HashMap<String, String>()
@@ -49,7 +49,7 @@ object ActivityReporter : Application.ActivityLifecycleCallbacks {
         }
     }
 
-    /** Another app (or Nemesis Player) came to the front. Reported at once; not proof that someone pressed a key. */
+    /** Another app (or AtlasMedia Player) came to the front. Reported at once; not proof that someone pressed a key. */
     fun foreground(c: Context, pkg: String) {
         if (pkg == foregroundApp) return
         foregroundApp = pkg
@@ -60,7 +60,7 @@ object ActivityReporter : Application.ActivityLifecycleCallbacks {
 
     fun install(app: Application) { appCtx = app; app.registerActivityLifecycleCallbacks(this) }
 
-    /** A key press or touch, from any app ([RemoteWatcher]) or from Nemesis Player's own screens. */
+    /** A key press or touch, from any app ([RemoteWatcher]) or from AtlasMedia Player's own screens. */
     fun key(e: InputEvent, kind: String) {
         val real = runCatching { e.device?.isVirtual == false }.getOrDefault(true)
         val k = if (real) kind else "virtual_key"
