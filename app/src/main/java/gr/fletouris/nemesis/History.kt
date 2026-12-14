@@ -9,7 +9,7 @@ import java.util.zip.Inflater
 
 /**
  * Account watch history (the "library" collection): what's been watched, what's in progress,
- * and per-episode watched flags decoded from the account's watched bit-field. Combined with Nemesis Player's own
+ * and per-episode watched flags decoded from the account's watched bit-field. Combined with AtlasMedia Player's own
  * playback progress. Cached on disk so it also works offline.
  */
 class History(private val cfg: Config, private val account: LibraryAccount, private val client: AddonClient,
@@ -216,7 +216,7 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
         }.sortedWith(compareBy<V>({ it.s }, { it.e }, { it.r })).map { it.id }
     }
 
-    /** Episode ids watched (account bit-field + flagged + Nemesis Player finished). */
+    /** Episode ids watched (account bit-field + flagged + AtlasMedia Player finished). */
     fun watchedEpisodes(imdbId: String, videos: JSONArray, item: JSONObject? = all()[imdbId]): Set<String> {
         val out = HashSet<String>()
         val st = item?.optJSONObject("state")
@@ -359,7 +359,7 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
 
     /**
      * During playback: keeps the server's resume point current (every 2 min) in case the app is never closed cleanly.
-     * Each report is one small progress event on the Nemesis Server, so other devices resume close to here.
+     * Each report is one small progress event on the AtlasMedia Server, so other devices resume close to here.
      */
     fun reportWhilePlaying(mediaId: String, posMs: Long, durMs: Long) {
         val now = System.currentTimeMillis()

@@ -217,7 +217,7 @@ object RemoteSetup {
             val sess = sessionOf(cookie)
                 ?: return if (s.uri.startsWith("/api/") || s.method != Method.GET) json(JSONObject().put("error", "Pair this browser first"), Response.Status.UNAUTHORIZED)
                 else redirect("/remote/pair")
-            val api = Core.api() ?: return text(Response.Status.SERVICE_UNAVAILABLE, "Nemesis Player is starting. Try again in a moment.")
+            val api = Core.api() ?: return text(Response.Status.SERVICE_UNAVAILABLE, "AtlasMedia Player is starting. Try again in a moment.")
             remoteRequest.set(true); currentSession.set(sess.id)
             return try { api.serve(s) } finally { remoteRequest.remove(); currentSession.remove() }
         }
@@ -250,14 +250,14 @@ object RemoteSetup {
     }
 
     private fun pairPage(notice: String?): String = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Nemesis Player · Connect</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>AtlasMedia Player · Connect</title>
 <link rel="icon" href="/icon-192.png"><style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f0f14;color:#eee;font:16px system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 main{width:min(92vw,380px);text-align:center}h1{font-size:1.4rem;margin:.6em 0 .2em}
 p{color:#aaa;line-height:1.45}input{width:100%;box-sizing:border-box;font-size:2rem;letter-spacing:.4em;text-align:center;padding:.4em;border-radius:12px;border:1px solid #444;background:#1b1b24;color:#fff}
 button{margin-top:14px;width:100%;padding:.8em;font-size:1.05rem;border:0;border-radius:12px;background:#7b5cff;color:#fff;font-weight:600}
 .err{color:#ff8a80;min-height:1.4em}.note{background:#2a2333;border-radius:10px;padding:.7em;color:#e7d9ff}</style></head><body><main>
-<h1>Connect to Nemesis Player</h1>
+<h1>Connect to AtlasMedia Player</h1>
 ${if (notice != null) "<p class=\"note\">$notice</p>" else ""}
 <p>On the TV, open <b>Settings › General</b>. Type the 6-digit code shown under the QR code.</p>
 <form id="f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-label="6-digit code" autofocus>

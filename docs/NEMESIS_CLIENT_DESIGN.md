@@ -1,4 +1,4 @@
-# Nemesis client: portable design
+# AtlasMedia client: portable design
 
 Goal: Android first, with Windows and web players possible later without rewriting the server logic.
 

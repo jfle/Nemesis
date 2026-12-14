@@ -8,7 +8,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Finds Home Assistant on the home network the way its own apps do (mDNS `_home-assistant._tcp`), so the Nemesis
+ * Finds Home Assistant on the home network the way its own apps do (mDNS `_home-assistant._tcp`), so the AtlasMedia
  * Server add-on on it can be offered without typing an address. The add-on answers on the same host, port 8787.
  */
 internal object ServerFinder {

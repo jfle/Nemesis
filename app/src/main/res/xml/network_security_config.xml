@@ -2,7 +2,7 @@
 <!--
   Cleartext stays allowed at the platform level because Android's network security config cannot express IP
   ranges, and LAN media, SMB/DLNA sources, local AI models and the Home Assistant add-on are reached by private IP
-  over plain HTTP. Traffic to the Nemesis Server is checked in code instead (OkHttpTransport): plain HTTP only to
+  over plain HTTP. Traffic to the AtlasMedia Server is checked in code instead (OkHttpTransport): plain HTTP only to
   private addresses (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, *.local, localhost); anything else must
   use HTTPS. Session tokens therefore never leave the home network unencrypted.
 -->

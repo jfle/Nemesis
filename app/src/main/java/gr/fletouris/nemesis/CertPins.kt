@@ -10,7 +10,7 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
 /**
- * Self-signed certificates for a Nemesis Server reached over the internet (DynDNS name or public IP). The user confirms
+ * Self-signed certificates for an AtlasMedia Server reached over the internet (DynDNS name or public IP). The user confirms
  * the certificate's fingerprint once; from then on only that exact certificate is accepted for that host and port, and
  * a changed certificate is refused. Other hosts keep the normal system trust. Plain HTTP is never used off the LAN.
  */

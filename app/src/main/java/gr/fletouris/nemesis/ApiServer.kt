@@ -331,7 +331,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/config-replication/pull" -> return json(ConfigReplication.pull(
                 restore = b.optBoolean("restore"), download = b.optBoolean("download")))
             "/api/update/install" -> { Updater.install(); return json(Updater.status()) }
-            // Nemesis Server: address, pairing and sign-out.
+            // AtlasMedia Server: address, pairing and sign-out.
             "/api/server/add" -> return json(Core.nemesis.addServer(b.optString("url"), b.str("trust")))
             "/api/server/address/forget-certificate" -> return json(Core.nemesis.forgetCertificate(b.optString("id")))
             "/api/server/address/remove" -> return json(Core.nemesis.removeAddressById(b.optString("id")))
