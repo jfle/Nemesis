@@ -62,7 +62,7 @@ class EndpointSelector(private val http: HttpTransport, private val timeoutMs: I
             val j = NemesisClient.parseObject(api.body)
             val id = j.str("instanceId")
             when {
-                api.status !in 200..299 || id == null -> Probe(base, false, null, "not a AtlasMedia server")
+                api.status !in 200..299 || id == null -> Probe(base, false, null, "not an AtlasMedia server")
                 expectedInstance != null && id != expectedInstance -> Probe(base, false, null, "a different AtlasMedia server")
                 else -> Probe(base, true, InstanceInfo(j.str("name") ?: "AtlasMedia", j.str("version") ?: "", id,
                     (j["config"] as? JsonObject)?.str("metadata") == "configured"), null)
