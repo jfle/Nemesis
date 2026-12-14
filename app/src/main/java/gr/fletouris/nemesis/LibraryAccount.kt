@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The library account behind the player's library and watch history: the paired Nemesis Server. This class keeps
+ * The library account behind the player's library and watch history: the paired AtlasMedia Server. This class keeps
  * the libraryItem shape History expects and hands the work to [NemesisAccount].
  */
 class LibraryAccount(private val server: NemesisAccount) {

@@ -88,7 +88,7 @@ internal object Updater {
     }
 
     private fun authorized(b: Request.Builder): Request.Builder {
-        b.header("User-Agent", "NemesisPlayer/${BuildConfig.VERSION_NAME}")
+        b.header("User-Agent", "AtlasMediaPlayer/${BuildConfig.VERSION_NAME}")
         Core.cfg.updateToken?.let { b.header("Authorization", "Bearer $it") }
         return b
     }
@@ -127,7 +127,7 @@ internal object Updater {
         require(latest.matches(Regex("[0-9]+([.][0-9]+){1,3}")))
         val metadata = requireNotNull(asset(r))
         val dir = File(Core.app.cacheDir, "updates").apply { mkdirs() }
-        val apk = File(dir, "NemesisPlayer-$latest.apk")
+        val apk = File(dir, "AtlasMediaPlayer-$latest.apk")
         dir.listFiles()?.filter { it != apk }?.forEach { it.delete() }
         error = null
         attempt = 0
@@ -208,7 +208,7 @@ internal object Updater {
                     val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { ctx.startActivity(settings) }.onFailure {
-                        error = "Allow Nemesis Player to install apps in Android Settings → Apps → Special app access."
+                        error = "Allow AtlasMedia Player to install apps in Android Settings → Apps → Special app access."
                     }
                     return@post
                 }

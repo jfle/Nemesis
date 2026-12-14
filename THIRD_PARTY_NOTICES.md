@@ -1,10 +1,10 @@
 # Third-party notices
 
-Nemesis Player is licensed under the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).
+AtlasMedia Player is licensed under the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).
 
 ## Additional permission (GPL-3.0 section 7)
 
-As an additional permission under section 7 of the GNU GPL version 3, you may link or combine Nemesis Player with the Google Play services Cast libraries (`com.google.android.gms:play-services-cast-framework`) and the Android platform and AndroidX libraries, and convey the result, even though those libraries are not under the GPL. The terms of the GPL continue to apply to Nemesis Player itself.
+As an additional permission under section 7 of the GNU GPL version 3, you may link or combine AtlasMedia Player with the Google Play services Cast libraries (`com.google.android.gms:play-services-cast-framework`) and the Android platform and AndroidX libraries, and convey the result, even though those libraries are not under the GPL. The terms of the GPL continue to apply to AtlasMedia Player itself.
 
 ## Libraries included in the app
 

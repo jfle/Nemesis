@@ -8,7 +8,7 @@ import java.time.Instant
 /**
  * What the player reports to Home Assistant.
  *
- * The paired Nemesis Server keeps an authenticated WebSocket open with this app
+ * The paired AtlasMedia Server keeps an authenticated WebSocket open with this app
  * and relays playback, title, episode, progress and activity to Home Assistant.
  * Nothing here talks to a broker: the server's integration owns the Home
  * Assistant entities.
@@ -52,7 +52,7 @@ internal object HomeAssistantDiscovery {
         sendNativeState()
     }
 
-    /** Reports the current state to Nemesis Server, which Home Assistant reads over its local socket. */
+    /** Reports the current state to AtlasMedia Server, which Home Assistant reads over its local socket. */
     @Synchronized fun sendNativeState() {
         if (!NativeControl.connected) return
         if (state["playback"] != "stopped" && android.os.SystemClock.elapsedRealtime() - playbackAt > 60_000) {
@@ -73,7 +73,7 @@ internal object HomeAssistantDiscovery {
             .put("foreground", state["foreground"] ?: "")
             .put("activity", state["activity"] ?: "")
         NativeControl.state(JSONObject().put("event", "state")
-            .put("name", Core.cfg.homeAssistantDevice.ifBlank { "Nemesis Player · ${android.os.Build.MODEL}" })
+            .put("name", Core.cfg.homeAssistantDevice.ifBlank { "AtlasMedia Player · ${android.os.Build.MODEL}" })
             .put("commands", JSONArray(commands)).put("volume", volume)
             .put("playback", state["playback"] ?: "stopped")
             .put("operations", NativeControl.telemetry()).put("details", body))

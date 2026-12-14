@@ -1,7 +1,7 @@
 'use strict';
-/* Nemesis Player app — Offline media library. */
+/* AtlasMedia Player app — Offline media library. */
 
-const APP = !!window.Android; // running inside the Nemesis Player Android app
+const APP = !!window.Android; // running inside the AtlasMedia Player Android app
 // ---------------------------------------------------------------- helpers
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -123,7 +123,7 @@ actionSheet.addEventListener('keydown', (event) => {
 function pageHeader(title, { brand = false, back = '', backLabel = 'Back', action = '', detail = '' } = {}) {
   return `<header class="top">
     ${back ? `<a class="back" href="${esc(back)}" aria-label="${esc(backLabel)}">${ICON.back}</a>` : ''}
-    <div class="page-identity">${brand ? '<img class="header-logo" src="/icon-192.png" alt="Nemesis Player">' : ''}
+    <div class="page-identity">${brand ? '<img class="header-logo" src="/icon-192.png" alt="AtlasMedia Player">' : ''}
       <div class="page-heading"><h1>${esc(title)}</h1>${detail ? `<p class="page-detail">${esc(detail)}</p>` : ''}</div>
     </div>${action ? `<div class="page-actions">${action}</div>` : ''}
   </header>`;
@@ -270,7 +270,7 @@ function drawDownloads() {
   if (disk) {
     const used = Math.max(0, disk.total - disk.free - mine);
     html += `<div class="storage"><div class="track"><div class="used" style="width:${(used / disk.total) * 100}%"></div><div class="mine" style="width:${Math.max(0.5, (mine / disk.total) * 100)}%"></div></div>
-      <div class="legend"><span><b style="background:#9a9a9a"></b>Used · ${fmt(used)}</span><span><b style="background:var(--blue)"></b>Nemesis Player · ${fmt(mine)}</span><span><b style="background:#444"></b>Free · ${fmt(disk.free)}</span></div></div>`;
+      <div class="legend"><span><b style="background:#9a9a9a"></b>Used · ${fmt(used)}</span><span><b style="background:var(--blue)"></b>AtlasMedia Player · ${fmt(mine)}</span><span><b style="background:#444"></b>Free · ${fmt(disk.free)}</span></div></div>`;
   }
   if (library.length || active.length) html += `<a class="btn grey" style="margin-top:22px" href="#/search">Find more to download</a>`;
   html += `</div>`;
@@ -517,7 +517,7 @@ route(/^\/calendar$/, async () => {
     const cfg = await api('/api/config');
     if (!box.isConnected) return;
     if (!cfg.signedIn) {
-      box.innerHTML = '<p>Pair with your Nemesis Server to see upcoming episodes from saved series.</p><a class="btn blue" href="#/setup">Connect server</a>';
+      box.innerHTML = '<p>Pair with your AtlasMedia Server to see upcoming episodes from saved series.</p><a class="btn blue" href="#/setup">Connect server</a>';
       return;
     }
     const { items } = await api('/api/calendar');
@@ -1213,7 +1213,7 @@ function filterSelect(id, label, options, value) {
 
 // ---------------------------------------------------------------- Search tab
 let lastQuery = '';
-// Voice search and "Search for … on Nemesis Player" from Google Assistant.
+// Voice search and "Search for … on AtlasMedia Player" from Google Assistant.
 route(/^\/search\/(.+)$/, async (q) => { lastQuery = q.slice(0, 100); location.replace('#/search'); });
 window.voiceSearchResult = (q) => {
   lastQuery = String(q).slice(0, 100);
@@ -1570,7 +1570,7 @@ route(/^\/library$/, async () => {
   }
   const preview = await api('/api/account-library?preview=1');
   if (!refreshButton.isConnected) return;
-  if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Pair this player with your Nemesis Server to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
+  if (!preview.signedIn) { SLIB = null; refreshButton.hidden = true; $('#libbody').innerHTML = `<section class="welcome"><img class="welcome-logo" src="/icon-192.png" alt=""><h2>Your movies and series</h2><p>Pair this player with your AtlasMedia Server to see your library, resume shows, and find the next episode.</p><div class="row-actions"><a class="btn blue" href="#/setup">Get started</a><a class="btn grey" href="#/downloads">View downloads</a></div></section>`; return; }
   if (!SLIB && preview.items.length) { libraryLoadedAt = 0; SLIB = preview; drawLibrary(); }
   else if (!SLIB) $('#libbody').innerHTML = '<p class="muted" role="status">Syncing your library…</p>';
   const refresh = forceLibraryRefresh;
@@ -1662,7 +1662,7 @@ async function addToCategory(T) {
   });
 }
 
-// ---------------------------------------------------------------- Nemesis Server: Watchlist, favorites, ratings
+// ---------------------------------------------------------------- AtlasMedia Server: Watchlist, favorites, ratings
 const SRV_TITLE = new Map(); // "type/id" -> { rating, favorite, watchlist }
 const starText = (r) => (r == null ? '' : `${Number.isInteger(r) ? r : r.toFixed(1)}/10`);
 function serverActs(T) {
@@ -1707,7 +1707,7 @@ function bindServerActs(T) {
 function rateSheet(T, done) {
   const cur = SRV_TITLE.get(`${T.type}/${T.id}`)?.rating;
   const pick = cur == null ? 0 : Math.round(cur);
-  sheet(`<h3>Rate ${esc(T.name)}</h3><p class="sheet-copy muted">Kept on your Nemesis Server, for this profile only.${cur != null ? ` Current rating: ${starText(cur)}.` : ''}</p>
+  sheet(`<h3>Rate ${esc(T.name)}</h3><p class="sheet-copy muted">Kept on your AtlasMedia Server, for this profile only.${cur != null ? ` Current rating: ${starText(cur)}.` : ''}</p>
     <div class="rate-row" role="radiogroup" aria-label="Rating out of 10">${Array.from({ length: 10 }, (_, i) => i + 1).map((n) =>
       `<button class="rate-star${n <= pick ? ' on' : ''}" role="radio" aria-checked="${n === pick}" data-rate="${n}" aria-label="${n} out of 10">${ICON.star}<span>${n}</span></button>`).join('')}</div>
     ${cur != null ? `<button class="opt" data-rate-clear>${ICON.x}<span>Remove rating</span></button>` : ''}`);
@@ -2060,7 +2060,7 @@ route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
 
 // ---------------------------------------------------------------- My Apps (4.1)
 // Other Android apps (e.g. Greek TV Lite) added in Settings › My Apps, opened from here.
-// Hidden apps appear only after the 4-digit PIN; they lock again when you leave these pages or Nemesis Player.
+// Hidden apps appear only after the 4-digit PIN; they lock again when you leave these pages or AtlasMedia Player.
 ICON.apps = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>';
 ICON.up = '<svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
 ICON.downArrow = '<svg viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></svg>';
@@ -2080,7 +2080,7 @@ function lockApps() {
   api('/api/apps/lock', { token: APPS_TOKEN }).catch(() => {});
   APPS_TOKEN = null;
 }
-/** Called by the app when Nemesis Player leaves the screen: hide the hidden apps again. */
+/** Called by the app when AtlasMedia Player leaves the screen: hide the hidden apps again. */
 window.appsRelock = () => {
   if (!APPS_TOKEN) return;
   APPS_TOKEN = null;
@@ -2373,10 +2373,10 @@ function drawSettings() {
       `<div class="r"><span class="grow"><b>Theme</b><small>Dark suits a TV in a dim room. Applies to this device.</small></span><span class="theme-picker" role="group" aria-label="Theme">${[['dark', 'Dark'], ['light', 'Light'], ['system', 'System']].map(([k, label]) => `<button data-theme-choice="${k}" aria-pressed="${(localStorage.getItem(THEME_KEY) || 'dark') === k}">${label}</button>`).join('')}</span></div>`,
       sw('showTitles', t('SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS'), '', false),
       sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
-      sw('launchOnBoot', 'Open Nemesis Player at startup', 'Try to open the app after Android finishes starting.', false),
+      sw('launchOnBoot', 'Open AtlasMedia Player at startup', 'Try to open the app after Android finishes starting.', false),
       link('#/categories', 'Categories', 'Reality, Speed and your own categories for Discover and the Library.'),
-      ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin Nemesis Player' : 'Pin Nemesis Player to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
-      link('#/config-master', 'Config Master', 'Share settings with other Nemesis Players on your local network.'),
+      ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin AtlasMedia Player' : 'Pin AtlasMedia Player to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
+      link('#/config-master', 'Config Master', 'Share settings with other AtlasMedia Players on your local network.'),
     ]),
     group(t('SAVER_SECTION'), [
       sw('screenSaver', t('SAVER_ON'), t('SAVER_ON_DESC'), false),
@@ -2433,7 +2433,7 @@ function drawSettings() {
   ].join('');
   else if (settingsTab === 'streaming') body = [
     group(t('SETTINGS_NAV_STREAMING'), [
-      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? esc(s.accountEmail) : 'Nemesis Server, library and watch history'),
+      link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? esc(s.accountEmail) : 'AtlasMedia Server, library and watch history'),
       sw('progressSync', t('SETTINGS_SYNC_PROGRESS'), t('SETTINGS_SYNC_PROGRESS_DESC'), true),
     ]),
   ].join('');
@@ -2453,7 +2453,7 @@ function drawSettings() {
       sw('nightOnly', 'Download overnight', 'Queued downloads start only during the night hours below.', false),
       sel('nightStart', 'Night starts', '', Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]), s.nightStart ?? 1, true),
       sel('nightEnd', 'Night ends', '', Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]), s.nightEnd ?? 7, true),
-      sel('storageLimitGb', 'Storage limit', 'Downloads wait once Nemesis Player uses this much space.', [[0, 'No limit'], [16, '16 GB'], [32, '32 GB'], [64, '64 GB'], [100, '100 GB'], [200, '200 GB'], [500, '500 GB']], s.storageLimitGb ?? 0, true),
+      sel('storageLimitGb', 'Storage limit', 'Downloads wait once AtlasMedia Player uses this much space.', [[0, 'No limit'], [16, '16 GB'], [32, '32 GB'], [64, '64 GB'], [100, '100 GB'], [200, '200 GB'], [500, '500 GB']], s.storageLimitGb ?? 0, true),
       sel('maxConcurrent', 'Downloads at the same time', 'More than one splits your connection between them.', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], s.maxConcurrent ?? 1, true),
     ]),
     `<section class="settings-section"><h2 class="section-title">${t('SETTINGS_DOWNLOAD_QUALITY')}</h2><div class="set">${q.map(([v, ti, d]) => `<button class="r" data-q="${v}"><span class="grow"><b>${ti}</b><small>${d}</small></span><span class="radio ${s.quality === v ? 'on' : ''}"></span></button>`).join('')}</div></section>`,
@@ -2461,8 +2461,8 @@ function drawSettings() {
   else if (settingsTab === 'integrations') body = [
     group(t('SETTINGS_NAV_INTEGRATIONS'), [sw('episodeAlerts', t('SETTINGS_NEW_EPISODES'), t('SETTINGS_NEW_EPISODES_DESC'), false)]),
     group('Home Assistant', [
-      s.signedIn ? '<div class="r"><span class="grow"><b>' + (s.nativeControl ? 'Connected through Nemesis Server' : 'Waiting for Nemesis Server') + '</b><small>Library, Discover and playback controls use the paired connection.</small></span></div>' : '',
-      `<div class="r"><span class="grow"><b>Home Assistant</b><small>Sends play, pause and stop events (event type nemesis_playback) so automations can dim the lights. To control playback from Home Assistant, add the player in Home Assistant when it appears under Discovered (Nemesis integration, installed by the Nemesis Server add-on): play, pause, stop, seek, next episode, volume and play a title.</small></span></div>`,
+      s.signedIn ? '<div class="r"><span class="grow"><b>' + (s.nativeControl ? 'Connected through AtlasMedia Server' : 'Waiting for AtlasMedia Server') + '</b><small>Library, Discover and playback controls use the paired connection.</small></span></div>' : '',
+      `<div class="r"><span class="grow"><b>Home Assistant</b><small>Sends play, pause and stop events (event type nemesis_playback) so automations can dim the lights. To control playback from Home Assistant, add the player in Home Assistant when it appears under Discovered (AtlasMedia integration, installed by the AtlasMedia Server add-on): play, pause, stop, seek, next episode, volume and play a title.</small></span></div>`,
       `<label class="r setting-select"><span class="grow"><b>Server address</b><small>For example http://192.168.1.10:8123</small></span><input id="ha-url" type="url" autocomplete="off" aria-label="Server address" value="${esc(s.homeAssistantUrl || '')}" placeholder="http://homeassistant.local:8123"></label>`,
       `<label class="r setting-select"><span class="grow"><b>Access token</b><small>A long-lived access token from your Home Assistant profile. Stored on this device only; leave empty to remove.</small></span><input id="ha-token" type="password" autocomplete="off" aria-label="Access token" placeholder="${s.hasHomeAssistantToken ? 'Saved' : 'eyJ…'}"></label>`,
       `<label class="r setting-select"><span class="grow"><b>Device name</b><small>Shown in the events, e.g. Living Room TV</small></span><input id="ha-device" type="text" autocomplete="off" aria-label="Device name" value="${esc(s.homeAssistantDevice || '')}"></label>`,
@@ -2476,7 +2476,7 @@ function drawSettings() {
       link('#/diagnostics', 'Error log', 'Review recent errors on this device.'),
       link('#/sync-log', 'Subtitle sync log', 'Every automatic subtitle timing step on this device.'),
       APP ? `<button class="r setting-action" id="check-update"><span class="grow"><b>${t('SETTINGS_CHECK_UPDATES')}</b><small>${t('SETTINGS_CHECK_UPDATES_DESC')}</small></span>${ICON.chev}</button>` : '',
-      APP ? `<label class="r setting-select"><span class="grow"><b>GitHub token for updates</b><small>Only needed while the Nemesis Player repository is private: a fine-grained token with read-only access to its contents. Stored on this device only; leave empty to remove.</small></span>
+      APP ? `<label class="r setting-select"><span class="grow"><b>GitHub token for updates</b><small>Only needed while the AtlasMedia Player repository is private: a fine-grained token with read-only access to its contents. Stored on this device only; leave empty to remove.</small></span>
         <input id="update-token" type="password" autocomplete="off" aria-label="GitHub token for updates" placeholder="${s.hasUpdateToken ? 'Saved' : 'github_pat_…'}"></label>` : '',
       APP ? sw('autoUpdate', t('SETTINGS_AUTO_UPDATE'), t('SETTINGS_AUTO_UPDATE_DESC'), true) : '',
     ]),
@@ -2707,8 +2707,8 @@ route(/^\/config-master$/, async () => {
 
 // ---------------------------------------------------------------- About
 route(/^\/about$/, async () => {
-  $('#app').innerHTML = `${pageHeader('About Nemesis Player', { back: '#/settings' })}<div class="page about-page">
-    <section class="about-card"><img src="/icon-192.png" alt=""><div><h2>Nemesis Player</h2><p>Android media library and player</p></div></section>
+  $('#app').innerHTML = `${pageHeader('About AtlasMedia Player', { back: '#/settings' })}<div class="page about-page">
+    <section class="about-card"><img src="/icon-192.png" alt=""><div><h2>AtlasMedia Player</h2><p>Android media library and player</p></div></section>
     <section class="settings-section"><h2 class="section-title">Installed build</h2><dl class="set about-build" id="build-fields" aria-live="polite"><div class="r"><dt>Version</dt><dd>${APP ? esc(window.Android.version()) : 'Loading…'}</dd></div></dl></section>
     <section class="settings-section"><h2 class="section-title">Release notes</h2><div class="set">
       <div class="r"><span class="grow"><b>Keyboard navigation</b><small>Use the arrows to move between controls. Press Left at the edge of a row for the main menu, Enter to open, and Escape to close.</small></span></div>
@@ -2716,7 +2716,7 @@ route(/^\/about$/, async () => {
       <div class="r"><span class="grow"><b>Build information</b><small>The installed version and Android build number are available here.</small></span></div>
     </div></section>
     <section class="settings-section"><h2 class="section-title">License</h2><div class="set">
-      <div class="r"><span class="grow"><b>Free software, GPL-3.0</b><small>Nemesis Player is free software under the GNU General Public License version 3 or later, with no warranty. Source code: github.com/jfle/Nemesis. Third-party components (Media3, FFmpeg decoder, LibVLC, mpv, OkHttp, NanoHTTPD, jcifs-ng, Eclipse Paho, ZXing, Silero VAD and others) keep their own licenses; their notices ship with the app.</small></span></div>
+      <div class="r"><span class="grow"><b>Free software, GPL-3.0</b><small>AtlasMedia Player is free software under the GNU General Public License version 3 or later, with no warranty. Source code: github.com/jfle/Nemesis. Third-party components (Media3, FFmpeg decoder, LibVLC, mpv, OkHttp, NanoHTTPD, jcifs-ng, Eclipse Paho, ZXing, Silero VAD and others) keep their own licenses; their notices ship with the app.</small></span></div>
     </div></section>
     <section class="settings-section"><h2 class="section-title">Credits</h2><div class="set">
       <div class="r tmdb-credit"><img src="/tmdb-logo.svg" alt="TMDB" width="40" height="40"><span class="grow"><b>The Movie Database (TMDB)</b><small>This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability is provided by JustWatch.</small></span></div>
@@ -2886,12 +2886,12 @@ route(/^\/ai$/, async () => {
   draw();
 });
 
-// ---------------------------------------------------------------- Nemesis Server (library account)
+// ---------------------------------------------------------------- AtlasMedia Server (library account)
 /** The server card: add an address, pair with a QR code, then status, addresses, sign out and diagnostics. */
 function serverBlock(st) {
   if (!st.configured) return `<div class="set server-card">
-      <div id="server-found" class="server-found" role="status"><div class="r"><span class="grow muted">Looking for your Nemesis Server on this network…</span></div></div>
-      <div class="r"><span class="grow"><b>Add your Nemesis Server</b><small>Not found? At home, enter its address on your network (for example 192.168.1.10). Away from home, use its Home Assistant Cloud address, or a DynDNS name or public IP with its HTTPS port (for example myhome.dyndns.org:8443). Your library and watch history live there.</small></span></div>
+      <div id="server-found" class="server-found" role="status"><div class="r"><span class="grow muted">Looking for your AtlasMedia Server on this network…</span></div></div>
+      <div class="r"><span class="grow"><b>Add your AtlasMedia Server</b><small>Not found? At home, enter its address on your network (for example 192.168.1.10). Away from home, use its Home Assistant Cloud address, or a DynDNS name or public IP with its HTTPS port (for example myhome.dyndns.org:8443). Your library and watch history live there.</small></span></div>
       <form id="server-add" class="connect-form"><label for="server-url">Server address</label>
       <input id="server-url" class="ta" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="192.168.1.10:8787" required>
       <div id="server-error" class="form-error" role="alert"></div>
@@ -2942,7 +2942,7 @@ function bindServerBlock(box) {
     if (button) { button.disabled = false; button.textContent = label; }
     const card = box.querySelector('#server-cert');
     card.hidden = false;
-    card.innerHTML = `<div class="r"><span class="grow"><b>Trust this server’s certificate?</b><small>${esc(c.address)} uses its own certificate instead of one from a public authority. Check that this fingerprint is the same as the one in your Nemesis Server’s settings. If it is, the player trusts only this certificate for this address, and refuses it if it ever changes.</small></span></div>
+    card.innerHTML = `<div class="r"><span class="grow"><b>Trust this server’s certificate?</b><small>${esc(c.address)} uses its own certificate instead of one from a public authority. Check that this fingerprint is the same as the one in your AtlasMedia Server’s settings. If it is, the player trusts only this certificate for this address, and refuses it if it ever changes.</small></span></div>
       <code class="fingerprint" aria-label="Certificate fingerprint">${esc(c.fingerprint)}</code>
       <p class="muted small">${esc(c.subject || '')}${c.expires ? ` · valid until ${esc(new Date(c.expires).toLocaleDateString())}` : ''}</p>
       <div class="row-actions"><button class="btn blue" id="cert-trust">They match, trust it</button><button class="btn grey" id="cert-cancel">Cancel</button></div>`;
@@ -2950,15 +2950,15 @@ function bindServerBlock(box) {
     card.querySelector('#cert-cancel').onclick = () => { card.hidden = true; card.innerHTML = ''; };
     card.querySelector('#cert-trust').focus();
   };
-  // Home Assistant announces itself on the network; the Nemesis Server add-on answers on the same host.
+  // Home Assistant announces itself on the network; the AtlasMedia Server add-on answers on the same host.
   const found = box.querySelector('#server-found');
   if (found && !found.dataset.searched) {
     found.dataset.searched = '1';
     api('/api/server/discover').then((r) => {
       if (!found.isConnected) return;
       const servers = (r.servers || []).filter((x) => !x.known);
-      found.innerHTML = servers.length ? servers.map((x) => `<div class="r"><span class="grow"><b>Found: ${esc(x.name || 'Nemesis Server')}</b><small>Home Assistant at ${esc(x.host)}</small></span><button class="btn blue" data-found-url="${esc(x.url)}">Connect</button></div>`).join('')
-        : '<div class="r"><span class="grow muted">No Nemesis Server found on this network. Enter its address below.</span></div>';
+      found.innerHTML = servers.length ? servers.map((x) => `<div class="r"><span class="grow"><b>Found: ${esc(x.name || 'AtlasMedia Server')}</b><small>Home Assistant at ${esc(x.host)}</small></span><button class="btn blue" data-found-url="${esc(x.url)}">Connect</button></div>`).join('')
+        : '<div class="r"><span class="grow muted">No AtlasMedia Server found on this network. Enter its address below.</span></div>';
       found.querySelectorAll('[data-found-url]').forEach((b) => { b.onclick = () => add(b.dataset.foundUrl, b); });
       navigation.focus(found.querySelector('[data-found-url]') || box.querySelector('#server-url'));
     }).catch(() => { if (found.isConnected) found.innerHTML = ''; });
@@ -2985,7 +2985,7 @@ function bindServerBlock(box) {
   const on = (id, fn) => { const b = box.querySelector(id); if (b) b.onclick = fn; };
   on('#server-check', async (event) => { event.currentTarget.disabled = true; try { refresh(await api('/api/server/connect', {})); } catch (e) { toast(e.message); } });
   on('#server-signout', async () => {
-    if (!confirm('Sign this player out of your Nemesis Server? It stops syncing until you pair it again.')) return;
+    if (!confirm('Sign this player out of your AtlasMedia Server? It stops syncing until you pair it again.')) return;
     try { LIB = null; resetAccountCache(); refresh(await api('/api/server/signout', {})); } catch (e) { toast(e.message); }
   });
   on('#server-forget', async () => {
@@ -3048,24 +3048,24 @@ route(/^\/(sources|setup)$/, async (view) => {
   const server = await api('/api/server/status').catch(() => ({ configured: false, signedIn: false, addresses: [] }));
   if (location.hash !== `#/${view}`) return;
   const acct = `<div id="server-box">${serverBlock(server)}</div>`;
-  const heading = setup ? (c.signedIn ? "Server connected" : "Connect your Nemesis Server") : "Server & sources";
+  const heading = setup ? (c.signedIn ? "Server connected" : "Connect your AtlasMedia Server") : "Server & sources";
   const setupPanel = setup ? `<section class="setup-panel">
     <img class="welcome-logo" src="/icon-192.png" alt="">
-    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Add your AIOStreams link to play and download titles.") : "Pair this player with your Nemesis Server to sync your library and watch history."}</p>
+    <p>${c.signedIn ? (hasSources ? "Your library and download sources are ready." : "Your library is ready. Add your AIOStreams link to play and download titles.") : "Pair this player with your AtlasMedia Server to sync your library and watch history."}</p>
     ${audioLanguageField(c)}
     ${acct}<div id="out" role="status"></div>
     <div class="row-actions"><a class="btn ${c.signedIn ? "blue" : "grey"}" href="#/${c.signedIn ? "library" : "downloads"}">${c.signedIn ? "Open My Library" : "Set up later"}</a>${!hasSources ? (APP ? '<button class="btn grey" id="aio-setup-first">Set up AIOStreams</button>' : '<a class="btn grey" href="#/sources">Manage sources</a>') : ""}</div>
   </section>` : "";
   $('#app').innerHTML = `${pageHeader(heading, { back: setup ? '#/library' : '#/settings' })}<div class="page">${setup ? setupPanel : `
-    <div class="section-title">Nemesis Server</div>${acct}<div id="out" style="margin-top:10px"></div>
+    <div class="section-title">AtlasMedia Server</div>${acct}<div id="out" style="margin-top:10px"></div>
     <div class="section-title">Stream source: AIOStreams</div>
-    ${c.serverSource ? '<p class="muted">AIOStreams is managed by Nemesis Server. Change it in Home Assistant under Nemesis Server settings. Stream rules still apply on this device.</p>' : ''}
+    ${c.serverSource ? '<p class="muted">AIOStreams is managed by AtlasMedia Server. Change it in Home Assistant under AtlasMedia Server settings. Stream rules still apply on this device.</p>' : ''}
     <div ${c.serverSource ? 'hidden' : ''}>
-    <p class="muted small">Nemesis has no sources of its own. It plays what your AIOStreams instance finds, and applies your stream rules to every result. Any AIOStreams instance works: a public one, for example ElfHosted's, or your own.</p>
+    <p class="muted small">AtlasMedia has no sources of its own. It plays what your AIOStreams instance finds, and applies your stream rules to every result. Any AIOStreams instance works: a public one, for example ElfHosted's, or your own.</p>
     <label class="small muted" for="aio-instance">AIOStreams instance address</label>
     <input id="aio-instance" class="ta" type="url" spellcheck="false" autocapitalize="none" placeholder="for example https://aiostreams.elfhosted.com" value="">
     <div class="set aio-card">
-      ${APP ? `<button class="r setting-action" id="aio-setup"><span class="grow"><b>${hasSources ? 'Change AIOStreams setup' : 'Set up AIOStreams here'}</b><small>Opens that instance's setup page in the player. Add your debrid service and the stream add-ons you want, then press Install at the end: Nemesis saves the link by itself.</small></span>${ICON.chev}</button>` : ''}
+      ${APP ? `<button class="r setting-action" id="aio-setup"><span class="grow"><b>${hasSources ? 'Change AIOStreams setup' : 'Set up AIOStreams here'}</b><small>Opens that instance's setup page in the player. Add your debrid service and the stream add-ons you want, then press Install at the end: AtlasMedia saves the link by itself.</small></span>${ICON.chev}</button>` : ''}
       <div class="r"><span class="grow"><b>${APP ? 'Or set it up on a phone or computer' : 'Set it up on its own page'}</b><small>Open that instance's page (a QR code appears once you enter its address), set it up and install, then paste the install link below (stremio:// links work too). Typing is easier from a phone: see Settings › General.</small></span>
         <span id="aio-qr" class="aio-qr" aria-hidden="true"></span></div>
     </div>
@@ -3158,7 +3158,7 @@ if (APP && window.Android.isTelevision?.()) document.body.classList.add('tv');
 
 // ---------------------------------------------------------------- In-app updates
 function updateSheet(u) {
-  sheet(`<h3>Nemesis Player ${esc(u.latest)} is available</h3><p class="sheet-copy muted">You have ${esc(u.current)}.${u.notes ? ` ${esc(u.notes)}` : ''}</p>
+  sheet(`<h3>AtlasMedia Player ${esc(u.latest)} is available</h3><p class="sheet-copy muted">You have ${esc(u.current)}.${u.notes ? ` ${esc(u.notes)}` : ''}</p>
     <button class="opt" id="update-install">${ICON.down}<span>Download and install</span></button>`);
   $('#update-install').onclick = (event) => installUpdate(event.currentTarget);
 }
@@ -3173,7 +3173,7 @@ async function installUpdate(button) {
     if (u.state === 'downloading') { label.textContent = `Downloading… ${u.progress}%`; return; }
     clearInterval(poll);
     button.disabled = false;
-    if (u.state === 'permission') label.textContent = 'Allow “Install unknown apps” for Nemesis Player, come back and press again';
+    if (u.state === 'permission') label.textContent = 'Allow “Install unknown apps” for AtlasMedia Player, come back and press again';
     else if (u.state === 'installing') label.textContent = 'Confirm the installation on screen';
     else if (u.state === 'error') { label.textContent = 'Try again'; toast(u.error || 'Update failed'); }
     if (u.error && u.state !== 'error') toast(u.error);
@@ -3386,7 +3386,7 @@ async function drawStreamRules(focusId) {
       toggle('R', 'preferSurround', 'Prefer surround sound', '5.1/7.1, Dolby Digital Plus, Atmos, DTS and TrueHD move up.'),
     ]),
     section(t('RULES_GROUPS'), [
-      note('The release group is the name at the end of a file, for example …x264-<b>FLUX</b>. Nemesis already uses it to match subtitles. Blocked groups never appear; preferred groups move up when everything else is equal.'),
+      note('The release group is the name at the end of a file, for example …x264-<b>FLUX</b>. AtlasMedia already uses it to match subtitles. Blocked groups never appear; preferred groups move up when everything else is equal.'),
       list('R', 'preferredGroups', 'Preferred groups', 'Groups whose files you trust.', { placeholder: 'e.g. FLUX, NTb' }),
       list('R', 'blockedGroups', 'Blocked groups', 'Groups known for fake files, bad encodes or burned-in subtitles.', { placeholder: 'e.g. YIFY' }),
     ]),
@@ -3405,7 +3405,7 @@ async function drawStreamRules(focusId) {
       toggle('C', 'hideAnime', 'Leave out anime', ''),
       list('C', 'countries', 'Leave out titles produced in', `${C.countries.length} ${C.countries.length === 1 ? 'country' : 'countries'}.`, { nameOf: (v) => countryName[v] || v, pick: RULES_OPTS.countries.map((c) => [c.code, c.name]) }),
       list('C', 'languages', 'Leave out titles originally in', `${C.languages.length} ${C.languages.length === 1 ? 'language' : 'languages'}.`, { nameOf: (v) => langName[v] || v, pick: RULES_OPTS.languages.map((l) => [l.code, l.name]) }),
-      `<button class="r setting-action" id="content-reset"><span class="grow"><b>Restore the built-in lists</b><small>The countries and languages Nemesis left out before these settings existed.</small></span>${ICON.refresh}</button>`,
+      `<button class="r setting-action" id="content-reset"><span class="grow"><b>Restore the built-in lists</b><small>The countries and languages AtlasMedia left out before these settings existed.</small></span>${ICON.refresh}</button>`,
     ]),
   ].join('');
 

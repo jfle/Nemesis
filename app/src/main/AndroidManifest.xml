@@ -25,7 +25,7 @@
 
     <application
         android:name=".NemesisApp"
-        android:label="Nemesis Player"
+        android:label="AtlasMedia Player"
         android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"

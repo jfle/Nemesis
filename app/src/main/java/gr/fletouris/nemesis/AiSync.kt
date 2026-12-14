@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The subtitle translation providers live on the paired Nemesis Server, so a
+ * The subtitle translation providers live on the paired AtlasMedia Server, so a
  * key is entered once and every device and the browser player use it.
  */
 internal object AiSync {

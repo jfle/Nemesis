@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 4.1 — My Apps: other Android apps (for example Greek TV Lite) that the user adds in Settings › My Apps
- * and opens from Nemesis Player's My Apps page. Only package names are stored (Config.myApps, in the user's order).
+ * and opens from AtlasMedia Player's My Apps page. Only package names are stored (Config.myApps, in the user's order).
  */
 object MyApps {
     const val MAX = 40
@@ -72,7 +72,7 @@ object MyApps {
     fun lock(token: String?) { if (token != null) sessions.remove(token) }
     fun lockAll() = sessions.clear()
 
-    /** Every app on this device that can be opened (phone/tablet launcher or Google TV launcher), except Nemesis Player itself.
+    /** Every app on this device that can be opened (phone/tablet launcher or Google TV launcher), except AtlasMedia Player itself.
      *  Hidden apps are left out entirely unless unlocked, so this list never gives them away. */
     fun installed(c: Context, unlocked: Boolean): JSONArray {
         val pm = c.packageManager

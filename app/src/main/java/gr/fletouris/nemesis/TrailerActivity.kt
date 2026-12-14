@@ -21,7 +21,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
 /**
- * Plays a title's YouTube trailer inside Nemesis Player, full screen, with the privacy-enhanced embedded player:
+ * Plays a title's YouTube trailer inside AtlasMedia Player, full screen, with the privacy-enhanced embedded player:
  * no YouTube app, no account or profile chooser. The remote controls it: OK / Play pauses and resumes,
  * Left / Right seek 10 seconds, Back closes. If the embed refuses to play, the YouTube app is the fallback.
  */

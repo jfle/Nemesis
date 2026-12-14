@@ -138,7 +138,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         if (title.isBlank()) ui.loadOnlineTitles(id)
         val castControls = ui.extras
         val url = online?.str("url")?.takeIf { PlaybackLauncher.headers(online).isEmpty() }
-        casting = CastPlayback(this, url, local?.video, { title.ifBlank { "Nemesis Player" } }, { player?.time ?: 0 }, {
+        casting = CastPlayback(this, url, local?.video, { title.ifBlank { "AtlasMedia Player" } }, { player?.time ?: 0 }, {
             selectedAddonSubtitle?.let { CastPlayback.Caption(it, selectedAddonLanguage ?: "und", subDelayMs) }
                 ?: local?.subs?.firstOrNull()?.let { CastPlayback.Caption(it.file, it.lang) }
         }, { player?.pause() }).also { it.attach(castControls, ::button) }

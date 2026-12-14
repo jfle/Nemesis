@@ -126,9 +126,9 @@ internal class OnlineSubtitlePicker(
             val prompt = AlertDialog.Builder(activity)
                 .setTitle(tr("Translate the built-in subtitles?", "Μετάφραση των ενσωματωμένων υποτίτλων;"))
                 .setMessage(tr(
-                    "No $into subtitles were found. Nemesis can translate the $from subtitles built into this video while you watch.\n\n" +
+                    "No $into subtitles were found. AtlasMedia can translate the $from subtitles built into this video while you watch.\n\n" +
                         "To do this it reads the video a second time over the network. This uses extra Wi-Fi and can cause buffering on a slow connection.",
-                    "Δεν βρέθηκαν υπότιτλοι στη γλώσσα σας. Το Nemesis μπορεί να μεταφράζει τους ενσωματωμένους υπότιτλους ($from) όσο βλέπετε.\n\n" +
+                    "Δεν βρέθηκαν υπότιτλοι στη γλώσσα σας. Το AtlasMedia μπορεί να μεταφράζει τους ενσωματωμένους υπότιτλους ($from) όσο βλέπετε.\n\n" +
                         "Για αυτό διαβάζει το βίντεο δεύτερη φορά από το δίκτυο. Χρησιμοποιεί επιπλέον Wi-Fi και μπορεί να προκαλέσει διακοπές σε αργή σύνδεση."))
                 .setPositiveButton(tr("Translate", "Μετάφραση")) { _, _ -> if (cont.isActive) cont.resume(true) }
                 .setNegativeButton(tr("Not now", "Όχι τώρα")) { _, _ -> if (cont.isActive) cont.resume(false) }
@@ -271,7 +271,7 @@ internal class OnlineSubtitlePicker(
         }
     }
 
-    /** The receiver app may read a shared subtitle after the Nemesis Player picker closes. */
+    /** The receiver app may read a shared subtitle after the AtlasMedia Player picker closes. */
     fun keepForExternalPlayback(file: File) {
         files.entries.removeAll { it.value == file }
     }

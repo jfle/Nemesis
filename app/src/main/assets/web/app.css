@@ -190,7 +190,7 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 .iconbtn{margin-left:auto;background:none;border:0;color:#fff;font-size:22px;padding:6px 10px}
 @media (min-width:700px){.lgrid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 14px}}
 
-/* Nemesis Player identity and account setup */
+/* AtlasMedia Player identity and account setup */
 .wordmark { color:var(--accent); font-size:.76rem; font-weight:700; letter-spacing:.1em; }
 .top h1 { line-height:1.15; }
 .top #librefresh { margin-left:auto; }
@@ -1011,7 +1011,7 @@ select option { background: var(--bg2); color: var(--text); }
 .pair-text .btn { width: auto; display: inline-flex; }
 @media (max-width: 759px) { .top { padding-left: 120px; } }
 
-/* 6.1: Nemesis Server features: Watchlist, favorites, ratings and the notifications bell. */
+/* 6.1: AtlasMedia Server features: Watchlist, favorites, ratings and the notifications bell. */
 .mact[data-srv="favorite"].on svg { fill: #ff5d8f; stroke: #ff5d8f; }
 .mact[data-srv="watchlist"].on svg { fill: var(--accent, #9a8bff); }
 .mact[data-srv="rate"].on svg { fill: #ffc861; stroke: #ffc861; }
