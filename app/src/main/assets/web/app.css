@@ -1073,3 +1073,34 @@ body.nav-away #navigation:not(.expanded):not(:focus-within) { opacity: 0; transf
 /* AIOStreams (ElfHosted) setup card: the QR code opens the configure page on a phone. */
 .aio-qr img { width: 120px; height: 120px; background: #fff; border-radius: 12px; padding: 6px; image-rendering: pixelated; display: block; }
 .aio-qr:empty { display: none; }
+
+/* 6.8 screen saver: slow pan across backdrops, text that shifts every minute, then a dim clock that wanders. */
+#screensaver { position:fixed; inset:0; z-index:10000; background:#000; color:#fff; overflow:hidden; cursor:none; opacity:0; transition:opacity 1.2s ease; }
+#screensaver.on { opacity:1; }
+#screensaver .ss-slide { position:absolute; inset:-6%; background:center/cover no-repeat; opacity:0; transition:opacity 2.5s ease; will-change:transform,opacity; }
+#screensaver .ss-slide.show { opacity:.78; }
+#screensaver .ss-slide.pan { animation:ss-pan 32s linear forwards; }
+#screensaver .ss-slide.pan[data-dir="1"] { animation-name:ss-pan-b; }
+#screensaver .ss-slide.pan[data-dir="2"] { animation-name:ss-pan-c; }
+#screensaver .ss-slide.pan[data-dir="3"] { animation-name:ss-pan-d; }
+@keyframes ss-pan { from { transform:scale(1) translate(0,0); } to { transform:scale(1.08) translate(-2%,-1.5%); } }
+@keyframes ss-pan-b { from { transform:scale(1.08) translate(2%,1%); } to { transform:scale(1) translate(0,0); } }
+@keyframes ss-pan-c { from { transform:scale(1) translate(0,0); } to { transform:scale(1.08) translate(2%,-1.5%); } }
+@keyframes ss-pan-d { from { transform:scale(1.08) translate(-2%,1%); } to { transform:scale(1) translate(0,0); } }
+#screensaver .ss-shade { position:absolute; inset:0; background:linear-gradient(to top, rgba(0,0,0,.85) 0%, rgba(0,0,0,.25) 45%, rgba(0,0,0,0) 70%), linear-gradient(to left, rgba(0,0,0,.55), rgba(0,0,0,0) 35%); }
+#screensaver .ss-info { position:absolute; left:6vw; bottom:8vh; max-width:52vw; transition:transform 3s ease, opacity 1s ease; }
+#screensaver .ss-logo { display:block; max-width:min(36vw,520px); max-height:18vh; object-fit:contain; object-position:left bottom; filter:drop-shadow(0 2px 12px rgba(0,0,0,.6)); }
+#screensaver .ss-name { margin:0; font-size:clamp(28px,4.2vw,64px); font-weight:750; line-height:1.05; text-shadow:0 2px 14px rgba(0,0,0,.7); }
+#screensaver .ss-line { margin:14px 0 0; font-size:clamp(16px,1.7vw,26px); font-weight:600; color:rgba(255,255,255,.9); }
+#screensaver .ss-line:empty { display:none; }
+#screensaver .ss-hint { margin:10px 0 0; font-size:clamp(12px,1vw,16px); color:rgba(255,255,255,.5); }
+#screensaver .ss-corner { position:absolute; right:5vw; top:6vh; text-align:right; transition:transform 3s ease, opacity 1s ease; }
+#screensaver .ss-clock { font-size:clamp(28px,3.4vw,56px); font-weight:700; font-variant-numeric:tabular-nums; text-shadow:0 2px 12px rgba(0,0,0,.7); }
+#screensaver .ss-status { margin-top:4px; font-size:clamp(12px,1.1vw,17px); color:rgba(255,255,255,.7); }
+/* clock-only and the dark phases: the clock drifts across the screen (its position is set from saver.js) */
+#screensaver:not([data-phase="slides"]) .ss-info { opacity:0; }
+#screensaver:not([data-phase="slides"]) .ss-corner { left:0; top:0; right:auto; text-align:left; transition:transform 6s ease, opacity 1s ease; }
+#screensaver[data-phase="clock"] .ss-clock { color:rgba(255,255,255,.75); }
+#screensaver[data-phase="dim"] .ss-corner, #screensaver[data-phase="sleep"] .ss-corner { opacity:.28; }
+#screensaver[data-phase="dim"] .ss-status, #screensaver[data-phase="sleep"] .ss-status { display:none; }
+@media (prefers-reduced-motion: reduce) { #screensaver .ss-slide.pan { animation:none; } }

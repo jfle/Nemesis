@@ -115,7 +115,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         if (get) {
             when {
                 p == "/" || p == "/index.html" -> return asset("index.html")
-                p in listOf("/i18n.js", "/navigation.js", "/app.js", "/app.css", "/icon-192.png", "/icon-512.png") -> return asset(p.drop(1))
+                p in listOf("/i18n.js", "/navigation.js", "/app.js", "/saver.js", "/app.css", "/icon-192.png", "/icon-512.png") -> return asset(p.drop(1))
                 p == "/api/build-info" -> return json(JSONObject()
                     .put("version", BuildConfig.VERSION_NAME).put("build", BuildConfig.VERSION_CODE)
                     .put("buildType", BuildConfig.BUILD_TYPE))
@@ -178,6 +178,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     .put("signedIn", Core.account.signedIn))
                 p == "/api/calendar" -> return json(JSONObject().put("items", Core.browse.calendar()))
                 p == "/api/continue" -> return json(JSONObject().put("items", Core.browse.continueWatching()))
+                p == "/api/screensaver" -> return json(JSONObject().put("slides",
+                    if (Core.cfg.saverContent == "clock") JSONArray() else Core.browse.screenSaverSlides(Core.cfg.saverContent)))
                 p == "/api/apps" -> {
                     val open = MyApps.unlocked(s.parameters["token"]?.firstOrNull())
                     return json(JSONObject().put("apps", MyApps.mine(ctx, open)).put("hasPin", Core.cfg.hasAppsPin).put("unlocked", open))

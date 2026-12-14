@@ -184,6 +184,8 @@ class PlayerActivity : AppCompatActivity() {
         ui.right.addView(ui.icon(R.drawable.ic_player_settings, tr("Playback", "Αναπαραγωγή")) { playbackDialog() })
         if (canPip()) ui.right.addView(ui.icon(R.drawable.ic_player_pip, tr("Picture in picture", "Εικόνα σε εικόνα")) { enterPip() })
         ui.addTo(root)
+        ui.saver.titleId = { id }
+        ui.saver.resume = { togglePause() }
         ui.onVisibility = { shown -> view.subtitleView?.setBottomPaddingFraction(if (shown) 0.24f else SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION) }
         root.setOnClickListener { if (ui.visible) { handler.removeCallbacks(hideChrome); currentFocus?.clearFocus(); ui.visible = false } else showChrome() }
         nextBtn = playerButton(tr("Next episode", "Επόμενο επεισόδιο")) { playNext() }.apply {
@@ -615,7 +617,13 @@ class PlayerActivity : AppCompatActivity() {
         applyChoice("addon", update)
     }
 
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (::ui.isInitialized && ui.saver.intercept(event)) return true
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (::ui.isInitialized && ui.saver.intercept(event)) return true
         if (::ui.isInitialized && ui.handleKey(event, player?.isCurrentMediaItemSeekable == true, remoteSeek, ::togglePause, ::showChrome) {
                 handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000)
             }) return true

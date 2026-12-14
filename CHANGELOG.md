@@ -2,6 +2,13 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.8.0
+
+- Screen saver. After a few minutes without input it shows backdrops from Continue watching, upcoming episodes and your library. Press OK to open the title on screen, or any other key to return to where you were.
+- A video left paused for 3 minutes is covered by its backdrop with the paused position and the time left. Press OK to resume.
+- Burn-in protection: text and the clock move every minute, the screen fades to a dim wandering clock after 30 minutes, and the screen may sleep an hour later. Downloads keep running.
+- Settings › General › Screen saver: on or off, delay, content (smart, library only or clock only), dim and sleep times. On by default on TVs. On phones and tablets it is off by default, and the screen now locks normally while you browse.
+
 ## 6.7.0
 
 - Library opens from local history during background sync. Watched separates completed movies and series from Remaining.

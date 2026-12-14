@@ -58,6 +58,16 @@ class Config(private val ctx: Context) {
     /** The subtitle language first, then the source languages: what players and downloads look for. */
     val subtitleLangs: List<String> get() = (listOf(subtitleLanguage) + subtitleSources).distinct()
     @Volatile var launchOnBoot = false
+    // 6.8: screen saver. null = the device default (on for a TV, off on phones and tablets).
+    @Volatile var screenSaver: Boolean? = null
+    @Volatile var saverDelay = 5               // minutes without input before it starts while browsing
+    @Volatile var saverContent = "smart"       // smart | library | clock
+    @Volatile var saverDim = 30                // minutes before it fades to a near-black clock (0 = never)
+    @Volatile var saverSleep = 60              // minutes after dimming before the TV may sleep (0 = never)
+    val isTelevision: Boolean get() = ctx.packageManager.hasSystemFeature("android.software.leanback")
+    val screenSaverOn: Boolean get() = screenSaver ?: isTelevision
+    /** The screen stays on while the app is open on a TV, or wherever the screen saver protects it. */
+    val keepScreenOn: Boolean get() = isTelevision || screenSaverOn
     var maxSubsPerLang = 2
     var maxConcurrent = 1
     // Travel-friendly downloads
@@ -144,6 +154,11 @@ class Config(private val ctx: Context) {
             ?: j.optJSONArray("subtitleLangs")?.let { legacySources(list(it)) } ?: listOf("eng")
         showSourceFallback = j.optBoolean("showSourceFallback", true)
         launchOnBoot = j.optBoolean("launchOnBoot")
+        screenSaver = if (j.has("screenSaver") && !j.isNull("screenSaver")) j.optBoolean("screenSaver") else null
+        saverDelay = j.optInt("saverDelay", 5).takeIf { it in SAVER_DELAYS } ?: 5
+        saverContent = j.optString("saverContent", "smart").takeIf { it in SAVER_CONTENT } ?: "smart"
+        saverDim = j.optInt("saverDim", 30).takeIf { it in SAVER_DIMS } ?: 30
+        saverSleep = j.optInt("saverSleep", 60).takeIf { it in SAVER_SLEEPS } ?: 60
         maxSubsPerLang = j.optInt("maxSubsPerLang", maxSubsPerLang)
         maxConcurrent = j.optInt("maxConcurrent", maxConcurrent)
         wifiOnly = j.optBoolean("wifiOnly", false); nightOnly = j.optBoolean("nightOnly", false)
@@ -207,6 +222,8 @@ class Config(private val ctx: Context) {
         put("translationLanguage", translationLanguage ?: JSONObject.NULL); put("subtitleLanguage", subtitleLanguage)
         put("translationLanguages", JSONObject(AiKinds.languages))
         put("launchOnBoot", launchOnBoot)
+        put("screenSaver", screenSaver ?: JSONObject.NULL); put("saverDelay", saverDelay); put("saverContent", saverContent)
+        put("saverDim", saverDim); put("saverSleep", saverSleep)
         put("maxSubsPerLang", maxSubsPerLang); put("maxConcurrent", maxConcurrent)
         put("wifiOnly", wifiOnly); put("nightOnly", nightOnly); put("nightStart", nightStart); put("nightEnd", nightEnd); put("storageLimitGb", storageLimitGb)
         put("homeAssistantUrl", homeAssistantUrl ?: JSONObject.NULL); put("homeAssistantToken", homeAssistantToken ?: JSONObject.NULL); put("homeAssistantDevice", homeAssistantDevice)
@@ -224,6 +241,7 @@ class Config(private val ctx: Context) {
     @Synchronized fun publicJson(): JSONObject = toJson().apply {
         put("serverSource", serverSource != null)
         put("nativeControl", NativeControl.connected)
+        put("screenSaver", screenSaverOn); put("isTelevision", isTelevision)
         remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
         remove("myApps"); remove("myAppsHidden"); remove("appsPinSalt"); remove("appsPinHash")   // only through /api/apps
         put("hasAppsPin", appsPinHash != null)
@@ -325,6 +343,11 @@ class Config(private val ctx: Context) {
         else if (p.has("subtitleLangs")) subtitleSources = legacySources(list(p.get("subtitleLangs"))) // an older player's settings
         if (p.has("showSourceFallback")) showSourceFallback = p.optBoolean("showSourceFallback")
         if (p.has("launchOnBoot")) launchOnBoot = p.optBoolean("launchOnBoot")
+        if (p.has("screenSaver")) screenSaver = if (p.isNull("screenSaver")) null else p.optBoolean("screenSaver")
+        if (p.optInt("saverDelay") in SAVER_DELAYS) saverDelay = p.optInt("saverDelay")
+        if (p.optString("saverContent") in SAVER_CONTENT) saverContent = p.optString("saverContent")
+        if (p.has("saverDim") && p.optInt("saverDim") in SAVER_DIMS) saverDim = p.optInt("saverDim")
+        if (p.has("saverSleep") && p.optInt("saverSleep") in SAVER_SLEEPS) saverSleep = p.optInt("saverSleep")
         if (p.has("maxSubsPerLang")) maxSubsPerLang = p.optInt("maxSubsPerLang", 2).coerceIn(1, 5)
         if (p.has("maxConcurrent")) maxConcurrent = p.optInt("maxConcurrent", 1).coerceIn(1, 4)
         if (p.has("wifiOnly")) wifiOnly = p.optBoolean("wifiOnly")
@@ -344,12 +367,16 @@ class Config(private val ctx: Context) {
     }
 
     companion object {
-        private val DEVICE_SETTINGS = setOf("homeAssistantDevice", "downloadDir", "translationLanguages")
+        private val DEVICE_SETTINGS = setOf("screenSaver", "homeAssistantDevice", "downloadDir", "translationLanguages")
         private val REGION = Regex("[A-Z]{2}")
         private val LANGUAGE = Regex("[a-z]{2}-[A-Z]{2}")
         val UI_LANGUAGES = setOf("en", "el")
         val UI_ZOOMS = setOf(60, 70, 80, 90, 100, 115, 130)
         val NEXT_POPUPS = setOf(0, 10, 15, 20, 30)
+        val SAVER_DELAYS = setOf(2, 5, 10, 15)
+        val SAVER_CONTENT = setOf("smart", "library", "clock")
+        val SAVER_DIMS = setOf(0, 15, 30, 60)
+        val SAVER_SLEEPS = setOf(0, 60, 120)
         val SUB_COLORS = setOf("#FFFFFF", "#FFFF00", "#00FFFF", "#00FF00", "#FF00FF", "#FF0000", "#0000FF", "#000000")
         val SUB_BACKGROUNDS = setOf("none", "semi", "solid")
         val SUB_OUTLINES = setOf("none", "shadow", "outline")
