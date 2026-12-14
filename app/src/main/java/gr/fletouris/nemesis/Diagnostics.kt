@@ -9,7 +9,7 @@ import java.io.FileNotFoundException
 import java.util.concurrent.TimeUnit
 
 /** Bounded, device-local history. Callers supply fixed event names and diagnostic codes. */
-internal class Diagnostics(dir: File) {
+class Diagnostics(dir: File) {
     val translations = Journal(File(dir, "translation-history.json"), 100)
     val errors = Journal(File(dir, "error-log.json"), 200)
     /** 5.3.2: every step of automatic subtitle timing (Settings > Subtitle sync log, /api/diagnostics/sync). */

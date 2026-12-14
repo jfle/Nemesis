@@ -155,7 +155,7 @@ internal class OnlineSubtitlePicker(
 
     /** True while streaming in a built-in player with an AI provider set up: built-in subtitles can be translated. */
     private fun canTranslateBuiltIn() = downloaded == null && playbackPosition != null && stream.optString("url").startsWith("http") &&
-        Core.ai.store.mode != "off" && Core.ai.store.hasAnyProvider()
+        Core.ai.canTranslate()
 
     private fun trackLabel(t: MkvTextTrack): String {
         val code = U.normLang(t.lang.substringBefore('-'))

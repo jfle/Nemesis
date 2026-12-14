@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.10.0
+
+- **Translation settings live on AtlasMedia Server.** Provider keys and their order are set once on the server and used by every client. This device only chooses when to translate: Automatic, Only when I ask, or Off. Nothing about providers is stored on the device any more, and any old `ai-providers.json` is removed.
+- The translation provider editor and the "Test provider" button are gone from Settings > AI subtitles; the page shows the providers the server will use, in order, and links to the server's web player.
+- **Smoother high-bitrate playback on 2 GB TV boxes** such as the Xiaomi Mi Box S 2nd gen. Media3 keeps a shorter, byte-capped forward buffer there, MPV lowers its demuxer cache and drops late frames, and VLC gets a deeper network and file cache. Larger devices keep the previous buffers.
+
 ## 6.9.0
 
 - **Nemesis Player is now AtlasMedia Player**, with a new logo of the Titan Atlas carrying the sky. It works with AtlasMedia Server (formerly Nemesis Server).

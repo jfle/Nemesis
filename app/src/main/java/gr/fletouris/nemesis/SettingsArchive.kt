@@ -38,7 +38,7 @@ internal object SettingsArchive {
         credentials.listFiles().orEmpty().filter { it.isFile && credentialName.matches(it.name) }
             .sortedBy { it.name }.forEach { file -> auth.put(file.name, file.readText()) }
         return JSONObject().put("schema", 1).put("config", Core.cfg.toJson())
-            .put("translation", Core.ai.store.backup()).put("preferences", prefs).put("signIns", auth)
+            .put("translation", JSONObject().put("mode", Core.ai.mode)).put("preferences", prefs).put("signIns", auth)
             .toString().toByteArray(Charsets.UTF_8)
     }
 
@@ -46,7 +46,7 @@ internal object SettingsArchive {
         val snapshot = JSONObject(bytes.toString(Charsets.UTF_8))
         require(snapshot.getInt("schema") == 1)
         val config = snapshot.getJSONObject("config")
-        val ai = snapshot.getJSONObject("translation")
+        val ai = snapshot.optJSONObject("translation")
         val preferences = snapshot.getJSONObject("preferences")
         val auth = snapshot.getJSONObject("signIns")
         val restoredAuth = auth.keys().asSequence().associateWith { name ->
@@ -63,8 +63,8 @@ internal object SettingsArchive {
             edit
         }.toList()
         restoredAuth.forEach { (name, value) -> U.writeAtomic(File(credentials, name), value) }
-        Core.ai.store.restoreBackup(ai)
         edits.forEach { check(it.commit()) }
+        ai?.optString("mode")?.takeIf { it.isNotBlank() }?.let(Core.ai::setMode)
         Core.cfg.restoreBackup(config)
         Core.library.invalidate()
         EpisodeAlerts.schedule(Core.app, Core.cfg.episodeAlerts)

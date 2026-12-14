@@ -106,7 +106,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             .put("settings", c.publicJson().put("quality", c.quality).put("smartDownloads", c.smartDownloads).put("deleteWatched", c.deleteWatched)
                 .put("player", c.player).put("autoOnlineSubs", c.autoOnlineSubs).put("safeAutoStreams", c.safeAutoStreams).put("seekSeconds", c.seekSeconds).put("progressiveSeek", c.progressiveSeek).put("introSkip", c.introSkip).put("episodeAlerts", c.episodeAlerts).put("audioLanguage", c.audioLanguage).put("audioOptions", JSONObject(AudioLanguages.options))
                 .put("audioOrder", JSONArray(AudioLanguages.allowed(c.audioLanguage)))
-                .put("preferCompatible", c.preferCompatible).put("deviceCaps", runCatching { DeviceProbe.describe(DeviceProbe.caps(Core.app)) }.getOrNull() ?: JSONObject.NULL).put("localModel", Core.ai.translator.localStatus() ?: JSONObject.NULL).put("hasSources", c.streamProviders.isNotEmpty()).put("signedIn", Core.account.signedIn).put("accountEmail", Core.nemesis.profileName ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
+                .put("preferCompatible", c.preferCompatible).put("deviceCaps", runCatching { DeviceProbe.describe(DeviceProbe.caps(Core.app)) }.getOrNull() ?: JSONObject.NULL).put("hasSources", c.streamProviders.isNotEmpty()).put("signedIn", Core.account.signedIn).put("accountEmail", Core.nemesis.profileName ?: JSONObject.NULL).put("allFiles", c.hasAllFiles()))
     }
 
     private fun route(s: IHTTPSession): Response {
@@ -132,7 +132,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     JSONArray(Categories.all().map { it.json() })))
                 p == "/api/config-replication" -> return json(ConfigReplication.status())
                 p == "/api/update" -> return json(Updater.check(s.parameters["force"] != null))
-                p == "/api/ai/config" -> return json(Core.ai.store.publicJson())
+                p == "/api/ai/config" -> return json(Core.ai.settings())
             p == "/api/remote" -> return json(RemoteSetup.status())
             p == "/api/sources/aiostreams" -> {
                 // QR code of the AIOStreams instance address the user typed, so it opens on a phone.
@@ -406,33 +406,14 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 Core.library.delete(id); return json(JSONObject().put("ok", true))
             }
             "/api/ai/config" -> {
-                Core.ai.store.update(b)
-                Thread { AiSync.push() }.apply { name = "ai-sync-push" }.start()
-                return json(Core.ai.store.publicJson())
+                Core.ai.setMode(b.getString("mode"))
+                return json(Core.ai.settings())
             }
             "/api/remote/code" -> { RemoteSetup.newCode(); return json(RemoteSetup.status()) }
             "/api/remote/revoke" -> { RemoteSetup.revoke(b.str("id")); return json(RemoteSetup.status()) }
             "/api/remote/enabled" -> {
                 if (RemoteSetup.remoteRequest.get() == true) throw ApiError(403, "Turn this on or off on the TV itself.")
                 RemoteSetup.setEnabled(b.optBoolean("enabled", true)); return json(RemoteSetup.status())
-            }
-            "/api/ai/test" -> {
-                val store = Core.ai.store
-                val prov = if (b.optBoolean("local")) AiTranslator.Prov("local", "custom", "openai", b.optString("model").ifBlank { store.localModel }, b.optString("baseUrl").ifBlank { store.localUrl }.trimEnd('/'), "", true)
-                else {
-                    val kind = AiKinds.all[b.optString("kind")] ?: throw ApiError(400, "Unknown provider")
-                    val stored = store.entries.firstOrNull { it.id == b.optString("id") }?.let { store.keyOf(it) }.orEmpty()
-                    val key = if (b.has("key") && b.optString("key").isNotBlank()) b.optString("key").trim() else stored
-                    if (key.isEmpty() && b.optString("kind") != "custom") throw ApiError(400, "Enter an API key first")
-                    AiTranslator.Prov(b.optString("id"), b.optString("kind"), kind.type, b.optString("model").ifBlank { kind.model }, b.optString("baseUrl").ifBlank { kind.baseUrl }.trimEnd('/'), key, false)
-                }
-                if (prov.baseUrl.isEmpty()) throw ApiError(400, "Enter the address first")
-                return try { val (text, ms) = Core.ai.translator.test(prov); json(JSONObject().put("ok", true).put("sample", text).put("ms", ms)) }
-                catch (e: Exception) {
-                    Core.diagnostics.error("Translation provider test: ${prov.label}", e,
-                        (e as? AiTranslator.AiError)?.status?.takeIf { it > 0 })
-                    json(JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName))
-                }
             }
             "/api/library/ai-subs" -> { Core.ai.retryFor(b.optString("mediaId")); return json(JSONObject().put("ok", true)) }
             "/api/library/subsync" -> { Core.dl.refreshSubs(b.optString("mediaId"), b.optBoolean("audio")); return json(JSONObject().put("ok", true)) }

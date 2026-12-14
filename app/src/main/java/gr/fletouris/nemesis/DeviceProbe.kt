@@ -17,8 +17,19 @@ import kotlin.math.min
  */
 object DeviceProbe {
     @Volatile private var cached: DeviceCaps? = null
+    @Volatile private var cachedLowMemory: Boolean? = null
 
     fun caps(ctx: Context): DeviceCaps = cached ?: runCatching { probe(ctx) }.getOrDefault(DeviceCaps.TABLET).also { cached = it }
+
+    /**
+     * 2 GB TV boxes such as the Xiaomi Mi Box S 2nd gen. The video decoder shares these 2 GB with the
+     * system, so the players keep their buffers short and bounded there.
+     */
+    fun lowMemory(ctx: Context): Boolean = cachedLowMemory ?: run {
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo().also(am::getMemoryInfo)
+        (am.isLowRamDevice || info.totalMem < 3_000_000_000L).also { cachedLowMemory = it }
+    }
 
     private fun hw(info: MediaCodecInfo): Boolean = if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated && !info.isSoftwareOnly else !info.name.startsWith("c2.android") && !info.name.startsWith("OMX.google")
 

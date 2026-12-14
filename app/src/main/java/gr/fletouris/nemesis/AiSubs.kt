@@ -1,13 +1,16 @@
 package gr.fletouris.nemesis
 
+import android.content.Context
 import java.io.File
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.FutureTask
 
 /**
  * Translates release-matched subtitles for streaming or downloaded videos.
  */
-class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: AiStore, val translator: AiTranslator,
+class AiSubs(private val cfg: Config, private val subs: Subtitles, private val account: NemesisAccount,
+             private val diagnostics: Diagnostics, context: Context,
              private val library: Library, private val syncer: SubSyncer, private val cache: File, private val notice: (String) -> Unit) {
     class Outcome(val file: String?, val message: String)
 
@@ -15,8 +18,36 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
     private data class Translation(val cues: List<Cue>, val provider: String)
     private val translations = ConcurrentHashMap<String, FutureTask<Translation>>()
 
-    /** Automatic use after a download: only in "fallback" mode and with something configured. */
-    fun autoFallback(): Boolean = store.mode == "fallback" && store.hasAnyProvider()
+    private val translator = AiTranslator(account::translateLines)
+    private val preferences = context.getSharedPreferences("translation-options", Context.MODE_PRIVATE)
+
+    init {
+        val legacy = File(context.filesDir, "ai-providers.json")
+        if (!preferences.contains("mode")) {
+            val mode = runCatching { JSONObject(legacy.readText()).optString("mode") }.getOrNull()
+            setMode(mode ?: "fallback")
+        }
+        // Provider keys live on AtlasMedia Server now; a stale device copy would only leak them.
+        legacy.delete()
+    }
+
+    val mode: String get() = preferences.getString("mode", "fallback") ?: "fallback"
+    fun setMode(mode: String) {
+        preferences.edit().putString("mode", mode.takeIf { it in listOf("fallback", "manual", "off") } ?: "fallback").apply()
+    }
+
+    fun canTranslate(): Boolean = mode != "off" && account.signedIn
+
+    fun settings(): JSONObject {
+        val server = if (account.signedIn) runCatching { account.translationStatus() }.getOrElse {
+            JSONObject().put("message", it.message)
+        } else JSONObject().put("message", "Pair this player with your AtlasMedia Server first.")
+        return server.put("mode", mode)
+    }
+
+    /** Automatic use after a download when the server has a provider configured. */
+    fun autoFallback(): Boolean = mode == "fallback" && account.signedIn &&
+        runCatching { account.translationStatus().optBoolean("configured") }.getOrDefault(false)
 
     fun targetLang(): String = cfg.subtitleLanguage
 
@@ -50,7 +81,7 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
             val expiry = System.currentTimeMillis() - 30L * 86_400_000
             cache.listFiles()?.filter { it.extension == "srt" && it.lastModified() < expiry }?.forEach { it.delete() }
             U.writeAtomic(File(cache, "${translationKey(cues, code)}.srt"), SubText.toSrt(translated))
-        }.onFailure { translator.diagnostics?.error("Translation cache write", it) }
+        }.onFailure { diagnostics.error("Translation cache write", it) }
     }
 
     private fun translateCached(cues: List<Cue>, code: String, fresh: Boolean = false,
@@ -62,13 +93,10 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
             mine = true
             FutureTask {
                 val cached = if (fresh) null else cachedOnline(cues, code)
-                val caller = Thread.currentThread()
-                cached?.let { Translation(it, "cached translation") } ?: translator.translate(cues, language,
-                    cancelled = { caller.isInterrupted }, progress = progress).let { translated ->
-                    if (translated.failed != 0) throw IllegalArgumentException(incomplete(translated.failed, cues.size) +
-                        (translated.lastError?.let { " · ${it.take(140)}" } ?: ""))
-                    cacheOnline(cues, code, translated.cues)
-                    Translation(translated.cues, translated.used.entries.sortedByDescending { it.value }.joinToString(", ") { it.key })
+                cached?.let { Translation(it, "cached translation") } ?: run {
+                    val translated = translateOnServer(cues, language, progress)
+                    cacheOnline(cues, code, translated)
+                    Translation(translated, "AtlasMedia Server")
                 }
             }
         }
@@ -78,6 +106,21 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
             return result.copy(cues = cues.zip(result.cues) { original, translated -> original.copy(text = translated.text) })
         } finally {
             if (mine) translations.remove(key, task)
+        }
+    }
+
+    /** One translation run, timed for the Settings > Translation history screen. */
+    private fun translateOnServer(cues: List<Cue>, language: String, progress: (Int, Int) -> Unit): List<Cue> {
+        val run = Diagnostics.TranslationRun(cues.size)
+        val started = System.nanoTime()
+        var status = "Failed"
+        try {
+            val translated = translator.translate(cues, language, progress)
+            status = "Completed"
+            return translated
+        } finally {
+            run.attempt(isLocal = false, cues.size, System.nanoTime() - started)
+            diagnostics.translations.add(run.entry(status))
         }
     }
 
@@ -92,7 +135,7 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
     private fun generateLocked(type: String, mediaId: String, dir: File, baseName: String, filename: String?,
                                preferFresh: Boolean = false, onProgress: (Int) -> Unit = {}): Outcome {
         try {
-            if (!store.hasAnyProvider()) return Outcome(null, "No AI provider is set up (Settings → AI subtitles)")
+            if (!canTranslate()) return Outcome(null, "Enable translation and pair with AtlasMedia Server (Settings → AI subtitles)")
             val code = targetLang()
             val local = library.find(mediaId)
             val video = local?.video
@@ -122,7 +165,7 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
                 U.writeAtomic(File(dir, name), SubText.toSrt(r.cues))
                 SubMeta.recordTranslation(dir, baseName, name, src.label)
             } catch (e: Exception) {
-                translator.diagnostics?.error("Saving translated subtitles", e)
+                diagnostics.error("Saving translated subtitles", e)
                 throw e
             }
             library.invalidate()
@@ -135,7 +178,7 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, val store: Ai
     /** Fetches, translates, and synchronizes subtitles without downloading the video again. */
     fun retryFor(mediaId: String) {
         val local = library.find(mediaId) ?: throw IllegalArgumentException("Not in the library")
-        if (!store.hasAnyProvider()) throw IllegalArgumentException("No AI provider is set up (Settings → AI subtitles)")
+        if (!canTranslate()) throw IllegalArgumentException("Enable translation and pair with AtlasMedia Server (Settings → AI subtitles)")
         val id = U.parseId(mediaId)
         val type = if (id.isEpisode) "series" else "movie"
         val video = local.video
