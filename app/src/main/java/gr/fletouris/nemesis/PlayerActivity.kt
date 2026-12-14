@@ -422,15 +422,16 @@ class PlayerActivity : AppCompatActivity() {
         val lowMemory = DeviceProbe.lowMemory(this)
         synchronized(heard) { heard.clear() }
         android.util.Log.i("NemesisPlayer", "Media3 start: tunneling=$tunneled ffmpeg=on lowMemory=$lowMemory")
-        // On a 2 GB TV box (Mi Box S 2nd gen) a minute of 4K is hundreds of MB of buffers, which pushes the
-        // decoder into swap and shows up as stutter. Keep the forward buffer short and cap its bytes there.
+        // The byte cap counts everything the allocator holds, played video included. A back buffer at 4K bitrates
+        // used up the cap on its own, leaving under half a second ahead: play, stall, download, play (6.10.1).
+        // So 2 GB TV boxes keep no back buffer and give the whole cap to what is coming next.
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (lowMemory) 10_000 else 30_000,
+                if (lowMemory) 15_000 else 30_000,
                 if (lowMemory) 45_000 else 120_000,
-                1_000, 2_500)
-            .setBackBuffer(if (lowMemory) 20_000 else 60_000, true)
-            .apply { if (lowMemory) setTargetBufferBytes(48 * 1024 * 1024) }
+                1_500, 4_000)
+            .setBackBuffer(if (lowMemory) 0 else 10_000, true)
+            .apply { if (lowMemory) setTargetBufferBytes(96 * 1024 * 1024) }
             .build()
         val builder = ExoPlayer.Builder(this, factory).setTrackSelector(selector)
             .setSeekBackIncrementMs(SeekControls.stepMs).setSeekForwardIncrementMs(SeekControls.stepMs)
