@@ -2,6 +2,10 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.10.1
+
+- **Fixed play, pause, download, resume on high-bitrate streams.** The Media3 buffer limit was being filled by already-played video, leaving less than half a second ahead. 2 GB TV boxes now keep no back buffer and have a 96 MB forward buffer.
+
 ## 6.10.0
 
 - **Translation settings live on AtlasMedia Server.** Provider keys and their order are set once on the server and used by every client. This device only chooses when to translate: Automatic, Only when I ask, or Off. Nothing about providers is stored on the device any more, and any old `ai-providers.json` is removed.
