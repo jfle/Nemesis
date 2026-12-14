@@ -533,6 +533,54 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         return JSONArray(res.filterNotNull())
     }
 
+    @Volatile private var saverCache: Pair<Long, Pair<String, JSONArray>>? = null
+
+    /**
+     * 6.8 screen saver slides: backdrops with a logo and one line each. "smart" puts Continue watching first, then
+     * upcoming episodes, then the library; "library" uses saved and downloaded titles only. Kept for 30 minutes.
+     */
+    fun screenSaverSlides(content: String): JSONArray {
+        saverCache?.let { (at, v) -> if (v.first == content && System.currentTimeMillis() - at < 30 * 60_000) return v.second }
+        data class Pick(val id: String, val type: String, val name: String, val label: String, val kind: String, val release: Long = 0)
+        val picks = LinkedHashMap<String, Pick>()
+        fun add(p: Pick) { if (p.id.isNotBlank() && p.type in setOf("movie", "series") && p.id !in picks && picks.size < 30) picks[p.id] = p }
+        if (content == "smart") {
+            runCatching { continueWatching() }.getOrNull()?.let { a ->
+                for (i in 0 until minOf(a.length(), 10)) a.optJSONObject(i)?.let { add(Pick(it.optString("id"), it.optString("type"), it.optString("name"), it.optString("label"), "continue")) }
+            }
+            val now = System.currentTimeMillis()
+            runCatching { calendar() }.getOrNull()?.let { a ->
+                for (i in 0 until a.length()) {
+                    val e = a.optJSONObject(i) ?: continue
+                    val release = e.optLong("release")
+                    if (release < now - 86_400_000L || release > now + 8 * 86_400_000L) continue
+                    val show = e.optString("showId").ifBlank { e.optString("id").substringBefore(':') }
+                    add(Pick(show, "series", e.optString("show"), e.optString("code"), "upcoming", release))
+                    if (picks.count { it.value.kind == "upcoming" } >= 6) break
+                }
+            }
+        }
+        val saved = history?.all()?.values.orEmpty().filter { !it.optBoolean("removed") }
+            .sortedByDescending { history?.lastWatched(it.optString("_id")) ?: 0L }
+        val local = runCatching { library.summary() }.getOrNull() ?: JSONArray()
+        val libraryPicks = saved.map { Pick(it.optString("_id"), it.optString("type"), it.optString("name"), "", "library") } +
+            (0 until local.length()).mapNotNull { local.optJSONObject(it) }.map { Pick(it.optString("id"), it.optString("type"), it.optString("name"), "", "library") }
+        libraryPicks.shuffled().forEach(::add)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val slides = try {
+            pool.invokeAll(picks.values.map { p -> java.util.concurrent.Callable {
+                runCatching {
+                    val t = title(p.type, p.id, summary = true)
+                    val bg = t.str("background") ?: return@runCatching null
+                    JSONObject().put("id", p.id).put("type", p.type).put("name", t.str("name") ?: p.name)
+                        .put("label", p.label).put("kind", p.kind).put("release", p.release)
+                        .put("background", bg).put("logo", t.opt("logo") ?: JSONObject.NULL)
+                }.getOrNull()
+            } }, 40, java.util.concurrent.TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+        } finally { pool.shutdownNow() }
+        return JSONArray(slides).also { if (slides.isNotEmpty()) saverCache = System.currentTimeMillis() to (content to it) }
+    }
+
     private val ladder = StreamRank.LADDER
 
     private val streamCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, JSONObject>>()

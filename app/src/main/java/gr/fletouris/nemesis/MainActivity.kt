@@ -125,8 +125,9 @@ class MainActivity : AppCompatActivity() {
             addJavascriptInterface(Bridge(), "Android")
         }
         root.addView(web, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        // the screen never dims or sleeps while Nemesis Player is open (downloads and browsing, as well as the player)
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // On a TV, or wherever the screen saver is on, the screen stays on while the app is open; the screen saver
+        // protects it from burn-in and lets it sleep after a while. Phones and tablets lock normally otherwise.
+        applyKeepScreenOn(false)
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -199,6 +200,8 @@ class MainActivity : AppCompatActivity() {
         Core.startServer()
         Core.cfg.refreshDir(); Core.library.invalidate()
         web.evaluateJavascript("window.appResume && window.appResume()", null)
+        web.evaluateJavascript("window.saverSuspend && window.saverSuspend(false)", null)
+        applyKeepScreenOn(false)
         HomeChannel.refresh(this)
         // Live updates from the Nemesis Server while the player is on screen: refetch, then let the page redraw.
         Core.nemesis.flushSoon()
@@ -228,7 +231,14 @@ class MainActivity : AppCompatActivity() {
         // 4.1: hidden apps lock again as soon as Nemesis Player leaves the screen (including after opening one of them)
         MyApps.lockAll()
         web.evaluateJavascript("window.appsRelock && window.appsRelock()", null)
+        web.evaluateJavascript("window.saverSuspend && window.saverSuspend(true)", null)
         super.onPause()
+    }
+
+    /** Keeps the screen on as the settings ask, unless the screen saver has reached its "let the TV sleep" step. */
+    private fun applyKeepScreenOn(sleeping: Boolean) {
+        val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (Core.cfg.keepScreenOn && !sleeping) window.addFlags(flag) else window.clearFlags(flag)
     }
 
     override fun onDestroy() {
@@ -382,5 +392,7 @@ class MainActivity : AppCompatActivity() {
         /** Opens the AIOStreams configure page inside the app; its install link is saved as the stream source. */
         @JavascriptInterface fun setupAioStreams(instance: String) = runOnUiThread { AioSetupActivity.open(this@MainActivity, instance) }
         @JavascriptInterface fun voiceSearch() = runOnUiThread { startVoiceSearch() }
+        /** Screen saver: true once it has reached its last step, so Android may turn the screen off. */
+        @JavascriptInterface fun screenSleep(sleeping: Boolean) = runOnUiThread { applyKeepScreenOn(sleeping) }
     }
 }

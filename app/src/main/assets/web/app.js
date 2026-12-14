@@ -2378,6 +2378,16 @@ function drawSettings() {
       ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin Nemesis Player' : 'Pin Nemesis Player to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
       link('#/config-master', 'Config Master', 'Share settings with other Nemesis Players on your local network.'),
     ]),
+    group(t('SAVER_SECTION'), [
+      sw('screenSaver', t('SAVER_ON'), t('SAVER_ON_DESC'), false),
+      ...(s.screenSaver ? [
+        sel('saverDelay', t('SAVER_DELAY'), t('SAVER_DELAY_DESC'), [2, 5, 10, 15].map((n) => [n, t('SAVER_MINUTES', { n })]), s.saverDelay || 5, true),
+        sel('saverContent', t('SAVER_CONTENT'), t('SAVER_CONTENT_DESC'), [['smart', t('SAVER_SMART')], ['library', t('SAVER_LIBRARY')], ['clock', t('SAVER_CLOCK')]], s.saverContent || 'smart'),
+        sel('saverDim', t('SAVER_DIM'), t('SAVER_DIM_DESC'), [[15, t('SAVER_MINUTES', { n: 15 })], [30, t('SAVER_MINUTES', { n: 30 })], [60, t('SAVER_HOUR')], [0, t('SAVER_NEVER')]], s.saverDim ?? 30, true),
+        sel('saverSleep', t('SAVER_SLEEP'), t('SAVER_SLEEP_DESC'), [[60, t('SAVER_HOUR')], [120, t('SAVER_HOURS', { n: 2 })], [0, t('SAVER_NEVER')]], s.saverSleep ?? 60, true),
+      ] : []),
+      APP ? `<button class="r setting-action" id="saver-preview"><span class="grow"><b>${t('SAVER_PREVIEW')}</b></span>${ICON.chev}</button>` : '',
+    ]),
     group(t('SETTINGS_ACCOUNT'), [link('#/sources', t('SETTINGS_ACCOUNT_SOURCES'), s.signedIn ? `${esc(s.accountEmail)}` : s.hasSources ? 'Stream source configured' : 'Add your AIOStreams link')]),
   ].join('');
   else if (settingsTab === 'subtitles') body = [
@@ -2489,6 +2499,7 @@ function drawSettings() {
     localStorage.setItem(THEME_KEY, b.dataset.themeChoice); applyTheme();
     document.querySelectorAll('[data-theme-choice]').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
   });
+  $('#saver-preview')?.addEventListener('click', () => window.screenSaverPreview?.());
   $('#screen-pin')?.addEventListener('click', () => window.Android.setScreenPinned(!window.Android.isScreenPinned()));
   bindAudioLanguage(s);
   const saveSources = async (list, focus) => {

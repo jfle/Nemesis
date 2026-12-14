@@ -304,7 +304,12 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
         root.addView(spinner, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
         root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        saver.attach(root)
     }
+
+    /** 6.8: covers a video left paused for a few minutes. Players pass every key and touch to it first. */
+    val saver = PlayerScreenSaver(activity, paused = { started && !reportedPlaying && !buffering },
+        progress = { progressProvider?.invoke() ?: (-1L to -1L) }).also { s -> s.titleName = { title.text.toString() } }
 
     /** Called when the controls appear or hide, so players can lift subtitles above them. */
     var onVisibility: ((Boolean) -> Unit)? = null
@@ -416,6 +421,7 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
         if (playing) started = true
         val changed = playing != reportedPlaying
         reportedPlaying = playing
+        saver.playing(playing)
         if (started && changed) report(currentState())
         button.setImageResource(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play)
         button.contentDescription = if (playing) tr("Pause", "Παύση") else tr("Play", "Αναπαραγωγή")

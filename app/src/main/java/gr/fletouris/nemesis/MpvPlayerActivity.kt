@@ -234,6 +234,8 @@ class MpvPlayerActivity : AppCompatActivity() {
         ui.right.addView(ui.icon(R.drawable.ic_player_settings, tr("Playback", "Αναπαραγωγή")) { playbackMenu() })
         if (packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) ui.right.addView(ui.icon(R.drawable.ic_player_pip, tr("Picture in picture", "Εικόνα σε εικόνα")) { enterPip() })
         ui.addTo(root)
+        ui.saver.titleId = { id }
+        ui.saver.resume = { togglePause() }
         if (onlineKey != null && OnlinePlayback.isEpisode(id)) {
             nextButton = button(tr("Next episode", "Επόμενο επεισόδιο")) {
                 save(false)
@@ -609,7 +611,13 @@ class MpvPlayerActivity : AppCompatActivity() {
         handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000)
     }
 
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (::ui.isInitialized && ui.saver.intercept(event)) return true
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (::ui.isInitialized && ui.saver.intercept(event)) return true
         val hidden = ::chrome.isInitialized && chrome.visibility != android.view.View.VISIBLE
         // A button left focused inside the hidden bar must not swallow remote keys.
         val focusShown = currentFocus.let { it != null && it.isShown && (it is Button || it is ImageButton || it is SeekBar) }
