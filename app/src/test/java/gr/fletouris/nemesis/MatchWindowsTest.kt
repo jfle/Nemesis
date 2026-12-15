@@ -16,19 +16,62 @@ class MatchWindowsTest {
 
     private val speech = load("tulsa-king-s04e08-speech.txt")
 
-    private fun stretch(from: Long) = AudioSpeech.Win(from, from + 60_000,
-        speech.filter { it.end > from && it.start < from + 60_000 }
-            .map { Cue(maxOf(it.start, from), minOf(it.end, from + 60_000), "") }
+    private fun stretch(from: Long, length: Long = StreamSubSync.CHUNK_MS) = AudioSpeech.Win(from, from + length,
+        speech.filter { it.end > from && it.start < from + length }
+            .map { Cue(maxOf(it.start, from), minOf(it.end, from + length), "") }
             .filter { it.end - it.start >= 120 }, true)
 
     /** Listens stretch after stretch from [start] like the player does; the first accepted verdict, or null. */
-    private fun check(cues: List<Cue>, start: Long, limit: Int = StreamSubSync.MAX_CHUNKS): AudioSpeech.Match? {
+    private fun check(cues: List<Cue>, start: Long, limit: Int = StreamSubSync.MAX_CHUNKS): AudioSpeech.Match? =
+        timed(cues, start, limit)?.first
+
+    /** The accepted verdict and how much was heard (ms) before it. */
+    private fun timed(cues: List<Cue>, start: Long, limit: Int = StreamSubSync.MAX_CHUNKS): Pair<AudioSpeech.Match, Long>? {
         val heard = ArrayList<AudioSpeech.Win>()
         for (i in 0 until limit) {
             heard += stretch(start + i * StreamSubSync.CHUNK_MS)
-            AudioSpeech.matchWindows(cues, heard)?.takeIf { it.accepted }?.let { return it }
+            AudioSpeech.matchWindows(cues, heard)?.takeIf { it.accepted }?.let { return it to (i + 1) * StreamSubSync.CHUNK_MS }
         }
         return null
+    }
+
+    /** 6.11: the manual check stops at 4 minutes and usually decides in about 2. */
+    @Test fun decidesInAboutTwoMinutes() {
+        val cues = load("tulsa-king-s04e08-cues.txt")
+        val heard = (30_000L until 1_850_000L step 30_000L).map { timed(cues, it)?.second ?: Long.MAX_VALUE }.sorted()
+        val median = heard[heard.size / 2]
+        val undecided = heard.count { it == Long.MAX_VALUE }
+        println("MatchWindows: median ${median / 1000} s, mean ${heard.filter { it != Long.MAX_VALUE }.average() / 1000} s, undecided $undecided of ${heard.size}")
+        // 5.3.2 with 60 s stretches: median 180 s, 9 of 61 undecided after 4 minutes
+        assertTrue("median ${median / 1000} s", median <= 160_000)
+        assertTrue("undecided $undecided", undecided <= 6)
+    }
+
+    /** Any true shift is found, not only small ones. */
+    @Test fun findsLargeShiftsToo() {
+        val base = load("tulsa-king-s04e08-cues.txt")
+        for (extra in listOf(25_000L, -70_000L, 150_000L)) {
+            val cues = base.map { it.copy(start = it.start + extra, end = it.end + extra) }
+            var decided = 0
+            for (start in 60_000L until 1_800_000L step 120_000L) {
+                val m = check(cues, start, StreamSubSync.AUTO_CHUNKS) ?: continue
+                decided++
+                assertTrue("extra $extra from ${start / 1000}s: $m", abs(m.offset - (extra - 5600)) <= 600)
+            }
+            assertTrue("extra $extra: decided $decided", decided >= 12)
+        }
+    }
+
+    /** A subtitle from another episode, or a mirrored one, is never accepted at any shift. */
+    @Test fun unrelatedSubtitlesAreNeverApplied() {
+        val e08 = load("tulsa-king-s04e08-cues.txt")
+        val end = e08.maxOf { it.end }
+        val mirrored = e08.map { Cue(end - it.end, end - it.start, "") }.sortedBy { it.start }
+        val e07 = load("tulsa-king-s04e07-cues.txt")
+        for ((name, cues) in listOf("e07+40s" to e07.map { it.copy(start = it.start + 40_000, end = it.end + 40_000) },
+                "e07-90s" to e07.map { it.copy(start = it.start - 90_000, end = it.end - 90_000) }, "mirrored" to mirrored))
+            for (start in 30_000L until 1_850_000L step 90_000L)
+                assertTrue("$name from ${start / 1000}s was accepted", check(cues, start, StreamSubSync.AUTO_CHUNKS) == null)
     }
 
     @Test fun rightSubtitleIsNeverShiftedWrongly() {

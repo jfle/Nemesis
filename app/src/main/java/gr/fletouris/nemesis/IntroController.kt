@@ -37,10 +37,37 @@ class IntroController(
     /** Where the end credits start in this episode (0 = not known): the player offers "Next episode" from there. */
     fun creditsStart(): Long = credits
 
+    /** True once the first online lookup for this episode has answered (or none is needed). */
+    @Volatile var lookedUp = false; private set
+
+    /** What will be skipped in this episode, for the player's preparation checklist (6.11), or null if nothing. */
+    fun plan(): String? {
+        val parts = listOfNotNull(recap?.let { el("recap") }, seg?.let { el("intro") })
+        if (parts.isEmpty()) return null
+        val what = parts.joinToString(if (Core.cfg.uiLanguage == "el") " και " else " and ")
+        return if (Core.cfg.introSkip == "auto") tr("Will skip the $what automatically", "Θα παραλειφθεί αυτόματα: $what")
+            else tr("A Skip button will be shown for the $what", "Θα εμφανιστεί κουμπί παράλειψης: $what")
+    }
+
+    /**
+     * 6.11: before the first frame plays, start after a recap or intro that begins where playback starts, so it is
+     * never shown and then jumped over. Returns the new start, or null to start at [from].
+     */
+    fun startAfter(from: Long, length: Long): Long? {
+        if (Core.cfg.introSkip != "auto") return null
+        var at = from
+        for ((kind, s) in listOf("recap" to recap, "opening" to seg)) {
+            if (s == null || kind in done || s.end >= length) continue
+            if (at >= s.start - 2_000 && at < s.end - 1_500) { done += kind; at = s.end }
+        }
+        return at.takeIf { it != from }
+    }
+
     fun load(id: String) {
         generation++
         this.id = id
         refreshed = !U.parseId(id).isEpisode; refreshTries = 0; nextRefresh = 0; lastLive = 0
+        lookedUp = refreshed || Core.cfg.introSkip == "off"
         seg = null; recap = null; credits = 0; done.clear(); undoUntil = 0; reset()
         if (Core.cfg.introSkip != "off" && !refreshed) pull(id, Core.intros.known(id))
     }
@@ -112,6 +139,7 @@ class IntroController(
                 val r = runCatching { Core.intros.refreshOnline(cur, len) }.getOrNull()
                 if (g == generation) {
                     pull(cur, r)
+                    lookedUp = true
                     if (!Core.intros.lastReachable && refreshTries < 3) { refreshTries++; nextRefresh = SystemClock.elapsedRealtime() + 20_000; refreshed = false } // a slow or failed lookup: ask again
                 }
             }.start()

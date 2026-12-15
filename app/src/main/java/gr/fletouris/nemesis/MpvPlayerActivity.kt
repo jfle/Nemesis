@@ -444,7 +444,8 @@ class MpvPlayerActivity : AppCompatActivity() {
             if (saved == null) {
                 if (embedded != null) m.setPropertyInt("sid", embedded.id) else if (onl != null) m.setPropertyString("sid", "no")
             }
-            onlineSubtitles?.selectPreferred({ duration }, saved?.lang ?: embedded?.let { AudioLanguages.code(it.lang) }) { file, track ->
+            onlineSubtitles?.selectPreferred({ duration }, saved?.lang ?: embedded?.let { AudioLanguages.code(it.lang) },
+                embeddedTracks.map { AudioLanguages.code(it.lang) }.distinct()) { file, track ->
                 attachSubtitle(file, track, false)
             }
         }
@@ -593,7 +594,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         superseded?.let { m.command(arrayOf("sub-remove", it.id.toString())) }
         selectedAddonSubtitle = file
         selectedAddonLanguage = track.lang
-        subSync.watch(file, update = track.translationUpdate)
+        subSync.watch(file, update = track.translationUpdate, knownTiming = Core.subs.knownTiming(track, file))
         if (manual && !track.translationUpdate) Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
     }
 

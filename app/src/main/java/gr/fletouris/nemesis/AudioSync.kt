@@ -53,7 +53,7 @@ internal class StreamSubSync(
      * An add-on subtitle was attached. [update]: the same subtitle grew (an AI translation filling in) — the timing
      * and any running check carry on and read the newest file when they decide.
      */
-    fun watch(subtitle: File, update: Boolean = false) {
+    fun watch(subtitle: File, update: Boolean = false, knownTiming: String? = null) {
         if (file == subtitle) return
         val had = file
         file = subtitle
@@ -62,6 +62,12 @@ internal class StreamSubSync(
         tries = 0; gaveUp = false; decided = false
         apply(0) // the previous subtitle's delay does not belong to this one
         handler.removeCallbacks(automatic)
+        // 6.11: made for this release, fitted to such a subtitle, or translated from one: already in time
+        if (knownTiming != null) {
+            decided = true
+            Core.diagnostics.sync(engine, "timing already known", mapOf("file" to subtitle.name, "reason" to knownTiming))
+            return
+        }
         // 5.3.2: start almost at once (was 20 s); the check reads the newest subtitle file when it decides
         handler.postDelayed(automatic, if (heardCount() >= 2) 1_000 else START_DELAY_MS)
         val selected = revision
@@ -135,7 +141,7 @@ internal class StreamSubSync(
             return
         }
         busy = true
-        if (auto) tries++ else toast("Listening for up to 4 minutes — keep watching")
+        if (auto) tries++ else toast("Listening to the dialogue, usually about 2 minutes. Keep watching")
         val from = position().coerceAtLeast(0)
         Core.diagnostics.sync(engine, if (auto) "automatic check started" else "manual check started",
             mapOf("fromS" to from / 1000, "try" to tries, "heardBefore" to heardCount()))
@@ -196,16 +202,17 @@ internal class StreamSubSync(
 
     companion object {
         const val MENU_LABEL = "Sync subtitles with video"
-        /** One listened stretch, and how many one check may listen to before it gives up for now. */
-        const val CHUNK_MS = 60_000L
-        const val MAX_CHUNKS = 4
         /**
-         * 5.3.2: the automatic check keeps listening up to 8 stretches in one go instead of pausing 60 s after 4
-         * (the pause added a minute to slow cases and nothing to accuracy: the gate is unchanged).
+         * One listened stretch, and how many one check may listen to before it gives up for now. 6.11: 20 s stretches
+         * pooled and weighed after each one (see [AudioSpeech.matchWindows]); the manual check still stops at 4
+         * minutes, but usually decides in about 2.
          */
-        const val AUTO_CHUNKS = 8
+        const val CHUNK_MS = 20_000L
+        const val MAX_CHUNKS = 12
+        /** The automatic check keeps listening up to 8 minutes in one go. */
+        const val AUTO_CHUNKS = 24
         const val START_DELAY_MS = 3_000L
-        private const val MAX_HEARD = 8
+        const val MAX_HEARD = 24
 
         /**
          * VLC and mpv: decode the same file or stream separately (neither hands over its decoded sound; the FFmpeg in

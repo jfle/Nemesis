@@ -181,6 +181,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     fun saveOnlineTrack(track: OnlineTrack, dir: File, verifiedOnly: Boolean = false, fresh: Boolean = false,
                         durationMs: Long = 0): File {
         var cues: List<Cue>
+        var aligned = false
         if (track.ai) {
             cues = Core.ai.translateOnline(onlineTranslationSource(track, durationMs), track.lang, fresh)
         } else {
@@ -193,11 +194,22 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                 }
                 if (fit?.changes == true && fit.conf >= 0.5) cues = fit.apply(cues)
                 else if (verifiedOnly && fit?.status != "ok") throw IllegalArgumentException("The subtitle could not be synchronized.")
+                aligned = fit != null && fit.conf >= 0.5 && fit.status in setOf("ok", "synced", "fps", "split")
             } else if (verifiedOnly && !track.match.verified) throw IllegalArgumentException("The subtitle timing could not be verified.")
             cues = checkLength(cues, track.match, durationMs)
         }
-        return writeOnlineTrack(cues, track.lang, dir)
+        return writeOnlineTrack(cues, track.lang, dir).also { if (aligned) referenceTimed += it.absolutePath }
     }
+
+    /** Subtitle files whose timing was fitted to a subtitle made for this exact release (6.11). */
+    private val referenceTimed: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
+    /**
+     * How this subtitle's timing is already known, so it needs no check against the dialogue (6.11), or null.
+     * Made for this release (OpenSubtitles file hash or release name), fitted to such a subtitle, or translated
+     * line by line from one of those or from the subtitles built into the video: translation keeps every timing.
+     */
+    fun knownTiming(track: OnlineTrack, file: File): String? = timingReason(track, file.absolutePath in referenceTimed)
 
     internal fun writeOnlineTrack(cues: List<Cue>, language: String, dir: File): File {
         check(dir.isDirectory || dir.mkdirs()) { "Couldn't open the subtitle cache." }
@@ -380,6 +392,19 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
     }
 
     companion object {
+        /** See [knownTiming]; [fitted]: the file was fitted to a release-matched subtitle. */
+        internal fun timingReason(track: OnlineTrack, fitted: Boolean): String? {
+            val ref = track.reference
+            return when {
+                !track.ai && track.match.hash -> "made for this exact file"
+                !track.ai && track.match.verified -> "made for this release"
+                !track.ai && fitted -> "fitted to a subtitle made for this release"
+                track.ai && (track.embeddedTrack != null || ref?.url?.startsWith("builtin:") == true) -> "translated from the subtitles built into the video"
+                track.ai && ref?.verified == true -> "translated from a subtitle made for this release"
+                else -> null
+            }
+        }
+
         /**
          * The automatic order for each language: subtitles made for this release, then other subtitles in that
          * language (the automatic sync times them to the audio), then AI translations, best source first. A human

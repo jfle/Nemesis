@@ -99,7 +99,7 @@ class PlayerActivity : AppCompatActivity() {
         override fun run() {
             val p = player ?: return
             if (autoDone || autoTries >= 3 || cues.size < 20 || subOffset != 0L) return
-            if (listening != null || !p.isPlaying) { handler.postDelayed(this, 10_000); return }
+            if (listening != null || !p.isPlaying) { handler.postDelayed(this, if (listening == null) 2_000 else 10_000); return }
             autoTries++
             listenAndSync(auto = true)
             handler.postDelayed(this, 100_000)
@@ -107,6 +107,15 @@ class PlayerActivity : AppCompatActivity() {
     }
     private var shownKey = ""
     private lateinit var remoteSeek: RemoteSeek
+    private lateinit var rootView: FrameLayout
+    /** 6.11: the checklist shown over the paused video until subtitles, timing, refresh rate and intro are settled. */
+    private var prep: PrepScreen? = null
+    private var prepReadyAt = 0L
+    private var prepSettledAt = 0L
+    private var addonTrack: Subtitles.OnlineTrack? = null
+    private val prepTick = object : Runnable {
+        override fun run() { checkPrep(); if (prep != null) handler.postDelayed(this, 300) }
+    }
     private var syncRec: org.json.JSONObject? = null
     private val subTicker = object : Runnable {
         override fun run() { player?.let { speechTap.position = it.currentPosition; introTap.position = it.currentPosition }; renderCues(); handler.postDelayed(this, 100) }
@@ -143,6 +152,7 @@ class PlayerActivity : AppCompatActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        rootView = root
         view = PlayerView(this).apply {
             setShowSubtitleButton(false)
             setShowNextButton(false); setShowPreviousButton(false)
@@ -338,6 +348,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun start(request: Intent) {
         introCtl.persist()
+        prep?.dismiss(); prep = null; handler.removeCallbacks(prepTick)
+        addonTrack = null
         id = request.getStringExtra("id").orEmpty()
         val candidate = request.getStringExtra("candidate")
         streamKey = candidate
@@ -391,6 +403,23 @@ class PlayerActivity : AppCompatActivity() {
             want != null && local?.subs?.any { it.file.name == want } == true -> want
             else -> local?.subs?.firstOrNull()?.file?.name ?: "builtin"
         }
+        onlineSubtitles?.onProgress = { p -> prepSubtitles(p) }
+        prepTranslatingAt = 0L
+        if (Core.cfg.prepareBeforePlay && !renewed) prep = PrepScreen(this,
+            listOf(ui.title.text, ui.subtitle.text.takeIf { ui.subtitle.visibility == View.VISIBLE }).filter { !it.isNullOrBlank() }.joinToString(" · "),
+            ::finishPrep).apply {
+            step("stream", if (local != null) tr("Opening the video", "Άνοιγμα του βίντεο") else tr("Connecting to the stream", "Σύνδεση με τη ροή"))
+            running("stream")
+            step("audio", tr("Audio language", "Γλώσσα ήχου"))
+            if (Core.cfg.matchFrameRate && isTelevision()) step("display", tr("TV refresh rate", "Συχνότητα τηλεόρασης"))
+            step("subs", tr("${subtitleLanguage(Core.ai.targetLang())} subtitles", "Υπότιτλοι: ${subtitleLanguage(Core.ai.targetLang())}"))
+            step("timing", tr("Subtitle timing", "Συγχρονισμός υποτίτλων"))
+            if (p.isEpisode && Core.cfg.introSkip != "off") step("intro", tr("Recap and intro", "Περίληψη και εισαγωγή"))
+            local?.subs?.firstOrNull { it.file.name == subChoice }?.let { done("subs", tr("Saved with the download", "Αποθηκευμένοι με τη λήψη") + " · " + subLabel(it, 0, 1)) }
+            if (subChoice == "off") skipped("subs", tr("Turned off for this video", "Απενεργοποιημένοι για αυτό το βίντεο"))
+            if (subChoice == "builtin" && !Core.cfg.autoOnlineSubs) running("subs", tr("Looking inside the video", "Αναζήτηση μέσα στο βίντεο"))
+        }
+        prepReadyAt = 0L; prepSettledAt = 0L
         loadCues()
         watchSubtitleSound()
         val url = online?.optString("url")
@@ -491,11 +520,29 @@ class PlayerActivity : AppCompatActivity() {
                             val selection = pl.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, embedded == null)
                             embedded?.let { selection.setOverrideForType(it.second) }
                             if (online != null || embedded != null) pl.trackSelectionParameters = selection.build()
-                            onlineSubtitles?.selectPreferred({ pl.duration }, embedded?.first, ::selectAddonSubtitle)
+                            val builtInLanguages = textGroups.flatMap { g -> (0 until g.length).filter { g.isTrackSupported(it) }
+                                .map { AudioLanguages.code(g.getTrackFormat(it).language) } }.distinct()
+                            embeddedSubtitle = embedded?.first
+                            if (embedded?.first == Core.ai.targetLang()) {
+                                prep?.done("subs", tr("Built into the video", "Ενσωματωμένοι στο βίντεο"))
+                                prep?.done("timing", tr("Built into the video, no check needed", "Ενσωματωμένοι, δεν χρειάζεται έλεγχος"))
+                            }
+                            onlineSubtitles?.selectPreferred({ pl.duration }, embedded?.first, builtInLanguages, ::selectAddonSubtitle)
+                        }
+                    }
+                    if (prep?.state("subs") == PrepScreen.State.WAITING || prep?.state("subs") == PrepScreen.State.RUNNING && !checkedSubtitles) {
+                        if (!Core.cfg.autoOnlineSubs || onlineSubtitles == null) {
+                            val inside = embeddedSubtitle ?: builtinTextTracks().firstOrNull()?.let { (g, i) -> AudioLanguages.code(g.getTrackFormat(i).language) }
+                            if (inside != null && subChoice == "builtin") { prep?.done("subs", tr("Built into the video", "Ενσωματωμένοι στο βίντεο") + " · " + subtitleLanguage(inside)); prep?.done("timing", tr("Built into the video", "Ενσωματωμένοι στο βίντεο")) }
+                            else { prep?.skipped("subs", tr("Automatic subtitles are off", "Οι αυτόματοι υπότιτλοι είναι ανενεργοί")); prep?.skipped("timing") }
                         }
                     }
                     tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->
-                        (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { FrameRate.match(this@PlayerActivity, g.getTrackFormat(it).frameRate) }
+                        (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let {
+                            val fps = g.getTrackFormat(it).frameRate
+                            val switched = FrameRate.match(this@PlayerActivity, fps)
+                            prepDisplay(fps, switched)
+                        }
                         // Tunneled video gives no frame timestamps, so an undeclared frame rate (common in MKV) could not be
                         // measured and the TV would stay at 50/60 Hz. Frame-rate matching wins: play this title untunneled.
                         if (tunneled && Core.cfg.matchFrameRate && (0 until g.length).none { g.isTrackSelected(it) && g.getTrackFormat(it).frameRate > 0 })
@@ -508,14 +555,19 @@ class PlayerActivity : AppCompatActivity() {
                             .map { AudioLanguages.code(group.getTrackFormat(it).language) }
                     }
                     val allowed = AudioLanguages.allowed(Core.cfg.audioLanguage)
-                    if (languages.any { it in allowed }) return
+                    if (languages.any { it in allowed }) {
+                        prep?.done("audio", languages.firstOrNull { it in allowed }?.let { AudioLanguages.display(it) })
+                        return
+                    }
                     if (candidate != null && online?.optString("type") in setOf("movie", "series") && languages.any { it != "und" }) {
                         rejectedAudio = true
+                        prep?.failed("audio", tr("Not in your language. Trying the next stream", "Όχι στη γλώσσα σας. Δοκιμή της επόμενης ροής"))
                         pl.pause()
                         onlinePlayback.failed(id, candidate, resumePosition(pl, resumed), "No matching audio on this stream", wrongAudio = true)
                     } else if (candidate == null) {
+                        prep?.failed("audio", tr("No preferred or English audio in this download", "Δεν υπάρχει ήχος στη γλώσσα σας ή στα Αγγλικά"))
                         Toast.makeText(this@PlayerActivity, el("No preferred or English audio in this download. Tap Audio to check tracks."), Toast.LENGTH_LONG).show()
-                    }
+                    } else prep?.done("audio", languages.firstOrNull()?.let { AudioLanguages.display(it) } ?: tr("Unknown language", "Άγνωστη γλώσσα"))
                 }
 
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -525,7 +577,11 @@ class PlayerActivity : AppCompatActivity() {
                 }
 
                 override fun onPlaybackStateChanged(state: Int) {
-                    ui.loading(state == Player.STATE_BUFFERING)
+                    ui.loading(state == Player.STATE_BUFFERING && prep == null)
+                    if (state == Player.STATE_READY && prep?.state("stream") == PrepScreen.State.RUNNING) {
+                        prep?.done("stream", if (local != null) null else tr("Ready", "Έτοιμη"))
+                        prepReadyAt = android.os.SystemClock.elapsedRealtime()
+                    }
                     if (state == Player.STATE_READY && online != null && !rememberedSource && !rejectedAudio) {
                         rememberedSource = true; android.util.Log.i("NemesisTiming", "online ready ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
                         OnlinePlayback.remember(online)
@@ -540,6 +596,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    prep?.dismiss(); prep = null
                     NativeControl.lastError = error.errorCodeName
                     Core.diagnostics.error("Media3 playback", error, error.errorCode)
                     if (candidate == null) {
@@ -560,8 +617,9 @@ class PlayerActivity : AppCompatActivity() {
                     } else onlinePlayback.failed(id, candidate, position, "Couldn't play this stream")
                 }
             })
-            pl.prepare(); pl.playWhenReady = true
+            pl.prepare(); pl.playWhenReady = prep == null
         }
+        prep?.let { ui.visible = false; it.show(rootView); handler.post(prepTick) }
         handler.removeCallbacks(ticker); handler.postDelayed(ticker, 5000)
         handler.removeCallbacks(subTicker); handler.post(subTicker)
         introCtl.load(id)
@@ -623,6 +681,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (addonSubtitle != file && !track.translationUpdate) subOffset = 0
         val update = track.translationUpdate && addonSubtitle != null && subChoice == "addon"
+        if (!track.translationUpdate) addonTrack = track
         addonSubtitle = file
         addonSubtitleLanguage = track.lang
         addonSubtitleLabel = "${AudioLanguages.display(track.lang)} · ${track.source}"
@@ -635,6 +694,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (prep != null) {
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) { if (event.action == android.view.KeyEvent.ACTION_UP) finish(); return true }
+            if (event.keyCode in setOf(android.view.KeyEvent.KEYCODE_MEDIA_PLAY, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
+                if (event.action == android.view.KeyEvent.ACTION_UP) finishPrep(); return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
         if (::ui.isInitialized && ui.saver.intercept(event)) return true
         if (::ui.isInitialized && ui.handleKey(event, player?.isCurrentMediaItemSeekable == true, remoteSeek, ::togglePause, ::showChrome) {
                 handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000)
@@ -701,18 +767,37 @@ class PlayerActivity : AppCompatActivity() {
         }
         val builtin = choice == "builtin"
         subChoice = choice
+        if (choice == "builtin" || choice == "off") prep?.let { if (it.state("timing") == PrepScreen.State.WAITING) it.skipped("timing") }
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !builtin).build() }
         if (!builtin) view.subtitleView?.setCues(emptyList())
         loadCues(); renderCues(); savePref()
-        if (!update) watchSubtitleSound()
+        // a translation that started with too few lines to weigh is weighed once it has enough
+        if (!update || !soundWatched && cues.size >= 20) watchSubtitleSound()
     }
 
     private fun watchSubtitleSound() {
         handler.removeCallbacks(autoSyncRun)
         autoDone = false
         autoTries = 0
-        if (subOffset != 0L || cues.size < 20) return
+        soundWatched = false
+        if (subChoice == null || subChoice == "off" || subChoice == "builtin") return
+        // 6.11: a subtitle made for this release, fitted to one, or translated from one or from the video's own
+        // subtitles already has the right timing: no need to listen to the dialogue at all.
+        val known = if (subChoice == "addon") addonTrack?.let { t -> addonSubtitle?.let { Core.subs.knownTiming(t, it) } } else null
+        if (known != null) {
+            autoDone = true; soundWatched = true
+            prep?.done("timing", tr("In time: ", "Σωστός: ") + el(known))
+            Core.diagnostics.sync("media3", "timing already known", mapOf("reason" to known, "choice" to subChoice))
+            return
+        }
+        if (subOffset != 0L) { soundWatched = true; prep?.done("timing", tr("Your saved adjustment", "Η αποθηκευμένη ρύθμισή σας")); return }
+        if (cues.size < 20) {
+            if (cues.isNotEmpty()) prep?.later("timing", tr("Checked against the dialogue once more lines are ready", "Ελέγχεται με τους διαλόγους όταν υπάρξουν περισσότερες γραμμές"))
+            return
+        }
+        soundWatched = true
         val status = subChoice?.let { syncRec?.optJSONObject(it)?.optString("status") }
+        if (status in setOf("embedded", "ok", "synced", "split")) prep?.done("timing", tr("Checked when downloaded", "Ελέγχθηκε κατά τη λήψη"))
         if (status !in setOf("embedded", "ok", "synced", "split")) {
             // 5.3.2: this release was timed with this subtitle before: apply it at once
             val source = StreamSubSync.sourceOf(id, streamKey)
@@ -726,8 +811,10 @@ class PlayerActivity : AppCompatActivity() {
                 if (subOffset != 0L) Toast.makeText(this, el("Subtitles shifted ") + "%+.1f s".format(shift / 1000.0).replace("-", "\u2212"), Toast.LENGTH_LONG).show()
                 shownKey = "-"; renderCues()
                 Core.diagnostics.sync("media3", "applied remembered timing", mapOf("shiftMs" to shift, "source" to source))
+                prep?.done("timing", tr("Remembered from the last time", "Από την προηγούμενη φορά"))
                 return
             }
+            prep?.later("timing", tr("Checked against the dialogue in the first 2 minutes", "Ελέγχεται με τους διαλόγους στα πρώτα 2 λεπτά"))
             // speech heard for an earlier subtitle times this one at once
             handler.postDelayed(autoSyncRun, if (synchronized(heard) { heard.size } >= 2) 1_000 else StreamSubSync.START_DELAY_MS)
         }
@@ -828,7 +915,7 @@ class PlayerActivity : AppCompatActivity() {
         if (!p.isPlaying) { if (!auto) Toast.makeText(this, el("Start playing first, in a part with dialogue"), Toast.LENGTH_LONG).show(); return }
         listening?.let { handler.removeCallbacks(it) }
         listenChunks = 0
-        if (!auto) Toast.makeText(this, el("Listening for up to 4 minutes — keep watching, don't skip"), Toast.LENGTH_LONG).show()
+        if (!auto) Toast.makeText(this, el("Listening to the dialogue, usually about 2 minutes. Keep watching, don't skip"), Toast.LENGTH_LONG).show()
         val token = Runnable {}
         listening = token
         Core.diagnostics.sync("media3", if (auto) "automatic check started" else "manual check started",
@@ -883,7 +970,7 @@ class PlayerActivity : AppCompatActivity() {
                                 if (win != null) synchronized(heard) {
                                     heard.removeAll { it.start < win.end && win.start < it.end }
                                     heard += win
-                                    while (heard.size > 8) heard.removeAt(0)
+                                    while (heard.size > StreamSubSync.MAX_HEARD) heard.removeAt(0)
                                 }
                                 weighHeard(auto, token)
                             }
@@ -915,6 +1002,100 @@ class PlayerActivity : AppCompatActivity() {
         shownKey = "-"; renderCues(); savePref()
     }
 
+    private var embeddedSubtitle: String? = null
+    private var prepTranslatingAt = 0L
+    /** The automatic check against the dialogue was scheduled (or decided) for the current subtitle. */
+    private var soundWatched = false
+
+    /** What the automatic subtitle search is doing, on the preparation checklist. */
+    private fun prepSubtitles(progress: OnlineSubtitlePicker.Progress) {
+        val screen = prep ?: return
+        when (progress) {
+            is OnlineSubtitlePicker.Progress.Searching -> screen.running("subs", tr("Searching online", "Αναζήτηση στο διαδίκτυο"))
+            is OnlineSubtitlePicker.Progress.Translating -> {
+                prepTranslatingAt = android.os.SystemClock.elapsedRealtime()
+                screen.running("subs", tr("Translating from ", "Μετάφραση από ") + progress.from)
+            }
+            is OnlineSubtitlePicker.Progress.Ready -> {
+                val t = progress.track
+                val target = Core.ai.targetLang()
+                val detail = when {
+                    t.ai -> tr("Translated from ", "Μετάφραση από ") + (t.reference?.let { listOf(subtitleLanguage(it.lang), el(it.source)).joinToString(" · ") } ?: "")
+                    t.lang == target -> listOf(subtitleLanguage(t.lang), el(t.source)).joinToString(" · ")
+                    else -> tr("None in ${subtitleLanguage(target)}. Showing ", "Δεν βρέθηκαν. Εμφανίζονται ") + subtitleLanguage(t.lang) + " · " + el(t.source)
+                }
+                if (t.ai || t.lang == target) screen.done("subs", detail) else screen.failed("subs", detail)
+            }
+            is OnlineSubtitlePicker.Progress.NotFound -> {
+                val inside = embeddedSubtitle
+                if (inside != null) {
+                    screen.failed("subs", tr("None in ${subtitleLanguage(Core.ai.targetLang())}. Showing the built-in ", "Δεν βρέθηκαν. Εμφανίζονται οι ενσωματωμένοι: ") + subtitleLanguage(inside))
+                    screen.done("timing", tr("Built into the video", "Ενσωματωμένοι στο βίντεο"))
+                } else {
+                    screen.failed("subs", tr("No subtitles found", "Δεν βρέθηκαν υπότιτλοι"))
+                    screen.skipped("timing")
+                }
+            }
+        }
+    }
+
+    private fun prepDisplay(fps: Float, switched: Boolean) {
+        val screen = prep ?: return
+        if (!screen.has("display") || screen.state("display") != PrepScreen.State.WAITING) return
+        if (fps <= 0f) { screen.later("display", tr("Measured in the first seconds of playback", "Μετριέται στα πρώτα δευτερόλεπτα")); return }
+        val hz = String.format(java.util.Locale.ROOT, "%.3f", fps).trimEnd('0').trimEnd('.')
+        if (switched) {
+            screen.running("display", tr("Switching to $hz Hz", "Αλλαγή σε $hz Hz"))
+            handler.postDelayed({ if (prep === screen && screen.state("display") == PrepScreen.State.RUNNING) screen.done("display", tr("Matched to $hz fps", "Ταιριάζει με $hz fps")) }, 2_500)
+        } else screen.done("display", tr("$hz fps", "$hz fps"))
+    }
+
+    /** Ticks the lines that are found by asking (intro lookup) and starts the video once everything is settled. */
+    private fun checkPrep() {
+        val screen = prep ?: return
+        val p = player ?: return
+        if (prepReadyAt == 0L) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val readyFor = now - prepReadyAt
+        if (screen.has("intro") && screen.state("intro") == PrepScreen.State.WAITING) screen.running("intro", tr("Looking up this episode", "Αναζήτηση για αυτό το επεισόδιο"))
+        if (screen.state("intro") == PrepScreen.State.RUNNING) {
+            if (introCtl.lookedUp) introCtl.plan()?.let { screen.done("intro", it) } ?: screen.skipped("intro", tr("None found for this episode", "Δεν βρέθηκαν για αυτό το επεισόδιο"))
+            else if (readyFor > 8_000) screen.later("intro", tr("Recognised by sound while you watch", "Αναγνωρίζεται από τον ήχο όσο βλέπετε"))
+        }
+        if (screen.state("audio") == PrepScreen.State.WAITING && readyFor > 3_000) screen.done("audio", null)
+        if (screen.state("display") == PrepScreen.State.WAITING && readyFor > 3_000) screen.skipped("display", null)
+        // Someone started playback another way (remote, Home Assistant): get out of the way.
+        if (p.playWhenReady) { finishPrep(); return }
+        // The subtitle search gets 25 s; a translation up to 45 s for its first part. Then the video starts anyway.
+        val subs = screen.state("subs")
+        val translating = subs == PrepScreen.State.RUNNING && prepTranslatingAt > 0 && now - prepTranslatingAt < 45_000 && readyFor < 75_000
+        if ((subs == PrepScreen.State.WAITING || subs == PrepScreen.State.RUNNING) && readyFor > 25_000 && !translating) screen.settleRest()
+        val subsSettled = screen.state("subs").let { it != PrepScreen.State.WAITING && it != PrepScreen.State.RUNNING }
+        if (subsSettled && screen.state("timing") == PrepScreen.State.WAITING && readyFor > 4_000) {
+            if (cues.isEmpty() || subChoice == "builtin" || subChoice == "off") screen.skipped("timing")
+            else screen.later("timing", tr("Checked against the dialogue once playing", "Ελέγχεται με τους διαλόγους κατά την προβολή"))
+        }
+        if (!screen.settled) { prepSettledAt = 0L; return }
+        // let the last tick show for a moment
+        if (prepSettledAt == 0L) { prepSettledAt = now; return }
+        if (now - prepSettledAt >= 700 && p.playbackState == Player.STATE_READY) finishPrep()
+    }
+
+    /** Starts the video: when everything is settled, or at once from "Play now". */
+    private fun finishPrep() {
+        val screen = prep ?: return
+        val p = player
+        screen.settleRest()
+        Core.diagnostics.sync("media3", "prepared", screen.summary() + mapOf("shownMs" to screen.shownFor))
+        prep = null
+        handler.removeCallbacks(prepTick)
+        screen.dismiss()
+        if (p == null) return
+        if (p.duration > 0) introCtl.startAfter(p.currentPosition, p.duration)?.let { p.seekTo(it) }
+        p.playWhenReady = true
+        ui.loading(p.playbackState == Player.STATE_BUFFERING)
+    }
+
     private fun playNext(ended: Boolean = false) {
         save()
         // Settings > Player > Auto-Play: at the end of an episode, stop instead of starting the next one.
@@ -943,6 +1124,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun release() {
+        handler.removeCallbacks(prepTick); prep?.dismiss(); prep = null
         noPictureWatch?.let(handler::removeCallbacks); noPictureWatch = null
         onlinePlayback.close()
         handler.removeCallbacks(ticker)

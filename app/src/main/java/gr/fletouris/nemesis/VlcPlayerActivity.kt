@@ -275,7 +275,8 @@ class VlcPlayerActivity : AppCompatActivity() {
                             }
                             if (saved == null && (embedded != null || online != null)) controller.setSpuTrack(embedded?.id ?: -1)
                             onlineSubtitles?.selectPreferred({ duration.takeIf { it > 0 } ?: controller.length },
-                                saved?.lang ?: embedded?.let { AudioLanguages.code(it.language) }) { file, track ->
+                                saved?.lang ?: embedded?.let { AudioLanguages.code(it.language) },
+                                embeddedTracks.map { AudioLanguages.code(it.language) }.distinct()) { file, track ->
                                 attachSubtitle(controller, file, track, false)
                             }
                         }
@@ -448,11 +449,12 @@ class VlcPlayerActivity : AppCompatActivity() {
             return
         }
         val previous = current.spuTrack
-        attachSubtitleFile(current, file, track.lang, manual && !track.translationUpdate, update = track.translationUpdate)
+        attachSubtitleFile(current, file, track.lang, manual && !track.translationUpdate, update = track.translationUpdate,
+            knownTiming = Core.subs.knownTiming(track, file))
         if (track.translationUpdate && selectedAddonSubtitle == file && previous >= 0) supersededSubtitleIds.add(previous)
     }
 
-    private fun attachSubtitleFile(current: MediaPlayer, file: File, lang: String, manual: Boolean, update: Boolean = false) {
+    private fun attachSubtitleFile(current: MediaPlayer, file: File, lang: String, manual: Boolean, update: Boolean = false, knownTiming: String? = null) {
         val known = attachedSubtitles[file]
         val before = current.spuTrack
         val loaded = if (known == null) current.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(file), true)
@@ -463,7 +465,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             attachedLanguages[file] = lang
             selectedAddonSubtitle = file
             selectedAddonLanguage = lang
-            subSync.watch(file, update)
+            subSync.watch(file, update, knownTiming)
             if (manual) Toast.makeText(this, el("Subtitle selected"), Toast.LENGTH_SHORT).show()
         } else if (manual) {
             Toast.makeText(this, el("VLC couldn’t load that subtitle."), Toast.LENGTH_LONG).show()

@@ -14,6 +14,25 @@ class PlaybackSubtitleOptionsTest {
         assertEquals(0L, awaitSubtitleDuration({ 0L }, timeoutMs = 25))
     }
 
+    /** 6.11: subtitles whose timing is already known are not checked against the dialogue. */
+    @Test fun knownTimingSkipsTheDialogueCheck() {
+        fun match(lang: String, hash: Boolean = false, score: Int = 0, url: String = "https://example.test/$lang") =
+            Subtitles.Match(url, lang, "", null, hash, score)
+        val hashed = Subtitles.OnlineTrack(match("ell", hash = true), "OpenSubtitles", 0)
+        val named = Subtitles.OnlineTrack(match("ell", score = 40), "OpenSubtitles", 0)
+        val other = Subtitles.OnlineTrack(match("ell", score = 10), "OpenSubtitles", 3)
+        assertEquals("made for this exact file", Subtitles.timingReason(hashed, fitted = false))
+        assertEquals("made for this release", Subtitles.timingReason(named, fitted = false))
+        assertEquals(null, Subtitles.timingReason(other, fitted = false))
+        assertEquals("fitted to a subtitle made for this release", Subtitles.timingReason(other, fitted = true))
+        val builtIn = Subtitles.OnlineTrack(match("ell"), "AI translation", 4, match("eng", url = "builtin:3"), ai = true)
+        assertEquals("translated from the subtitles built into the video", Subtitles.timingReason(builtIn, fitted = false))
+        val fromRelease = Subtitles.OnlineTrack(match("ell"), "AI translation", 2, match("eng", hash = true), ai = true)
+        assertEquals("translated from a subtitle made for this release", Subtitles.timingReason(fromRelease, fitted = false))
+        val fromAny = Subtitles.OnlineTrack(match("ell"), "AI translation", 4, match("eng", score = 5), ai = true)
+        assertEquals(null, Subtitles.timingReason(fromAny, fitted = true))
+    }
+
     @Test fun automaticSelectionUsesConfiguredLanguageAndMatchOrder() {
         fun track(lang: String, rank: Int, ai: Boolean = false) =
             Subtitles.OnlineTrack(Subtitles.Match("https://example.test/$lang/$rank", lang, "", null, false, 0), "", rank, ai = ai)
