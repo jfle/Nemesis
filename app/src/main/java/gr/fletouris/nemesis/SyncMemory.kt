@@ -10,11 +10,27 @@ import java.security.MessageDigest
  *
  * Key: the release that plays ([StreamSubSync.sourceOf]) plus a fingerprint of the subtitle's timing (the first 40
  * cue starts to 0.1 s), so an AI translation shares the entry of the subtitle it was translated from, and a
- * translation that is still filling in already matches. Value: the verdict's offset (ms the subtitle runs ahead of
- * the speech, in container time); each player adds its own output correction.
+ * translation that is still filling in already matches. Value: the delay to apply, positive = show later, with no
+ * engine's own output correction in it: Media3 hears the sound [MEDIA3_LIVE_BIAS_NEURAL_MS] late, VLC and mpv don't,
+ * so each engine adds its correction when it measures and none when it reads. Before 6.11.2 the value was Media3's
+ * raw verdict, which came back 0.26 s off in VLC and mpv on the same release and subtitle (see [KEY_VERSION]).
  */
 internal object SyncMemory {
     private const val LIMIT = 500
+
+    /**
+     * 6.11.2: entries are stored without an engine's output correction, and older entries mixed Media3's in. The
+     * suffix retires them instead of applying them to the wrong engine (they are measured again once).
+     */
+    private const val KEY_VERSION = "c1"
+
+    /** Media3's audio sink runs this far ahead of the position it stamps on what it hears (live checking only). */
+    const val MEDIA3_LIVE_BIAS_NEURAL_MS = 260L
+    const val MEDIA3_LIVE_BIAS_ENERGY_MS = 400L
+
+    /** [MEDIA3_LIVE_BIAS_NEURAL_MS] or [MEDIA3_LIVE_BIAS_ENERGY_MS]: what to add to a live Media3 verdict, never to a remembered one. */
+    fun media3LiveBias(neural: Boolean) = if (neural) MEDIA3_LIVE_BIAS_NEURAL_MS else MEDIA3_LIVE_BIAS_ENERGY_MS
+
     private val file by lazy { File(File(Core.app.filesDir, "data"), "subtitle-sync-memory.json") }
     private var cache: JSONObject? = null
 
@@ -25,7 +41,7 @@ internal object SyncMemory {
     }
 
     private fun key(source: String?, cues: List<Cue>): String? =
-        if (source.isNullOrBlank()) null else fingerprint(cues)?.let { "$source|$it" }
+        if (source.isNullOrBlank()) null else fingerprint(cues)?.let { "$source|$it|$KEY_VERSION" }
 
     private fun load(): JSONObject = cache ?: (runCatching { U.readJson(file) }.getOrNull() ?: JSONObject()).also { cache = it }
 

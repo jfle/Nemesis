@@ -90,6 +90,7 @@ class PlayerActivity : AppCompatActivity() {
     /** Speech heard during this playback (5.3.1): it belongs to the video, so every subtitle is weighed against all of it. */
     private val heard = ArrayList<AudioSpeech.Win>()
     private var listenChunks = 0
+    private var emptyStretches = 0
     private val introTap = IntroTap()
     private var listening: Runnable? = null
     private var autoDone = false
@@ -803,10 +804,11 @@ class PlayerActivity : AppCompatActivity() {
             val source = StreamSubSync.sourceOf(id, streamKey)
             val remembered = SyncMemory.get(source, cues)
             Core.diagnostics.sync("media3", "subtitle chosen", mapOf("choice" to subChoice, "cues" to cues.size,
-                "source" to source, "rememberedShiftMs" to remembered?.let { -it + 260 }))
+                "source" to source, "rememberedShiftMs" to remembered?.let { -it }))
             if (remembered != null) {
                 autoDone = true
-                val shift = -remembered + 260
+                // remembered without Media3's live bias, so VLC and mpv read the same value unchanged
+                val shift = -remembered
                 subOffset = if (Math.abs(shift) < 300) 0 else shift
                 if (subOffset != 0L) Toast.makeText(this, el("Subtitles shifted ") + "%+.1f s".format(shift / 1000.0).replace("-", "\u2212"), Toast.LENGTH_LONG).show()
                 shownKey = "-"; renderCues()
@@ -915,6 +917,7 @@ class PlayerActivity : AppCompatActivity() {
         if (!p.isPlaying) { if (!auto) Toast.makeText(this, el("Start playing first, in a part with dialogue"), Toast.LENGTH_LONG).show(); return }
         listening?.let { handler.removeCallbacks(it) }
         listenChunks = 0
+        emptyStretches = 0
         if (!auto) Toast.makeText(this, el("Listening to the dialogue, usually about 2 minutes. Keep watching, don't skip"), Toast.LENGTH_LONG).show()
         val token = Runnable {}
         listening = token
@@ -939,7 +942,9 @@ class PlayerActivity : AppCompatActivity() {
                     m?.accepted == true -> weighHeard(auto, token) // the subtitle changed meanwhile: weigh the new one
                     listenChunks >= (if (auto) StreamSubSync.AUTO_CHUNKS else StreamSubSync.MAX_CHUNKS) -> {
                         listening = null
-                        Core.diagnostics.sync("media3", "no clear verdict yet", mapOf("try" to autoTries, "stretches" to wins.size))
+                        Core.diagnostics.sync("media3", "no clear verdict yet", mapOf("try" to autoTries, "stretches" to wins.size,
+                            "spans" to wins.sumOf { it.spans.size }, "cues" to subtitle.size,
+                            "reason" to if (wins.sumOf { it.spans.size } < AudioSpeech.MIN_POOLED_SPANS) "too little speech" else "no lag stands out"))
                         if (!auto) Toast.makeText(this@PlayerActivity, el("Couldn't match the subtitle to the speech. Try again in a talkative scene."), Toast.LENGTH_LONG).show()
                     }
                     else -> listenStretch(auto)
@@ -962,9 +967,10 @@ class PlayerActivity : AppCompatActivity() {
                         val token = this
                         Thread {
                             val win = speechTap.result()
-                            Core.diagnostics.sync("media3", "listened", mapOf("fromS" to (win?.start ?: -1000) / 1000,
+                            Core.diagnostics.sync("media3", "listened", mapOf("fromS" to win?.let { it.start / 1000 },
                                 "lengthS" to StreamSubSync.CHUNK_MS / 1000, "spans" to win?.spans?.size,
-                                "detector" to win?.let { if (it.neural) "Silero" else "energy" }))
+                                "detector" to win?.let { if (it.neural) "Silero" else "energy" },
+                                "noSpeech" to (win == null)))
                             runOnUiThread {
                                 if (isFinishing || isDestroyed || listening !== token) return@runOnUiThread
                                 if (win != null) synchronized(heard) {
@@ -972,7 +978,14 @@ class PlayerActivity : AppCompatActivity() {
                                     heard += win
                                     while (heard.size > StreamSubSync.MAX_HEARD) heard.removeAt(0)
                                 }
-                                weighHeard(auto, token)
+                                emptyStretches = if (win == null) emptyStretches + 1 else 0
+                                // three stretches in a row with too little speech to weigh: music, or an empty track
+                                if (emptyStretches >= 3) {
+                                    listening = null
+                                    Core.diagnostics.sync("media3", "stopped: no speech heard",
+                                        mapOf("stretches" to listenChunks, "reason" to "nothing to weigh against"))
+                                    if (!auto) Toast.makeText(this@PlayerActivity, el("Couldn't match the subtitle to the speech. Try again in a talkative scene."), Toast.LENGTH_LONG).show()
+                                } else weighHeard(auto, token)
                             }
                         }.apply { name = "subtitle-listen"; priority = Thread.MIN_PRIORITY }.start()
                     }
@@ -993,9 +1006,11 @@ class PlayerActivity : AppCompatActivity() {
         // detector, which itself reads speech ~0.14 s early; Silero has no such bias.
         val neural = wins.count { it.neural } * 2 >= wins.size
         autoDone = true
-        val shift = -m.offset + (if (neural) 260 else 400)
+        val bias = SyncMemory.media3LiveBias(neural)
+        val shift = -m.offset + bias
         val source = StreamSubSync.sourceOf(id, streamKey); val used = cues
-        Thread { SyncMemory.put(source, used, m.offset, m.r) }.start()
+        // remembered without the live bias: VLC and mpv read the same entry and apply it as it is
+        Thread { SyncMemory.put(source, used, m.offset - bias, m.r) }.start()
         Core.diagnostics.sync("media3", "applied", mapOf("shiftMs" to shift, "r" to m.r, "agree" to m.agree, "stretches" to m.windows, "source" to source))
         if (Math.abs(shift) < 300) { subOffset = 0; if (!auto) Toast.makeText(this@PlayerActivity, el("Subtitles are already in time"), Toast.LENGTH_LONG).show() }
         else { subOffset = shift; Toast.makeText(this@PlayerActivity, el("Subtitles shifted ") + "%+.1f s".format(shift / 1000.0).replace("-", "−"), Toast.LENGTH_LONG).show() }
