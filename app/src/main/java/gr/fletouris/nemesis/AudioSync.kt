@@ -149,6 +149,7 @@ internal class StreamSubSync(
             var unavailable: SyncUnavailable? = null
             var match = weigh(file) // what was heard earlier may already settle it
             var chunks = 0
+            var empty = 0
             val limit = if (auto) AUTO_CHUNKS else MAX_CHUNKS
             while (match?.accepted != true && chunks < limit && !closed) {
                 // decoded separately and faster than real time, so the stretches can run ahead of playback
@@ -157,8 +158,10 @@ internal class StreamSubSync(
                 if (unavailable != null) break
                 chunks++
                 Core.diagnostics.sync(engine, "listened", mapOf("fromS" to (from + (chunks - 1) * CHUNK_MS) / 1000,
-                    "lengthS" to CHUNK_MS / 1000, "spans" to win?.spans?.size, "detector" to win?.let { if (it.neural) "Silero" else "energy" }))
-                if (win != null) { remember(win); match = weigh(file) }
+                    "lengthS" to CHUNK_MS / 1000, "spans" to win?.spans?.size, "detector" to win?.let { if (it.neural) "Silero" else "energy" },
+                    "noSpeech" to (win == null)))
+                // three stretches in a row with too little speech to weigh: music, or an empty track
+                if (win == null) { if (++empty >= 3) break } else { empty = 0; remember(win); match = weigh(file) }
             }
             val cuesUsed = weighedCues
             val source = listener.source()
@@ -177,7 +180,10 @@ internal class StreamSubSync(
                         if (!auto) err.message?.let(::toast)
                     }
                     m == null || !m.accepted -> {
-                        Core.diagnostics.sync(engine, "no clear verdict yet", mapOf("try" to tries, "stretches" to heardCount(), "retryInS" to if (auto && tries < 3) 60 else null))
+                        val spans = synchronized(heard) { heard.sumOf { it.spans.size } }
+                        Core.diagnostics.sync(engine, "no clear verdict yet", mapOf("try" to tries, "stretches" to heardCount(),
+                            "spans" to spans, "cues" to cuesUsed.size, "retryInS" to if (auto && tries < 3) 60 else null,
+                            "reason" to if (spans < AudioSpeech.MIN_POOLED_SPANS) "too little speech" else "no lag stands out"))
                         if (!auto) toast("Couldn't match the subtitle to the speech. Try again in a talkative scene.")
                         else if (tries < 3) handler.postDelayed(automatic, 60_000)
                     }
