@@ -68,9 +68,10 @@ internal class OnlineSubtitlePicker(
     /**
      * Find a playable match in the user's language order. Manual choices always take precedence.
      *
-     * 6.11 order: subtitles in your language (built in, then OpenSubtitles), then a translation of the subtitles
-     * built into the video (their timing is the video's own, so they never need syncing), then a translation of an
-     * OpenSubtitles subtitle, and only then an untranslated subtitle in a source language. [builtInLanguages] are
+     * 6.11 order: subtitles in your language built in, then OpenSubtitles ones made for this exact release (file hash
+     * or release name), then a translation of the subtitles built into the video (their timing is the video's own),
+     * then other OpenSubtitles ones in your language, then a translation of an OpenSubtitles subtitle, and only then
+     * an untranslated subtitle in a source language. [builtInLanguages] are
      * the video's own text subtitle languages as the player sees them.
      */
     fun selectPreferred(duration: () -> Long, embeddedLanguage: String? = null, builtInLanguages: List<String> = emptyList(),
@@ -104,8 +105,9 @@ internal class OnlineSubtitlePicker(
             var triedBuiltIn = false
             for ((track, verifiedOnly) in attempts) {
                 if (!isActive) return@launch
-                // Translating the video's own subtitles comes before translating a downloaded one (6.11)
-                if (track.ai && !triedBuiltIn && track.lang == target) {
+                // Translating the video's own subtitles comes before translating a downloaded one, and before a
+                // human subtitle that is not made for this exact release (6.11, Yannis's order)
+                if (!triedBuiltIn && track.lang == target && (track.ai || !track.match.verified)) {
                     triedBuiltIn = true
                     if (tryBuiltInTranslation(builtInLanguages, target, select)) return@launch
                 }
