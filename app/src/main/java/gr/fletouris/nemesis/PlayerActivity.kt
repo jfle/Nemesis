@@ -776,6 +776,11 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun watchSubtitleSound() {
+        // The same subtitle attached again (a second Ready, a re-pick, the player restarting) must not restart the
+        // check, reset its tries or log a second "subtitle chosen"; only a different subtitle or timing does.
+        val key = "${subChoice ?: "-"}|${addonSubtitle?.absolutePath ?: "-"}|${cues.size}|$subOffset"
+        if (key == timedKey) return
+        timedKey = key
         handler.removeCallbacks(autoSyncRun)
         autoDone = false
         autoTries = 0
@@ -1004,6 +1009,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private var embeddedSubtitle: String? = null
     private var prepTranslatingAt = 0L
+    /** The subtitle the automatic check was last started (or decided) for: choice, file, cue count, offset. */
+    private var timedKey: String? = null
     /** The automatic check against the dialogue was scheduled (or decided) for the current subtitle. */
     private var soundWatched = false
 
