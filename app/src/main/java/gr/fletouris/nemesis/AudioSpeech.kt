@@ -262,6 +262,14 @@ object AudioSpeech {
 
     private const val STEP = 100L // ms resolution of the coarse search
     private const val SEARCH = 200_000L // ± ms
+    /**
+     * How close to the end of the search a winner may sit. A peak at the very edge means the search ran out while
+     * the correlation was still rising, not that the subtitle is that far off: a stream that is 3 1/2 minutes out of
+     * step is a different cut, which [SplitSync] handles. Seen on a 44-cue stream accepted at -200 120 ms.
+     */
+    private const val SEARCH_EDGE = 5_000L
+    /** True when a lag found inside the ±[SEARCH] search is a real lag and not the edge of the search. */
+    fun lagInReach(lag: Long): Boolean = abs(lag) <= SEARCH - SEARCH_EDGE
 
     private fun mask(spans: List<Cue>, from: Long, to: Long, step: Long): FloatArray {
         val n = ((to - from) / step).toInt() + 1
@@ -334,7 +342,9 @@ object AudioSpeech {
         val halves = listOf(Pooled.sum(parts.subList(0, half)), Pooled.sum(parts.subList(half, parts.size)))
         val agree = halves.count { h -> val c = h.curve(); abs(c.indices.maxBy { c[it] } - bi) <= 5 }
         val heardMs = use.sumOf { it.end - it.start }
-        val accepted = heardMs >= MIN_HEARD_MS && agree == 2 && curve[bi] >= 0.30 && margin >= 0.10
+        // a winner at the end of the search is the mask running out, not a lag: never accepted
+        val accepted = heardMs >= MIN_HEARD_MS && agree == 2 && lagInReach((bi - kMax) * STEP) &&
+            curve[bi] >= 0.30 && margin >= 0.10
         // refine at 20 ms around the winner, pooled over all stretches
         val sub20 = mask(cues, lo, hi, 20)
         val a20 = use.map { mask(it.spans, it.start, it.end, 20) to ((it.start - lo) / 20).toInt() }
@@ -404,6 +414,8 @@ object AudioSpeech {
             val kMax = (SEARCH / STEP).toInt()
             val rs = DoubleArray(2 * kMax + 1) { corr(a, sub, base, it - kMax) }
             var bi = 0; for (i in rs.indices) if (rs[i] > rs[bi]) bi = i
+            // the search ran out while the correlation was still rising: not a lag this window can vouch for
+            if (!lagInReach((bi - kMax) * STEP)) continue
             // refine at 20 ms around the winner
             val sub20 = mask(cues, lo, hi, 20); val a20 = mask(w.spans, w.start, w.end, 20); val base20 = ((w.start - lo) / 20).toInt()
             var bestK = (bi - kMax) * 5; var bestR = -1.0

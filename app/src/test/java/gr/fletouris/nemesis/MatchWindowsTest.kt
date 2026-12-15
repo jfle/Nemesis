@@ -119,4 +119,44 @@ class MatchWindowsTest {
         val cues = load("tulsa-king-s04e08-cues.txt")
         assertTrue(AudioSpeech.matchWindows(cues, listOf(stretch(126_000))) == null)
     }
+
+    /**
+     * A winner at the end of the ±200 s search is the search running out, not a lag (seen on a 44-cue stream
+     * accepted at -200 120 ms). A shift this large is a different cut, which SplitSync handles.
+     */
+    private fun synthetic(shift: Long): Pair<List<Cue>, List<AudioSpeech.Win>> {
+        // irregular dialogue, so the only lag that lines up is the true one
+        val rnd = java.util.Random(11)
+        var t = 0L
+        val cues = ArrayList<Cue>()
+        while (t < 200_000) {
+            val speech = 1_500L + rnd.nextInt(2_500)
+            cues += Cue(t, t + speech, "")
+            t += speech + 1_500L + rnd.nextInt(3_000)
+        }
+        val wins = (0 until 4).map { i ->
+            val from = shift + i * 30_000L
+            val spans = cues.map { Cue(it.start + shift, it.end + shift, "") }
+                .filter { it.end > from && it.start < from + 30_000L }
+                .map { Cue(maxOf(it.start, from), minOf(it.end, from + 30_000L), "") }
+            AudioSpeech.Win(from, from + 30_000L, spans, true)
+        }
+        return cues to wins
+    }
+
+    @Test fun aLagInsideTheSearchIsFound() {
+        val (cues, wins) = synthetic(150_000)
+        val m = AudioSpeech.matchWindows(cues, wins)
+        assertTrue("not accepted: $m", m?.accepted == true)
+        assertTrue("offset ${m!!.offset}", abs(m.offset + 150_000) <= 600)
+    }
+
+    @Test fun aLagAtTheEdgeOfTheSearchIsNeverAccepted() {
+        val (cues, wins) = synthetic(200_000)
+        val m = AudioSpeech.matchWindows(cues, wins)
+        assertTrue("accepted at the search edge: $m", m?.accepted != true)
+        assertTrue(AudioSpeech.lagInReach(-194_000))
+        assertTrue(!AudioSpeech.lagInReach(-196_000))
+        assertTrue(!AudioSpeech.lagInReach(200_000))
+    }
 }
