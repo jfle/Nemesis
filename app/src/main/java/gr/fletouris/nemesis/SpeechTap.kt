@@ -47,15 +47,15 @@ class SpeechTap : BaseAudioProcessor() {
 
     /** Speech spans collected so far, or null when nothing usable was heard. Runs Silero VAD: call off the UI thread. */
     @Synchronized fun result(): AudioSpeech.Win? {
-        if (collected < 20_000) return null
+        if (collected < 15_000) return null
         val end = startMs + collected
         val model = AudioSpeech.silero
-        if (model != null && pcmCount > SileroVad.RATE * 20) runCatching {
+        if (model != null && pcmCount > SileroVad.RATE * 15) runCatching {
             val probs = model.probabilities(pcm.copyOf(pcmCount))
             AudioSpeech.neuralSpans(probs, startMs, startMs, end)?.let { return AudioSpeech.Win(startMs, end, it, true) }
         }.onFailure { android.util.Log.w("NemesisSync", "Silero VAD failed: $it") }
         val spans = AudioSpeech.detect(sumSq.copyOf((collected / hop).toInt() + 1), cnt.copyOf((collected / hop).toInt() + 1), startMs)
-        return if (spans.size >= 8) AudioSpeech.Win(startMs, end, spans) else null
+        return if (spans.size >= AudioSpeech.minSpans(collected) + 1) AudioSpeech.Win(startMs, end, spans) else null
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {

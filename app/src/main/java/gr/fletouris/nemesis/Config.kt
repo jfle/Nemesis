@@ -35,6 +35,7 @@ class Config(private val ctx: Context) {
     @Volatile var showTitles = false         // show title under catalog items
     @Volatile var blurUnwatched = false      // blur unwatched episodes image
     @Volatile var autoplayNext = true        // auto-play next episode
+    @Volatile var prepareBeforePlay = true   // 6.11: settle subtitles, timing, refresh rate and intro before the video starts
     @Volatile var nextPopup = 15             // seconds the next-episode notice counts down (0 = off)
     @Volatile var subSize = 1                // 0 small … 4 largest
     @Volatile var subColor = "#FFFFFF"
@@ -140,6 +141,7 @@ class Config(private val ctx: Context) {
         showTitles = j.optBoolean("showTitles", false)
         blurUnwatched = j.optBoolean("blurUnwatched", false)
         autoplayNext = j.optBoolean("autoplayNext", true)
+        prepareBeforePlay = j.optBoolean("prepareBeforePlay", true)
         nextPopup = j.optInt("nextPopup", 15).takeIf { it in NEXT_POPUPS } ?: 15
         subSize = j.optInt("subSize", 1).coerceIn(0, 4)
         subColor = j.optString("subColor", "#FFFFFF").takeIf { it in SUB_COLORS } ?: "#FFFFFF"
@@ -211,7 +213,7 @@ class Config(private val ctx: Context) {
         put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough); put("tunneling", tunneling)
         put("progressSync", progressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired);
         put("uiLanguage", uiLanguage); put("uiZoom", uiZoom); put("showTitles", showTitles); put("blurUnwatched", blurUnwatched)
-        put("autoplayNext", autoplayNext); put("nextPopup", nextPopup)
+        put("autoplayNext", autoplayNext); put("nextPopup", nextPopup); put("prepareBeforePlay", prepareBeforePlay)
         put("subSize", subSize); put("subColor", subColor); put("subBackground", subBackground); put("subOutline", subOutline); put("updateToken", updateToken ?: JSONObject.NULL)
         put("introSkip", introSkip)
         put("episodeAlerts", episodeAlerts)
@@ -330,6 +332,7 @@ class Config(private val ctx: Context) {
         if (p.has("showTitles")) showTitles = p.optBoolean("showTitles", showTitles)
         if (p.has("blurUnwatched")) blurUnwatched = p.optBoolean("blurUnwatched", blurUnwatched)
         if (p.has("autoplayNext")) autoplayNext = p.optBoolean("autoplayNext", autoplayNext)
+        if (p.has("prepareBeforePlay")) prepareBeforePlay = p.optBoolean("prepareBeforePlay", prepareBeforePlay)
         if (p.has("nextPopup") && p.optInt("nextPopup") in NEXT_POPUPS) nextPopup = p.optInt("nextPopup")
         if (p.has("subSize")) subSize = p.optInt("subSize", subSize).coerceIn(0, 4)
         if (p.has("subColor") && p.optString("subColor") in SUB_COLORS) subColor = p.optString("subColor")

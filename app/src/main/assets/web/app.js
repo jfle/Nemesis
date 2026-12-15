@@ -2421,6 +2421,7 @@ function drawSettings() {
     ]),
     group(t('SETTINGS_SECTION_AUTO_PLAY'), [
       sw('autoplayNext', t('SETTINGS_BINGE'), t('SETTINGS_BINGE_DESC'), true),
+      sw('prepareBeforePlay', t('SETTINGS_PREPARE'), t('SETTINGS_PREPARE_DESC'), true),
       sel('nextPopup', t('SETTINGS_NEXT_VIDEO_POPUP_DURATION'), t('SETTINGS_NEXT_POPUP_DESC'), [[0, t('OFF')], [10, secs(10)], [15, secs(15)], [20, secs(20)], [30, secs(30)]], s.nextPopup ?? 15, true),
       sel('introSkip', t('SETTINGS_INTRO_SKIP'), '', [['auto', t('INTRO_AUTO')], ['button', t('INTRO_BUTTON')], ['off', t('OFF')]], s.introSkip || 'auto'),
     ]),
@@ -2607,7 +2608,7 @@ function drawSettings() {
   document.querySelectorAll('[data-t]').forEach((b) => {
     b.onclick = async () => {
       const k = b.dataset.t;
-      const defaultOn = ['autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'tunneling', 'progressSync', 'autoUpdate'].includes(k);
+      const defaultOn = ['prepareBeforePlay', 'autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'tunneling', 'progressSync', 'autoUpdate'].includes(k);
       const enabled = defaultOn ? LIB.settings[k] === false : !LIB.settings[k];
       try {
         await api('/api/config', { [k]: enabled });

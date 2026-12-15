@@ -40,7 +40,7 @@ object AudioSpeech {
             if (e - s >= 120) Cue(s, e, "") else null
         }
         val minutes = (toMs - fromMs) / 60_000.0
-        return spans.takeIf { it.size >= MIN_SPANS && it.size >= minutes * 1.5 }
+        return spans.takeIf { it.size >= minSpans(toMs - fromMs) && it.size >= minutes * 1.5 }
     }
 
     fun cached(video: File): List<Win>? = runCatching {
@@ -93,7 +93,7 @@ object AudioSpeech {
                 val win = withDecoder(ex, t, fmt) { decodeWindow(ex, it, fromMs, fromMs + lengthMs, deadline) }
                     ?: continue
                 android.util.Log.i("NemesisSync", "listened track $t from ${fromMs / 1000}s for ${lengthMs / 1000}s: ${win.spans.size} speech spans (${if (win.neural) "Silero" else "energy"}) in ${System.currentTimeMillis() - began} ms")
-                if (win.spans.size >= MIN_SPANS) return win
+                if (win.spans.size >= minSpans(lengthMs)) return win
             }
             return null
         } catch (e: Exception) { android.util.Log.w("NemesisSync", "listen failed: $e"); return null } finally { ex.release() }
@@ -282,8 +282,11 @@ object AudioSpeech {
         return if (va <= 1e-9 || vb <= 1e-9) 0.0 else (sab - sa * sb / n) / Math.sqrt(va * vb)
     }
 
-    /** Fewest speech spans a listened stretch needs to count as evidence. */
+    /** Fewest speech spans a listened minute needs to count as evidence. */
     const val MIN_SPANS = 6
+
+    /** [MIN_SPANS] scaled to a stretch of [lengthMs] (6.11: stretches are 20 s, which need 2). */
+    fun minSpans(lengthMs: Long): Int = maxOf(2, Math.ceil(MIN_SPANS * lengthMs / 60_000.0).toInt()).coerceAtMost(MIN_SPANS)
 
     /**
      * The verdict on several listened stretches against one subtitle: [offset] = ms the subtitle runs ahead of the
@@ -295,45 +298,94 @@ object AudioSpeech {
     }
 
     /**
-     * Times a subtitle against everything heard so far (5.3.1). Every stretch gives a correlation curve over ±200 s
-     * and the curves are averaged, so only a lag that fits all of them stands out.
+     * Times a subtitle against everything heard so far.
      *
-     * Why: a single 45 s stretch (≈10 speech spans) is not enough evidence for a ±200 s search. On Tulsa King
-     * S04E08 (seven English subtitles, true shift +5.6 s, checked against the whole episode) single 45 s stretches
-     * produced a wrong shift in 29% of attempts — up to 177 s off, and the +2.6 s the Living Room box applied.
-     * Averaging 60 s stretches with this gate gave 0 wrong shifts in 441 attempts (92% decided within 4 stretches)
-     * and accepted none of 128 attempts with another episode's subtitles.
+     * 6.11: all heard stretches are pooled into one correlation over ±200 s (every 100 ms of heard sound counts the
+     * same, instead of averaging per-stretch correlations), and the verdict is weighed after every 20 s stretch once
+     * [MIN_HEARD_MS] were heard, instead of every 60 s. The robustness test stays: the first and the second half of
+     * what was heard must each peak within 0.5 s of the pooled lag on their own.
      *
-     * Accepted only with ≥ 2 stretches that each peak within 0.5 s of the common lag, r ≥ 0.30, and a margin of
-     * ≥ 0.10 over the best lag more than 2 s away. Null when there is not enough to weigh yet.
+     * Why the gate: a single 45 s stretch is not enough evidence for a ±200 s search (5.3.1: on Tulsa King S04E08
+     * single stretches applied a wrong shift in 29% of attempts). On the same episode from 61 starting points
+     * ([MatchWindowsTest]): no wrong shift; median time to a verdict 160 s (was 180 s with 60 s stretches) and 4 of 61
+     * undecided within 4 minutes (was 9). Also tested with true shifts of +25, −70 and +150 s, and with the other
+     * episode's and mirrored subtitles at several shifts (none accepted in up to 8 minutes). Deciding before 2
+     * minutes was tried and dropped: at 60 to 80 s the other episode's subtitle (it shares the recap) was accepted in
+     * 13 of 427 simulated attempts.
+     *
+     * Accepted when the pooled r ≥ 0.30, its margin over the best lag more than 2 s away ≥ 0.10, and both halves agree.
+     * Null when there is not enough to weigh yet (under 2 stretches or [MIN_POOLED_SPANS] speech spans).
      */
     fun matchWindows(cues: List<Cue>, wins: List<Win>): Match? {
-        val use = wins.filter { it.spans.size >= MIN_SPANS }
-        if (cues.size < 20 || use.size < 2) return null
+        val use = wins.filter { it.end - it.start >= 5_000 }.sortedBy { it.start }
+        if (cues.size < 20 || use.size < 2 || use.sumOf { it.spans.size } < MIN_POOLED_SPANS) return null
         val lo = (use.minOf { it.start } - SEARCH - 5000).coerceAtLeast(-SEARCH)
         val hi = max(cues.maxOf { it.end }, use.maxOf { it.end }) + SEARCH
-        val sub = mask(cues, lo, hi, STEP)
         val kMax = (SEARCH / STEP).toInt()
-        val curves = use.map { w ->
-            val a = mask(w.spans, w.start, w.end, STEP); val base = ((w.start - lo) / STEP).toInt()
-            DoubleArray(2 * kMax + 1) { corr(a, sub, base, it - kMax) }
-        }
-        val avg = DoubleArray(2 * kMax + 1) { i -> curves.sumOf { it[i] } / curves.size }
-        val bi = avg.indices.maxBy { avg[it] }
+        val sub = mask(cues, lo, hi, STEP)
+        val parts = use.map { w -> Pooled.of(mask(w.spans, w.start, w.end, STEP), sub, ((w.start - lo) / STEP).toInt(), kMax) }
+        val all = Pooled.sum(parts)
+        val curve = all.curve()
+        val bi = curve.indices.maxBy { curve[it] }
         var second = -1.0
-        for (i in avg.indices) if (abs(i - bi) > 20 && avg[i] > second) second = avg[i]
-        val agree = curves.count { c -> abs(c.indices.maxBy { c[it] } - bi) <= 5 }
-        val margin = avg[bi] - second
-        // 5.3.2: or a clear average over ≥ 3 stretches even when no two of them peak at the same lag on their own
-        // (the TV box's speech spans are noisier than a PC's; same simulation: still 0 wrong, 0 of 220 wrong-episode)
-        val accepted = (agree >= 2 && avg[bi] >= 0.30 && margin >= 0.10) ||
-            (use.size >= 3 && avg[bi] >= 0.40 && margin >= 0.15)
-        // refine at 20 ms around the winner, over all stretches together
+        for (i in curve.indices) if (abs(i - bi) > 20 && curve[i] > second) second = curve[i]
+        val margin = curve[bi] - second
+        val half = parts.size / 2
+        val halves = listOf(Pooled.sum(parts.subList(0, half)), Pooled.sum(parts.subList(half, parts.size)))
+        val agree = halves.count { h -> val c = h.curve(); abs(c.indices.maxBy { c[it] } - bi) <= 5 }
+        val heardMs = use.sumOf { it.end - it.start }
+        val accepted = heardMs >= MIN_HEARD_MS && agree == 2 && curve[bi] >= 0.30 && margin >= 0.10
+        // refine at 20 ms around the winner, pooled over all stretches
         val sub20 = mask(cues, lo, hi, 20)
         val a20 = use.map { mask(it.spans, it.start, it.end, 20) to ((it.start - lo) / 20).toInt() }
         val k0 = (bi - kMax) * 5
-        val bestK = (k0 - 6..k0 + 6).maxBy { k -> a20.sumOf { (a, base) -> corr(a, sub20, base, k) } }
-        return Match(bestK * 20L, avg[bi], margin, agree, use.size, accepted)
+        val bestK = (k0 - 6..k0 + 6).maxBy { k -> pooledCorr(a20, sub20, k) }
+        return Match(bestK * 20L, curve[bi], margin, agree, use.size, accepted)
+    }
+
+    /** Fewest speech spans, over everything heard, before a verdict is attempted. */
+    const val MIN_POOLED_SPANS = 12
+    /** Least sound heard before a verdict can be accepted. */
+    const val MIN_HEARD_MS = 120_000L
+
+    /** Running sums for a Pearson correlation of binary masks at every lag, which add up across stretches. */
+    private class Pooled(val n: Long, val sa: Double, val sb: DoubleArray, val sab: DoubleArray) {
+        fun curve(): DoubleArray {
+            val va = sa - sa * sa / n
+            return DoubleArray(sb.size) { i ->
+                val vb = sb[i] - sb[i] * sb[i] / n
+                if (va <= 1e-9 || vb <= 1e-9) 0.0 else (sab[i] - sa * sb[i] / n) / Math.sqrt(va * vb)
+            }
+        }
+        companion object {
+            fun of(a: FloatArray, sub: FloatArray, base: Int, kMax: Int): Pooled {
+                val sb = DoubleArray(2 * kMax + 1); val sab = DoubleArray(2 * kMax + 1)
+                var sa = 0.0
+                for (x in a) sa += x
+                for (k in -kMax..kMax) {
+                    var b = 0.0; var ab = 0.0
+                    for (i in a.indices) { val j = base + i + k; if (j in sub.indices) { val y = sub[j]; b += y; ab += a[i] * y } }
+                    sb[k + kMax] = b; sab[k + kMax] = ab
+                }
+                return Pooled(a.size.toLong(), sa, sb, sab)
+            }
+            fun sum(ps: List<Pooled>): Pooled {
+                val size = ps.first().sb.size
+                val sb = DoubleArray(size); val sab = DoubleArray(size)
+                for (p in ps) for (i in 0 until size) { sb[i] += p.sb[i]; sab[i] += p.sab[i] }
+                return Pooled(ps.sumOf { it.n }, ps.sumOf { it.sa }, sb, sab)
+            }
+        }
+    }
+
+    private fun pooledCorr(parts: List<Pair<FloatArray, Int>>, sub: FloatArray, k: Int): Double {
+        var n = 0L; var sa = 0.0; var sb = 0.0; var sab = 0.0
+        for ((a, base) in parts) for (i in a.indices) {
+            val j = base + i + k; val y = if (j in sub.indices) sub[j].toDouble() else 0.0
+            n++; sa += a[i]; sb += y; sab += a[i] * y
+        }
+        val va = sa - sa * sa / n; val vb = sb - sb * sb / n
+        return if (va <= 1e-9 || vb <= 1e-9) 0.0 else (sab - sa * sb / n) / Math.sqrt(va * vb)
     }
 
     private class Fit(val centre: Long, val offset: Long, val r: Double, val r0: Double, val rMed: Double)
