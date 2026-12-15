@@ -62,6 +62,8 @@ internal class OnlineSubtitlePicker(
     private companion object {
         /** Built-in subtitles are read this far ahead of the viewer, no further. */
         const val BUILT_IN_LOOKAHEAD_MS = 150_000L
+        /** How long the automatic order waits for the first translated part of the built-in subtitles. */
+        const val BUILT_IN_START_MS = 30_000L
     }
 
     /** Find a playable match in the user's language order. Manual choices always take precedence. */
@@ -192,7 +194,11 @@ internal class OnlineSubtitlePicker(
             if (!started.isCompleted) started.complete(false)
             ok.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         }
-        val ok = try { started.await() } catch (e: CancellationException) { job.cancel(); throw e }
+        // 6.11.1: a video whose built-in subtitles can't be read in time (no lines near the start, a slow or
+        // unseekable stream) must not hold the search up: after 30 s the online subtitles are tried instead.
+        val ok = try { withTimeoutOrNull(BUILT_IN_START_MS) { started.await() } ?: false }
+            catch (e: CancellationException) { job.cancel(); throw e }
+        if (!ok) android.util.Log.i("NemesisSubtitles", "Built-in subtitle translation did not start; trying online subtitles")
         if (ok) automatic = job else job.cancel()
         return ok
     }
@@ -314,7 +320,8 @@ internal class OnlineSubtitlePicker(
                 val span = if (pending.isEmpty()) 0L else pending.last().start - pending.first().start
                 // Translate in full batches (each request repeats the instructions); a smaller one only when its
                 // first line is due within a minute.
-                val dueSoon = pending.isNotEmpty() && pending.minOf { it.start } < now + 60_000
+                // Before the first part is out, playback may still be paused (the player's checklist): don't wait for it.
+                val dueSoon = pending.isNotEmpty() && (!published || pending.minOf { it.start } < now + 60_000)
                 if (pending.isNotEmpty() && (span >= (if (published) 90_000 else 20_000) || ended ||
                         (scanned > now + BUILT_IN_LOOKAHEAD_MS && dueSoon))) {
                     val batch = pending.sortedBy { it.start }.let { list ->
