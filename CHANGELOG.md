@@ -2,6 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.11.3
+
+- **The Library tab stops getting slower as the library grows.** The poster grid threw itself away and rebuilt every card, off-screen posters included, each time a filter changed, the change feed fired or the tab was opened again — and it kept rebuilding more of the library every time. It now starts from the first screen when a filter changes, keeps your place on a refresh, skips the rebuild when the library data has not changed, and stops painting artwork that is off screen.
+- **AtlasMedia no longer competes with the app in front of it.** The main page is paused while another app is on screen — a video player, or Greek TV Lite opened from My Apps — and resumed when you come back, instead of keeping its renderer, animations and poster textures alive in the background on 2 GB boxes.
+
 ## 6.10.1
 
 - **Fixed play, pause, download, resume on high-bitrate streams.** The Media3 buffer limit was being filled by already-played video, leaving less than half a second ahead. 2 GB TV boxes now keep no back buffer and have a 96 MB forward buffer.
