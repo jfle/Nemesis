@@ -2,7 +2,7 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
-## 6.12.0
+## 6.12.1
 
 - **The keyboard only opens when you ask for it on a TV.** Moving focus onto a text field with the remote no longer pops up the Android keyboard. Press OK/Enter on the field to open it; leaving the field closes it. Touch devices keep the usual tap-to-type behaviour.
 - **Navigation sounds.** A short, soft tone follows focus from one option or title to another, and a distinct gentle rising two-note chime plays when OK opens the focused item. Turn them off under Settings → General → Navigation sounds.
