@@ -297,6 +297,22 @@ object AudioSpeech {
     fun minSpans(lengthMs: Long): Int = maxOf(2, Math.ceil(MIN_SPANS * lengthMs / 60_000.0).toInt()).coerceAtMost(MIN_SPANS)
 
     /**
+     * Sparse-subtitle gate, applied only to the automatic first pass.
+     * Returns true when the subtitle has too few cues per minute of audio to be worth listening to.
+     * A real dialogue track typically has 8-20 cues/min; very sparse documentaries ~4/min.
+     * The second clause catches trailer/sample subtitles that also stop early without punishing short films.
+     * Never applied when track.translationUpdate is true, when knownTiming != null,
+     * or for the manual "Sync subtitles with video" — the user can always insist.
+     */
+    fun sparse(cues: List<Cue>, durationMs: Long, translationUpdate: Boolean): Boolean {
+        if (translationUpdate) return false // still filling in, don't gate
+        if (durationMs <= 0) return false // no duration info, don't gate
+        val perMinute = cues.size * 60_000.0 / durationMs
+        val reach = cues.maxOf { it.end }.toDouble() / durationMs
+        return perMinute < 2.0 || (perMinute < 4.0 && reach < 0.4)
+    }
+
+    /**
      * The verdict on several listened stretches against one subtitle: [offset] = ms the subtitle runs ahead of the
      * speech (the shift to apply is −offset), [r] = averaged correlation at that lag, [margin] = how far it stands
      * above the best lag more than 2 s away, [agree] = stretches whose own best lag is within 0.5 s of it.

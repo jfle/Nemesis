@@ -799,6 +799,19 @@ class PlayerActivity : AppCompatActivity() {
         if (subOffset != 0L) { soundWatched = true; prep?.done("timing", tr("Your saved adjustment", "Η αποθηκευμένη ρύθμισή σας")); return }
         if (cues.size < 20) {
             if (cues.isNotEmpty()) prep?.later("timing", tr("Checked against the dialogue once more lines are ready", "Ελέγχεται με τους διαλόγους όταν υπάρξουν περισσότερες γραμμές"))
+            // Sparse-subtitle gate (issue #19): only automatic first pass, skip very sparse subtitles
+            val dur = player?.duration ?: 0L
+            if (dur > 0L) {
+                val perMinute = cues.size * 60_000.0 / dur
+                val reach = cues.maxOf { it.end }.toDouble() / dur
+                if (perMinute < 2.0 || (perMinute < 4.0 && reach < 0.4)) {
+                    Core.diagnostics.sync("media3", "automatic check skipped", mapOf(
+                        "reason" to "sparse subtitle",
+                        "cues" to cues.size,
+                        "perMin" to "${cues.size * 60_000.0 / dur}"))
+                    return
+                }
+            }
             return
         }
         soundWatched = true
