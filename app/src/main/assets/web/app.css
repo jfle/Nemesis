@@ -367,6 +367,11 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
   *, *::before, *::after { scroll-behavior:auto !important; transition:none !important; }
 }
 
+.set .r.cat-row{flex-wrap:wrap;gap:10px 8px;align-items:flex-start}
+.set .r.cat-row .grow{flex:1 1 100%}
+.set .r.cat-row .grow b{display:block}
+.set .r.cat-row .cat-actions{display:flex;flex-wrap:wrap;gap:8px;width:100%}
+.set .r.cat-row .btn{width:auto;flex:1 1 0;min-width:72px;min-height:40px;padding:6px 10px;font-size:14px;white-space:nowrap}
 .set .r.slot{flex-wrap:wrap;gap:8px 8px}
 .set .r.slot .grow{flex:1 1 100%}
 .set .r.slot .btn{width:auto;flex:1 1 0;min-width:56px;min-height:40px;padding:6px 10px}

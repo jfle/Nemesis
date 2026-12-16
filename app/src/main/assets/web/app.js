@@ -1328,9 +1328,9 @@ async function runSearch(q) {
 let CATS = [];
 function categoryRow(category) {
   const n = category.titles?.length || 0;
-  return `<div class="r"><span class="grow"><b>${esc(category.name)}</b><small>${esc(category.description || '')}</small>
+  return `<div class="r cat-row"><span class="grow"><b>${esc(category.name)}</b><small>${esc(category.description || '')}</small>
     <small>${n} title${n === 1 ? '' : 's'}</small></span>
-    <a class="btn grey" href="#/categories/${esc(category.id)}">Titles</a><button class="btn grey" data-cat-edit="${esc(category.id)}">Edit</button><button class="btn grey" data-cat-delete="${esc(category.id)}" aria-label="Delete ${esc(category.name)}">Delete</button></div>`;
+    <div class="cat-actions"><a class="btn grey" href="#/categories/${esc(category.id)}">Titles</a><button class="btn grey" data-cat-edit="${esc(category.id)}">Edit</button><button class="btn grey" data-cat-delete="${esc(category.id)}" aria-label="Delete ${esc(category.name)}">Delete</button></div></div>`;
 }
 function categoryEditor(category) {
   const editing = Boolean(category);
@@ -2387,6 +2387,7 @@ function drawSettings() {
       `<div class="r"><span class="grow"><b>Theme</b><small>Dark suits a TV in a dim room. Applies to this device.</small></span><span class="theme-picker" role="group" aria-label="Theme">${[['dark', 'Dark'], ['light', 'Light'], ['system', 'System']].map(([k, label]) => `<button data-theme-choice="${k}" aria-pressed="${(localStorage.getItem(THEME_KEY) || 'dark') === k}">${label}</button>`).join('')}</span></div>`,
       sw('showTitles', t('SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS'), '', false),
       sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
+      sw('navSounds', 'Navigation sounds', 'Soft tone when moving between items, with a different rising chime when opening one.', true),
       sw('launchOnBoot', 'Open AtlasMedia Player at startup', 'Try to open the app after Android finishes starting.', false),
       link('#/categories', 'Categories', 'Reality, Speed and your own categories for Discover and the Library.'),
       ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin AtlasMedia Player' : 'Pin AtlasMedia Player to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
@@ -2622,7 +2623,7 @@ function drawSettings() {
   document.querySelectorAll('[data-t]').forEach((b) => {
     b.onclick = async () => {
       const k = b.dataset.t;
-      const defaultOn = ['prepareBeforePlay', 'autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'tunneling', 'progressSync', 'autoUpdate'].includes(k);
+      const defaultOn = ['prepareBeforePlay', 'autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'tunneling', 'progressSync', 'autoUpdate', 'navSounds'].includes(k);
       const enabled = defaultOn ? LIB.settings[k] === false : !LIB.settings[k];
       try {
         await api('/api/config', { [k]: enabled });

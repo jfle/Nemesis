@@ -187,6 +187,7 @@ function applyInterface(settings) {
   if (settings?.uiZoom) document.body.style.zoom = `${settings.uiZoom}%`;
   document.body.classList.toggle('show-titles', !!settings?.showTitles);
   document.body.classList.toggle('blur-unwatched', !!settings?.blurUnwatched);
+  try { window.Android?.setNavSounds?.(settings?.navSounds !== false); } catch { /* plain browser */ }
   const labels = { home: 'NAV_HOME', library: 'NAV_LIBRARY', discover: 'NAV_DISCOVER', downloads: 'NAV_DOWNLOADS', local: 'NAV_LOCAL', apps: 'NAV_APPS', search: 'NAV_SEARCH', settings: 'NAV_SETTINGS' };
   document.querySelectorAll('#tabs a[data-tab]').forEach((a) => { const span = a.querySelector('span'); if (span && labels[a.dataset.tab]) span.textContent = t(labels[a.dataset.tab]); });
   const menu = document.querySelector('#menu-toggle span'); if (menu) menu.textContent = t('NAV_MENU');
@@ -259,6 +260,9 @@ const EL_TEXT = new Map(Object.entries({
   'Popular documentary series.': 'Δημοφιλείς σειρές ντοκιμαντέρ.', 'Popular reality series.': 'Δημοφιλείς σειρές ριάλιτι.',
   'Science, engineering and wildlife documentaries.': 'Ντοκιμαντέρ επιστήμης, μηχανικής και άγριας ζωής.',
   'Classic cars, custom builds and repairs.': 'Κλασικά αυτοκίνητα, κατασκευές και επισκευές.', 'Storage lockers, auctions, antiques and finds.': 'Αποθήκες, δημοπρασίες, αντίκες και ευρήματα.',
+  'Storage, auctions, restoration, makeovers and competitions.': 'Αποθήκες, δημοπρασίες, αναπαλαιώσεις, μεταμορφώσεις και διαγωνισμοί.',
+  'Cars, bikes, racing, builds and repairs.': 'Αυτοκίνητα, μηχανές, αγώνες, κατασκευές και επισκευές.',
+  'Restorations, repairs, rebuilds and salvage.': 'Αναπαλαιώσεις, επισκευές, ανακατασκευές και διάσωση.',
   'No instant titles yet': 'Δεν υπάρχουν ακόμη άμεσοι τίτλοι', 'Try a different catalog or clear the filters.': 'Δοκιμάστε άλλο κατάλογο ή καθαρίστε τα φίλτρα.',
   'Add a stream provider in Settings to check which titles have instant links.': 'Προσθέστε πάροχο ροών στις Ρυθμίσεις για να ελέγχονται οι άμεσοι σύνδεσμοι.',
   'Action': 'Δράση', 'Adventure': 'Περιπέτεια', 'Animation': 'Κινούμενα σχέδια', 'Biography': 'Βιογραφία', 'Comedy': 'Κωμωδία', 'Crime': 'Έγκλημα',

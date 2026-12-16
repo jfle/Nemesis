@@ -1,5 +1,53 @@
 'use strict';
 
+// Interface tones and the text-field bridge for the Android app (safe in a plain browser, where Android is absent).
+// Moving focus to another control plays a short soft "move" tone; opening it (OK/Enter/click) plays a rising two-note
+// "enter" tone. The page also tells the app when a text field is focused so a TV only opens its keyboard on OK/Enter.
+const navTones = (() => {
+  const fieldSelector = 'textarea,[contenteditable=""],[contenteditable="true"],input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file])';
+  const isEditable = (el) => {
+    const field = el?.closest?.(fieldSelector);
+    return !!field && !field.disabled && !field.readOnly;
+  };
+  const controls = 'a[href],button,input,select,textarea,summary,video[controls],[tabindex]';
+  let pointerAt = -1e9, interacted = false, lastEnter = -1e9, editing = false, refocusing = false;
+  const call = (name, ...args) => { try { window.Android?.[name]?.(...args); } catch (e) { /* plain browser */ } };
+  const enter = () => {
+    const now = performance.now();
+    if (now - lastEnter < 160) return;   // Enter can synthesise a click right after keydown: one tone only
+    lastEnter = now;
+    call('navSound', 'enter');
+  };
+  const markEditing = (on) => { if (on !== editing) { editing = on; call('editableFocus', on); } };
+  /** Blur and focus the active text field again so Android WebView raises the keyboard for it (called by the app on TV OK/Enter). */
+  window.__atlasRefocusField = () => {
+    const active = document.activeElement;
+    if (!isEditable(active)) return;
+    refocusing = true;
+    try { active.blur(); active.focus({ preventScroll: true }); } finally { refocusing = false; }
+  };
+  document.addEventListener('keydown', () => { interacted = true; }, true);
+  document.addEventListener('pointerdown', () => { interacted = true; pointerAt = performance.now(); }, true);
+  document.addEventListener('focusin', (event) => {
+    if (refocusing) return;
+    const el = event.target;
+    if (!(el instanceof Element)) return;
+    if (isEditable(el) || editing) markEditing(isEditable(el));
+    if (!interacted || performance.now() - pointerAt < 600) return;   // first paint is silent; touch taps only play "enter"
+    if (!el.matches(controls) || el.disabled || el.tabIndex < 0) return;
+    call('navSound', 'move');
+  }, true);
+  document.addEventListener('focusout', (event) => { if (!refocusing && isEditable(event.target)) markEditing(false); }, true);
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.repeat || event.isComposing) return;
+    const el = event.target;
+    if (el instanceof Element && isEditable(el)) return;   // typing Enter into a field is not activating a control
+    enter();
+  }, true);
+  document.addEventListener('click', enter, true);
+  return { enter };
+})();
+
 const navigation = (() => {
   const app = document.querySelector('#app');
   const shell = document.querySelector('#navigation');

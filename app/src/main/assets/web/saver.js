@@ -115,6 +115,7 @@
     if (S.active) return;
     S.active = true; S.startedAt = Date.now(); S.dimAt = 0; S.index = -1; S.current = null;
     S.before = document.activeElement;
+    S.before?.blur?.();   // a focused text field must not leave its keyboard or OK-to-type state alive behind the saver
     clock.textContent = clockText();
     $('.ss-status', root).textContent = '';
     setPhase('clock');

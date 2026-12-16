@@ -34,6 +34,7 @@ class Config(private val ctx: Context) {
     @Volatile var uiZoom = 100               // interface zoom, percent
     @Volatile var showTitles = false         // show title under catalog items
     @Volatile var blurUnwatched = false      // blur unwatched episodes image
+    @Volatile var navSounds = true           // soft move/enter tones while navigating the interface
     @Volatile var autoplayNext = true        // auto-play next episode
     @Volatile var prepareBeforePlay = true   // 6.11: settle subtitles, timing, refresh rate and intro before the video starts
     @Volatile var nextPopup = 15             // seconds the next-episode notice counts down (0 = off)
@@ -140,6 +141,7 @@ class Config(private val ctx: Context) {
         uiZoom = j.optInt("uiZoom", 100).takeIf { it in UI_ZOOMS } ?: 100
         showTitles = j.optBoolean("showTitles", false)
         blurUnwatched = j.optBoolean("blurUnwatched", false)
+        navSounds = j.optBoolean("navSounds", true)
         autoplayNext = j.optBoolean("autoplayNext", true)
         prepareBeforePlay = j.optBoolean("prepareBeforePlay", true)
         nextPopup = j.optInt("nextPopup", 15).takeIf { it in NEXT_POPUPS } ?: 15
@@ -212,7 +214,7 @@ class Config(private val ctx: Context) {
         put("progressiveSeek", progressiveSeek)
         put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough); put("tunneling", tunneling)
         put("progressSync", progressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired);
-        put("uiLanguage", uiLanguage); put("uiZoom", uiZoom); put("showTitles", showTitles); put("blurUnwatched", blurUnwatched)
+        put("uiLanguage", uiLanguage); put("uiZoom", uiZoom); put("showTitles", showTitles); put("blurUnwatched", blurUnwatched); put("navSounds", navSounds)
         put("autoplayNext", autoplayNext); put("nextPopup", nextPopup); put("prepareBeforePlay", prepareBeforePlay)
         put("subSize", subSize); put("subColor", subColor); put("subBackground", subBackground); put("subOutline", subOutline); put("updateToken", updateToken ?: JSONObject.NULL)
         put("introSkip", introSkip)
@@ -331,6 +333,7 @@ class Config(private val ctx: Context) {
         if (p.has("uiZoom") && p.optInt("uiZoom") in UI_ZOOMS) uiZoom = p.optInt("uiZoom")
         if (p.has("showTitles")) showTitles = p.optBoolean("showTitles", showTitles)
         if (p.has("blurUnwatched")) blurUnwatched = p.optBoolean("blurUnwatched", blurUnwatched)
+        if (p.has("navSounds")) navSounds = p.optBoolean("navSounds", navSounds)
         if (p.has("autoplayNext")) autoplayNext = p.optBoolean("autoplayNext", autoplayNext)
         if (p.has("prepareBeforePlay")) prepareBeforePlay = p.optBoolean("prepareBeforePlay", prepareBeforePlay)
         if (p.has("nextPopup") && p.optInt("nextPopup") in NEXT_POPUPS) nextPopup = p.optInt("nextPopup")

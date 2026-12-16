@@ -37,6 +37,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private val surfaceColor = Color.rgb(17, 16, 28)
     @Volatile private var foreground = false
+    // On a TV the soft keyboard never opens just because a text field gained focus: the field is reached with the
+    // remote like any other control, and OK/Enter opens the keyboard when the user actually wants to type.
+    @Volatile private var tvKeyboard = false
+    @Volatile private var editableFocused = false
+    @Volatile private var imeVisible = false
+    @Volatile private var keyboardRequested = false
+    @Volatile private var navSoundsOn = true
     private var selectedFile: ValueCallback<Array<Uri>>? = null
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedFile?.onReceiveValue(uri?.let { arrayOf(it) })
@@ -68,18 +75,60 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (event.keyCode == android.view.KeyEvent.KEYCODE_SEARCH || event.keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) {
+        val code = event.keyCode
+        if (code == android.view.KeyEvent.KEYCODE_SEARCH || code == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) {
             if (event.action == android.view.KeyEvent.ACTION_UP) startVoiceSearch()
+            return true
+        }
+        if (tvKeyboard && editableFocused && !imeVisible &&
+            (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER || code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            if (event.action == android.view.KeyEvent.ACTION_UP && event.repeatCount == 0) showKeyboardForField()
             return true
         }
         return super.dispatchKeyEvent(event)
     }
+
+    /** TV remote OK/Enter on a focused text field: open the Android keyboard now (and only now). */
+    private fun showKeyboardForField() {
+        if (!tvKeyboard || !editableFocused) return
+        NavSounds.play("enter")
+        keyboardRequested = true
+        val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        web.requestFocus()
+        web.post {
+            if (!(tvKeyboard && editableFocused && keyboardRequested)) return@post
+            val asked = runCatching { imm.showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }.getOrDefault(false)
+            if (!asked) refocusField()
+            else web.postDelayed({ if (keyboardRequested && editableFocused && !imeVisible) refocusField() }, 220)
+        }
+    }
+
+    /** WebView reliably raises its keyboard when an editable field takes focus again. */
+    private fun refocusField() {
+        if (tvKeyboard && editableFocused && keyboardRequested) {
+            web.evaluateJavascript("window.__atlasRefocusField && window.__atlasRefocusField()", null)
+        }
+    }
+
+    /** After the field is left the keyboard must not stay around; the next field starts silent again. */
+    private fun resetFieldKeyboard() {
+        keyboardRequested = false
+        if (!tvKeyboard) return
+        val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        runCatching { imm.hideSoftInputFromWindow(web.windowToken, 0) }
+    }
+
+    /** True while the keyboard is showing because the user asked for it in a text field with OK/Enter. */
+    private fun keyboardAllowed(): Boolean = !tvKeyboard || (editableFocused && keyboardRequested)
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         subtitleImportId = savedInstanceState?.getString("claudeSubtitleId")
         Core.init(this)
+        tvKeyboard = packageManager.hasSystemFeature("android.software.leanback")
+        NavSounds.prepare(applicationContext)
+        navSoundsOn = Core.cfg.navSounds
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = surfaceColor
         window.navigationBarColor = surfaceColor
@@ -131,7 +180,18 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(b.left, b.top, b.right, b.bottom); insets
+            v.setPadding(b.left, b.top, b.right, b.bottom)
+            val shown = insets.isVisible(WindowInsetsCompat.Type.ime())
+            imeVisible = shown
+            if (shown && !keyboardAllowed()) {
+                // WebView raises the keyboard whenever a text field gains focus. On a TV focus is just remote
+                // navigation, so put it straight back down; OK/Enter on the field sets keyboardRequested first.
+                val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                v.post { if (imeVisible && !keyboardAllowed()) runCatching { imm.hideSoftInputFromWindow(web.windowToken, 0) } }
+            } else if (!shown && keyboardRequested && !editableFocused) {
+                keyboardRequested = false
+            }
+            insets
         }
         // Android may close the app while the player runs (low-memory TV boxes): reopen the page that was showing,
         // which is the title's details page after playback was started, instead of Home.
@@ -250,6 +310,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         selectedFile?.onReceiveValue(null)
         selectedFile = null
+        if (isFinishing) NavSounds.release()
         super.onDestroy()
     }
 
@@ -348,6 +409,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class Bridge {
+        /** The page tells us when a text field is focused or left, so TV OK/Enter knows when to open the keyboard. */
+        @JavascriptInterface fun editableFocus(focused: Boolean) = runOnUiThread {
+            editableFocused = focused
+            if (!focused) resetFieldKeyboard()
+        }
+
+        @JavascriptInterface fun setNavSounds(enabled: Boolean) = runOnUiThread { navSoundsOn = enabled }
+
+        /** Short interface tones: "move" when focus changes item, "enter" when OK opens it. */
+        @JavascriptInterface fun navSound(kind: String) = runOnUiThread { if (navSoundsOn) NavSounds.play(kind) }
+
         @JavascriptInterface fun exportSubtitleForClaude(id: String) = runOnUiThread { exportClaudeSubtitle(id) }
 
         @JavascriptInterface fun importSubtitleFromClaude(id: String, paste: Boolean) = runOnUiThread {

@@ -2,6 +2,13 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.12.0
+
+- **The keyboard only opens when you ask for it on a TV.** Moving focus onto a text field with the remote no longer pops up the Android keyboard. Press OK/Enter on the field to open it; leaving the field closes it. Touch devices keep the usual tap-to-type behaviour.
+- **Navigation sounds.** A short, soft tone follows focus from one option or title to another, and a distinct gentle rising two-note chime plays when OK opens the focused item. Turn them off under Settings → General → Navigation sounds.
+- **Better rating filters.** Minimum-rating filters and "Highest rated" now require enough votes for the rating (300/500/1000 votes for movies and 80/150/300 for series at 6+/7+/8+), so a title rated 10 by a handful of people no longer tops the list.
+- **Categories settings fit again.** The Titles, Edit and Delete buttons stay on one wrapped row instead of collapsing, with Greek translations for more category descriptions.
+
 ## 6.11.3
 
 - **The Library tab stops getting slower as the library grows.** The poster grid threw itself away and rebuilt every card, off-screen posters included, each time a filter changed, the change feed fired or the tab was opened again — and it kept rebuilding more of the library every time. It now starts from the first screen when a filter changes, keeps your place on a refresh, skips the rebuild when the library data has not changed, and stops painting artwork that is off screen.

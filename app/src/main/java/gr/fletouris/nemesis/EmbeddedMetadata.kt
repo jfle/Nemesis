@@ -63,8 +63,13 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                     year != null && year in years.toInt()..(years.toInt() + 9)
                 else -> true
             }
-            val ratingFloor = minRating?.takeIf { it in 6..8 }
-            return matchesYear && (ratingFloor == null || title.optDouble("imdbRating") >= ratingFloor)
+            val ratingFloor = minRating?.takeIf { it in 6..8 } ?: return matchesYear
+            if (!(title.optDouble("imdbRating") >= ratingFloor)) return false
+            if (title.has("voteCount")) {
+                val votesFloor = if (title.optString("type") == "series") voteFloor("tv", ratingFloor) else voteFloor("movie", ratingFloor)
+                if (title.optInt("voteCount") < votesFloor) return false
+            }
+            return matchesYear
         }
     }
 
@@ -361,7 +366,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
             val recent = catalog.id == "tmdb.recent"
             applyTmdbFilters(params, type, filters.genre, filters.sort.ifEmpty { fallback },
                 minVotesForRating = if (recent) 20 else null, newestFloor = if (recent) 3 else 10,
-                rated = providerFilters.minRating != null)
+                rating = providerFilters.minRating)
         }
         val response = tmdb(path, *params.toList().toTypedArray())
         val items = withImdbIds(catalog.type, response.optJSONArray("results"), catalog.originalLanguage)
@@ -374,15 +379,15 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
      */
     private fun applyTmdbFilters(
         params: MutableMap<String, String>, kind: String, genre: String, sort: String,
-        minVotesForRating: Int? = null, newestFloor: Int = 10, rated: Boolean = false,
+        minVotesForRating: Int? = null, newestFloor: Int = 10, rating: Int? = null,
     ) {
         val dateField = if (kind == "tv") "first_air_date" else "primary_release_date"
         tmdbGenres(if (kind == "tv") "series" else "movie")[genre]?.let { params["with_genres"] = it.toString() }
-        var votes = if (rated) (if (kind == "tv") 30 else 50) else 0
+        var votes = rating?.takeIf { it in 6..8 }?.let { voteFloor(kind, it) } ?: 0
         when (sort) {
             "rating" -> {
                 params["sort_by"] = "vote_average.desc"
-                votes = maxOf(votes, minVotesForRating ?: if (kind == "tv") 150 else 500)
+                votes = maxOf(votes, minVotesForRating ?: if (kind == "tv") 300 else 1000)
             }
             "newest" -> {
                 // Newest first would otherwise be led by titles nobody has rated yet.
@@ -426,6 +431,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                     .put("poster", image(row.str("poster_path"), "w500")).put("background", image(row.str("backdrop_path"), "w1280"))
                     .put("imdbRating", row.optDouble("vote_average").takeIf { it.isFinite() && it > 0 }
                         ?.let { String.format(Locale.US, "%.1f", it) })
+                    .put("voteCount", row.optInt("vote_count"))
                     .apply { if (episodeCap != null) put("episodes", episodes) }
             }
         }
@@ -439,7 +445,7 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         val params = linkedMapOf("language" to cfg.catalogLanguage, "page" to page.toString(),
             "include_adult" to "false", "with_type" to "2", "with_status" to "3")
         params.putAll(filters.tmdbParams())
-        applyTmdbFilters(params, "tv", filters.genre, filters.sort, rated = filters.minRating != null)
+        applyTmdbFilters(params, "tv", filters.genre, filters.sort, rating = filters.minRating)
         val response = tmdb("discover/tv", *params.toList().toTypedArray())
         val items = withImdbIds("series", response.optJSONArray("results"), episodeCap = cap)
         return Page(items, if (page < minOf(500, response.optInt("total_pages"))) page * 20 else null)
@@ -556,6 +562,20 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
         private const val CINEMETA_PAGE_SIZE = 50
         const val DISCOVER_PAGE_TARGET = 50
         private const val CATALOG_SCAN_LIMIT = 12
+
+        /**
+         * Minimum TMDB vote count for an audience-rating filter. A plain vote_average threshold lets a handful of votes
+         * put obscure titles at 8+, so the floor grows with the requested rating and is stricter for movies than series.
+         */
+        internal fun voteFloor(kind: String, rating: Int): Int {
+            val tv = kind == "tv"
+            return when {
+                rating >= 8 -> if (tv) 300 else 1000
+                rating >= 7 -> if (tv) 150 else 500
+                rating >= 6 -> if (tv) 80 else 300
+                else -> 0
+            }
+        }
 
         // Keep TMDB's unfiltered offset. Include all matches from the last page so the next request cannot skip any.
         internal fun fillCatalogPage(
