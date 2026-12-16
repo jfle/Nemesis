@@ -1247,7 +1247,7 @@ let watchRevision = 0;
 function resetAccountCache() {
   ++libraryRevision; ++watchRevision;
   SLIB = WATCH = watchLoading = null;
-  libraryLoadedAt = 0;
+  libraryLoadedAt = 0; librarySig = '';
 }
 function indexWatch(items) {
   WATCH = new Map(items.map(item => [item.id, item]));
@@ -1430,6 +1430,9 @@ route(/^\/categories$/, async () => {
 // ---------------------------------------------------------------- Library tab (account library, poster grid)
 let forceLibraryRefresh = false;
 let LIBF = { type: 'all', category: 'all', filter: 'all', sort: 'recent' }; let SLIB = null;
+// How many posters the grid currently renders. Growing as the user scrolls is fine; what must not happen is that the
+// next redraw inherits that number and rebuilds the whole library every time the filters change.
+let libWindow = 42;
 let LIB_CATS = [];
 const LIB_FILTERS = [['all', 'Remaining'], ['watched', 'Watched'], ['unwatched', 'Unwatched'], ['progress', 'In progress'], ['downloaded', 'Downloaded']];
 const LIB_TYPES = [['all', 'All'], ['movie', 'Movies'], ['series', 'Series']];
@@ -1461,14 +1464,19 @@ function libSorted(list) {
   else a.sort((x, y) => (y.lastWatched || 0) - (x.lastWatched || 0));
   return a;
 }
-function drawLibrary() {
+function drawLibrary(mode) {
   const box = $('#libbody'); if (!box || !SLIB) return;
+  // 'filter': a filter changed, so focus goes back to the controls and the grid starts from the first screen.
+  // 'enter': the tab was just opened, so restore the poster the user left on and render up to it.
+  // Otherwise (refresh, change feed) keep the place: the user is looking at the middle of the grid.
+  if (mode === 'filter' || mode === 'enter') libWindow = 42;
+  const focusIndex = mode === 'filter' ? 0 : (history.state?.focus?.index || 0) + 10;
   const restore = navigation.remember(box);
   const items = SLIB.items;
   const cont = items.filter((m) => !m.dismissed && libMatch(m, 'all')).filter((m) => (m.type === 'movie' && m.status === 'progress') || (m.type === 'series' && m.next && m.watched > 0)).slice(0, 15);
   const saved = items.filter((item) => item.inLibrary !== false || item.status === 'watched');
   const list = libSorted(saved);
-  const limit = Math.max(42, box.querySelectorAll('[data-lib]').length, (history.state?.focus?.index || 0) + 10);
+  const limit = Math.max(42, libWindow, focusIndex);
   const counts = Object.fromEntries(LIB_FILTERS.map(([k]) => [k, saved.filter((m) => libMatch(m, k)).length]));
   box.innerHTML = `<div class="filter-bar">
     ${filterSelect('libtype', 'Type', LIB_TYPES, LIBF.type)}
@@ -1486,6 +1494,7 @@ function drawLibrary() {
       if (!grid.isConnected || grid.children.length >= list.length) return;
       const start = grid.children.length;
       grid.insertAdjacentHTML('beforeend', list.slice(start, start + 42).map(libCard).join(''));
+      libWindow = Math.max(libWindow, grid.children.length);
       if (grid.children.length < list.length) observe();
     };
     const observer = new IntersectionObserver(entries => {
@@ -1503,7 +1512,7 @@ function drawLibrary() {
   for (const [id, key] of [['libtype', 'type'], ['libcat', 'category'], ['libsort', 'sort']]) {
     document.getElementById(id).onchange = (event) => {
       LIBF[key] = event.target.value;
-      drawLibrary();
+      drawLibrary('filter');
       document.getElementById(id).focus();
     };
   }
@@ -1511,12 +1520,12 @@ function drawLibrary() {
     b.onclick = () => {
       const filter = b.dataset.f;
       LIBF.filter = filter;
-      drawLibrary();
+      drawLibrary('filter');
       box.querySelector(`[data-f="${filter}"]`).focus();
     };
   });
 }
-let libraryRevision = 0, libraryLoadedAt = 0;
+let libraryRevision = 0, libraryLoadedAt = 0, librarySig = '';
 async function loadAccountLib(refresh) {
   const revision = ++libraryRevision;
   const button = $('#librefresh');
@@ -1535,6 +1544,11 @@ async function loadAccountLib(refresh) {
   try {
     const library = await api(`/api/account-library${refresh ? '?refresh=1' : ''}`);
     if (revision !== libraryRevision) return;
+    // The change feed wakes this page for every server change, not only for library ones. Rebuilding the whole
+    // grid of posters is the most expensive thing this screen does, so skip it when the data is exactly the same.
+    const sig = JSON.stringify(library);
+    if (SLIB?.items.length && sig === librarySig) { libraryLoadedAt = Date.now(); return; }
+    librarySig = sig;
     SLIB = library;
     libraryLoadedAt = Date.now();
     ++watchRevision; watchLoading = null;
@@ -1565,7 +1579,7 @@ route(/^\/library$/, async () => {
   const refreshButton = $('#librefresh');
   refreshButton.onclick = () => { toast('Refreshing your library…'); loadAccountLib(true); };
   if (SLIB) {
-    drawLibrary();
+    drawLibrary('enter');
     if (!forceLibraryRefresh && Date.now() - libraryLoadedAt < 120000) return;
   }
   const preview = await api('/api/account-library?preview=1');

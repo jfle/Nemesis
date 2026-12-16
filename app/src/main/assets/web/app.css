@@ -175,7 +175,10 @@ body.app #toast{bottom:calc(var(--tab) + 18px)}
 #libsort{margin-left:auto;flex:none;background:var(--bg2);color:#ddd;border:1px solid var(--line);border-radius:18px;padding:7px 10px;font-size:14px}
 .lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:14px 10px;padding:10px 0 30px}
 .lcard{background:none;border:0;padding:0;text-align:left;color:inherit}
-.lc-img{position:relative;aspect-ratio:2/3;border-radius:6px;overflow:hidden;background:var(--bg2)}
+/* A library can hold hundreds of posters: the artwork of cards outside the screen is skipped instead of being
+   painted, which is what a weak TV GPU (2 GB boxes) chokes on while the grid is scrolled or redrawn. The box size
+   comes from aspect-ratio, so the page never jumps and no intrinsic-size estimate is needed. */
+.lc-img{position:relative;aspect-ratio:2/3;border-radius:6px;overflow:hidden;background:var(--bg2);content-visibility:auto}
 .lc-img img{width:100%;height:100%;object-fit:cover;display:block}
 .lc-img .ph{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:8px;font-size:13px;color:#ccc}
 .lc-img .prog{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(255,255,255,.25)}.lc-img .prog i{display:block;height:100%;background:var(--blue)}

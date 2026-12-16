@@ -190,6 +190,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Undo the pause from onPause before the page draws again.
+        web.onResume()
         showFullscreen()
         foreground = true
         Updater.foreground = true
@@ -232,6 +234,10 @@ class MainActivity : AppCompatActivity() {
         MyApps.lockAll()
         web.evaluateJavascript("window.appsRelock && window.appsRelock()", null)
         web.evaluateJavascript("window.saverSuspend && window.saverSuspend(true)", null)
+        // The page is off screen but its renderer is not: it keeps its compositor, its animations and the textures
+        // of the whole library page alive, and on a 2 GB box that is taken from whatever is in front — a video in
+        // another app, or Greek TV Lite opened from My Apps. Same pairing as TrailerActivity; onResume() undoes it.
+        web.onPause()
         super.onPause()
     }
 
