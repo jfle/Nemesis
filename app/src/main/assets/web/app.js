@@ -2962,9 +2962,10 @@ async function drawWifiLock(focusId) {
   const bssid = st.bssid || '';
   let status;
   if (st.state === 'locked') status = t('WIFI_LOCK_STATE_LOCKED', { ssid, bssid, rssi: st.rssi != null ? `${st.rssi} dBm` : '' });
+  else if (st.state === 'active') status = t('WIFI_LOCK_STATE_ACTIVE', { ssid, bssid });
   else if (st.state === 'other_ap') status = t('WIFI_LOCK_STATE_OTHER_AP', { ssid, bssid: st.connectedBssid || '?', want: bssid });
   else if (st.state === 'error' && st.error) status = st.error;
-  else status = t({ off: 'WIFI_LOCK_STATE_OFF', incomplete: 'WIFI_LOCK_STATE_INCOMPLETE', pending_approval: 'WIFI_LOCK_STATE_PENDING', rejected: 'WIFI_LOCK_STATE_REJECTED', missing: 'WIFI_LOCK_STATE_MISSING', not_connected: 'WIFI_LOCK_STATE_NOT_CONNECTED', waiting: 'WIFI_LOCK_STATE_WAITING' }[st.state] || 'WIFI_LOCK_STATE_OFF');
+  else status = t({ off: 'WIFI_LOCK_STATE_OFF', incomplete: 'WIFI_LOCK_STATE_INCOMPLETE', pending_approval: 'WIFI_LOCK_STATE_PENDING', rejected: 'WIFI_LOCK_STATE_REJECTED', missing: 'WIFI_LOCK_STATE_MISSING', waiting: 'WIFI_LOCK_STATE_WAITING' }[st.state] || 'WIFI_LOCK_STATE_OFF');
   box.innerHTML = `
     <button class="r setting-action" id="wifi-lock-toggle" aria-pressed="${!!st.enabled}"><span class="grow"><b>${esc(t('WIFI_LOCK_TOGGLE'))}</b><small>${esc(status)}</small></span><span class="switch ${st.enabled ? 'on' : ''}" aria-hidden="true"></span></button>
     <label class="r setting-select"><span class="grow"><b>${esc(t('WIFI_LOCK_SSID'))}</b><small>${esc(t('WIFI_LOCK_SSID_DESC'))}</small></span><input id="wifi-lock-ssid" type="text" autocomplete="off" value="${esc(ssid)}" placeholder="Fletouris5G" aria-label="${esc(t('WIFI_LOCK_SSID'))}"></label>

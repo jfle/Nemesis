@@ -152,7 +152,9 @@ object WifiPinner {
             approval == WifiManager.STATUS_SUGGESTION_APPROVAL_REJECTED_BY_USER -> "rejected"
             !present -> "missing"
             !approved -> "pending_approval"
-            connectedSsid == null -> "not_connected"
+            // The connected SSID/BSSID are hidden from apps without a location grant, so an approved,
+            // present suggestion is reported as active instead of pretending the TV is disconnected.
+            connectedSsid == null -> "active"
             else -> "waiting"
         }
         return JSONObject()

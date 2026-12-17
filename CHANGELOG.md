@@ -2,6 +2,10 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.19.1
+
+- **Wi-Fi access point lock status now reflects an approved suggestion even when Android hides the connected SSID/BSSID.** Apps without a location grant cannot read the current Wi-Fi name or access point from Android; an approved suggestion that is present is now shown as **Lock active** instead of being misreported as waiting for the access point. Live BSSID/RSSI details still show when Android permits reading them.
+
 ## 6.19.0
 
 - **Wi-Fi access point lock (optional, device only).** Settings → General now has a **Wi-Fi access point lock** section: enter the Wi-Fi network name (SSID), the access point BSSID (for example a mesh node such as `F4:2D:06:7F:E1:28`) and the Wi-Fi password, then switch **Lock Wi-Fi to one access point** on or off. While on, AtlasMedia Player adds an Android `WifiNetworkSuggestion` pinned to that BSSID, so the TV only associates with the chosen access point for that network and stops roaming to other nodes.
