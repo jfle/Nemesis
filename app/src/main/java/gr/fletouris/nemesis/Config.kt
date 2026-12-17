@@ -34,6 +34,10 @@ class Config(private val ctx: Context) {
     @Volatile var uiZoom = 100               // interface zoom, percent
     @Volatile var glassTransparency = 38     // 6.16: liquid glass transparency, percent (0 solid .. 70 very clear)
     @Volatile var glassColor = "#232646"     // 6.16: liquid glass tint, #RRGGBB
+    @Volatile var myAppsShowRecent = true    // 6.18: show the Recent apps section on My Apps
+    @Volatile var myAppsShowAll = true       // 6.18: show every installed launchable app on My Apps
+    @Volatile var homeReturnHome = true      // 6.18: Home button returns to the Home page
+    @Volatile var homeBackStays = true       // 6.18: Back at the root stays when AtlasMedia is the home screen
     @Volatile var showTitles = false         // show title under catalog items
     @Volatile var blurUnwatched = false      // blur unwatched episodes image
     @Volatile var navSounds = true           // soft move/enter tones while navigating the interface
@@ -145,6 +149,10 @@ class Config(private val ctx: Context) {
         uiZoom = j.optInt("uiZoom", 100).takeIf { it in UI_ZOOMS } ?: 100
         glassTransparency = j.optInt("glassTransparency", 38).coerceIn(0, 70)
         glassColor = j.optString("glassColor", "#232646").takeIf { GLASS_COLOR.matches(it) }?.uppercase() ?: "#232646"
+        myAppsShowRecent = j.optBoolean("myAppsShowRecent", true)
+        myAppsShowAll = j.optBoolean("myAppsShowAll", true)
+        homeReturnHome = j.optBoolean("homeReturnHome", true)
+        homeBackStays = j.optBoolean("homeBackStays", true)
         showTitles = j.optBoolean("showTitles", false)
         blurUnwatched = j.optBoolean("blurUnwatched", false)
         navSounds = j.optBoolean("navSounds", true)
@@ -223,6 +231,7 @@ class Config(private val ctx: Context) {
         put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough); put("tunneling", tunneling)
         put("progressSync", progressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired);
         put("uiLanguage", uiLanguage); put("uiZoom", uiZoom); put("glassTransparency", glassTransparency); put("glassColor", glassColor); put("showTitles", showTitles); put("blurUnwatched", blurUnwatched); put("navSounds", navSounds)
+        put("myAppsShowRecent", myAppsShowRecent); put("myAppsShowAll", myAppsShowAll); put("homeReturnHome", homeReturnHome); put("homeBackStays", homeBackStays)
         put("autoplayNext", autoplayNext); put("nextPopup", nextPopup); put("prepareBeforePlay", prepareBeforePlay)
         put("subSize", subSize); put("subColor", subColor); put("subBackground", subBackground); put("subOutline", subOutline); put("updateToken", updateToken ?: JSONObject.NULL)
         put("introSkip", introSkip)
@@ -355,6 +364,10 @@ class Config(private val ctx: Context) {
             else if (GLASS_COLOR.matches(color)) glassColor = color.uppercase()
             else throw ApiError(400, "Choose a glass color like #232646.")
         }
+        if (p.has("myAppsShowRecent")) myAppsShowRecent = p.optBoolean("myAppsShowRecent", myAppsShowRecent)
+        if (p.has("myAppsShowAll")) myAppsShowAll = p.optBoolean("myAppsShowAll", myAppsShowAll)
+        if (p.has("homeReturnHome")) homeReturnHome = p.optBoolean("homeReturnHome", homeReturnHome)
+        if (p.has("homeBackStays")) homeBackStays = p.optBoolean("homeBackStays", homeBackStays)
         if (p.has("showTitles")) showTitles = p.optBoolean("showTitles", showTitles)
         if (p.has("blurUnwatched")) blurUnwatched = p.optBoolean("blurUnwatched", blurUnwatched)
         if (p.has("navSounds")) navSounds = p.optBoolean("navSounds", navSounds)
@@ -414,7 +427,7 @@ class Config(private val ctx: Context) {
     }
 
     companion object {
-        private val DEVICE_SETTINGS = setOf("screenSaver", "homeAssistantDevice", "downloadDir", "translationLanguages", "remoteKeys", "remoteKeysEnabled", "glassTransparency", "glassColor")
+        private val DEVICE_SETTINGS = setOf("screenSaver", "homeAssistantDevice", "downloadDir", "translationLanguages", "remoteKeys", "remoteKeysEnabled", "glassTransparency", "glassColor", "myAppsShowRecent", "myAppsShowAll", "homeReturnHome", "homeBackStays")
         private val REGION = Regex("[A-Z]{2}")
         private val GLASS_COLOR = Regex("^#[0-9A-Fa-f]{6}$")
         private val LANGUAGE = Regex("[a-z]{2}-[A-Z]{2}")

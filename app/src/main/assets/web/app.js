@@ -2241,11 +2241,14 @@ function confirmDeviceAction(kind) {
 route(/^\/apps$/, async () => {
   window.titleSource = 'apps';
   $('#app').innerHTML = `${pageHeader(t('APPS_TITLE'), { brand: true })}<div class="page"><div id="apps-grid"><p class="muted">${esc(t('LOADING'))}</p></div></div>`;
+  // 6.18: Recent apps and All apps are optional sections on My Apps (Settings › My Apps).
+  const showRecent = LIB.settings.myAppsShowRecent !== false;
+  const showAll = LIB.settings.myAppsShowAll !== false;
   let res, installed = [];
   try {
     const [appRes, installedRes] = await Promise.all([
       api(`/api/apps${appsQuery()}`),
-      api(`/api/apps/installed${appsQuery()}`).catch(() => ({ apps: [] })),
+      showAll ? api(`/api/apps/installed${appsQuery()}`).catch(() => ({ apps: [] })) : Promise.resolve({ apps: [] }),
     ]);
     res = appRes; installed = installedRes.apps || [];
   } catch (e) {
@@ -2281,9 +2284,9 @@ route(/^\/apps$/, async () => {
   const launchTile = (a) => `<button class="app-tile" data-launch-pkg="${esc(a.pkg)}" aria-label="${esc(`${t('APPS_OPEN')} ${a.label}`)}">
       ${appIconHtml(a.pkg)}<span class="app-name">${esc(a.label)}</span></button>`;
   const allApps = installed.filter((a) => !a.added);
-  const recentHtml = recent.length ? `<section class="apps-section" id="apps-recent"><h2 class="section-title">${esc(t('APPS_RECENT_TITLE'))}</h2>
+  const recentHtml = showRecent && recent.length ? `<section class="apps-section" id="apps-recent"><h2 class="section-title">${esc(t('APPS_RECENT_TITLE'))}</h2>
       <div class="app-grid">${recent.map(launchTile).join('')}</div></section>` : '';
-  const allHtml = allApps.length ? `<section class="apps-section" id="apps-all"><h2 class="section-title">${esc(t('APPS_ALL_TITLE'))}</h2>
+  const allHtml = showAll && allApps.length ? `<section class="apps-section" id="apps-all"><h2 class="section-title">${esc(t('APPS_ALL_TITLE'))}</h2>
       <div class="app-grid">${allApps.map(launchTile).join('')}</div></section>` : '';
   grid.innerHTML = `<section class="apps-section" id="apps-mine"><div class="app-grid">${systemHtml}${userHtml}</div></section>` + (apps.length ? ''
     : `<div class="empty apps-empty"><p class="muted">${esc(t('APPS_EMPTY'))}</p>
@@ -2612,6 +2615,10 @@ function drawSettings() {
   let body = '';
   if (settingsTab === 'general') body = [
     `<section class="settings-section" id="home-screen-section"><h2 class="section-title">${esc(t('HOME_SCREEN_SECTION'))}</h2><div class="set" id="home-screen-set"><button class="r setting-action" id="home-screen-action"><span class="grow"><b>${esc(t('LOADING'))}</b></span>${ICON.chev}</button></div></section>`,
+    group(t('HOME_SCREEN_BEHAVIOUR'), [
+      sw('homeReturnHome', t('HOME_RETURN_HOME'), t('HOME_RETURN_HOME_DESC'), true),
+      sw('homeBackStays', t('HOME_BACK_STAYS'), t('HOME_BACK_STAYS_DESC'), true),
+    ]),
     `<section class="settings-section" id="remote-setup"><h2 class="section-title">${APP ? 'Set up from phone or computer' : 'Phone & computer setup'}</h2><div class="set"><div class="r"><span class="grow"><small>Loading…</small></span></div></div></section>`,
     group(t('SETTINGS_GROUP_LANGUAGE_DISPLAY'), [
       sel('uiLanguage', t('SETTINGS_INTERFACE_LANGUAGE'), '', Object.entries(UI_LANGUAGE_NAMES), s.uiLanguage || 'en'),
@@ -2721,7 +2728,13 @@ function drawSettings() {
     ]),
   ].join('');
   else if (settingsTab === 'remote') body = `<div id="remote-page" class="remote-settings-page"><p class="muted">${esc(t('LOADING'))}</p></div>`;
-  else if (settingsTab === 'apps') body = `<div id="apps-settings" class="apps-settings"><p class="muted">${esc(t('LOADING'))}</p></div>`;
+  else if (settingsTab === 'apps') body = [
+    group(t('SETTINGS_APPS_PAGE_SECTION'), [
+      sw('myAppsShowRecent', t('SETTINGS_APPS_SHOW_RECENT'), t('SETTINGS_APPS_SHOW_RECENT_DESC'), true),
+      sw('myAppsShowAll', t('SETTINGS_APPS_SHOW_ALL'), t('SETTINGS_APPS_SHOW_ALL_DESC'), true),
+    ]),
+    `<div id="apps-settings" class="apps-settings"><p class="muted">${esc(t('LOADING'))}</p></div>`,
+  ].join('');
   else body = [
     group(t('SETTINGS_ABOUT'), [
       link('#/about', t('SETTINGS_ABOUT_APP'), t('SETTINGS_ABOUT_DESC')),
@@ -2891,7 +2904,7 @@ function drawSettings() {
   document.querySelectorAll('[data-t]').forEach((b) => {
     b.onclick = async () => {
       const k = b.dataset.t;
-      const defaultOn = ['prepareBeforePlay', 'autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'tunneling', 'progressSync', 'autoUpdate', 'navSounds'].includes(k);
+      const defaultOn = ['prepareBeforePlay', 'autoOnlineSubs', 'safeAutoStreams', 'progressiveSeek', 'autoplayNext', 'playerFallback', 'matchFrameRate', 'tunneling', 'progressSync', 'autoUpdate', 'navSounds', 'myAppsShowRecent', 'myAppsShowAll', 'homeReturnHome', 'homeBackStays'].includes(k);
       const enabled = defaultOn ? LIB.settings[k] === false : !LIB.settings[k];
       try {
         await api('/api/config', { [k]: enabled });
@@ -3405,13 +3418,14 @@ window.appBack = () => {
   if (navigation.close()) return true;
   if (!$('#sheet').hidden) { closeSheet(); return true; }
   const h = location.hash;
-  // As the home screen, Back at the root stays on AtlasMedia's home page instead of leaving the launcher.
-  if (!h || h === '#/home') return !!(APP && window.Android.isHomeApp && window.Android.isHomeApp());
+  // As the home screen, Back at the root stays on AtlasMedia's home page instead of leaving the launcher (can be turned off in Settings).
+  if (!h || h === '#/home') return !!(APP && LIB.settings.homeBackStays !== false && window.Android.isHomeApp && window.Android.isHomeApp());
   if (h.startsWith('#/title/')) backFromDetails(); else history.back();
   return true;
 };
-/** Home key / HOME intent: close overlays and return to the launcher's home page. */
+/** Home key / HOME intent: close overlays and return to the launcher's home page (can be turned off in Settings). */
 window.launcherHome = () => {
+  if (LIB.settings.homeReturnHome === false) return;
   lockApps();
   closeSheet();
   navigation.close(null);

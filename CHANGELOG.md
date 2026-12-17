@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.18.0
+
+- **The new home-screen features can now be changed later in Settings.** All four switches start on, so existing 6.17.0 behaviour is unchanged, and are stored on this device only.
+- **Settings › General › Home button and Back:** turn off **Home button opens the Home page** to keep the page you are viewing when Home is pressed while AtlasMedia Player is the home app. Turn off **Back at the top level stays on AtlasMedia Player** to let Back leave the app from the Home page.
+- **Settings › My Apps › My Apps page:** **Show Recent apps** and **Show All apps** control whether the new Recent apps and All apps sections appear on the My Apps page. The Reboot, Restart and Google Play Store tiles and your configured My Apps are always shown.
+
 ## 6.17.0
 
 - **AtlasMedia Player can now replace the home screen.** It declares the Android TV Home intent, and Settings › General has a new **Home screen** section showing the current home app with a one-tap **Use AtlasMedia Player as your home screen** flow (opens Android's Home-app role chooser; falls back to Home app settings). Pressing Home returns to AtlasMedia's home page and closes menus/sheets; when AtlasMedia is the default Home app, Back at the root stays on AtlasMedia instead of exiting.

@@ -202,8 +202,8 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 web.evaluateJavascript("(window.appBack && window.appBack()) ? 'handled' : 'exit'") { r ->
-                    // When AtlasMedia is the home screen, Back at the root stays on the home page instead of exiting the launcher.
-                    if (r?.contains("exit") == true && !HomeScreen.isDefault(this@MainActivity)) {
+                    // When AtlasMedia is the home screen, Back at the root stays on the home page instead of exiting the launcher (optional).
+                    if (r?.contains("exit") == true && !(Core.cfg.homeBackStays && HomeScreen.isDefault(this@MainActivity))) {
                         isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true
                     }
                 }
@@ -250,8 +250,8 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (isHomeIntent(intent)) {
-            // Pressing Home while another app (or a player) was in front returns to AtlasMedia's home page.
-            web.evaluateJavascript("window.launcherHome && window.launcherHome()", null)
+            // Pressing Home while another app (or a player) was in front returns to AtlasMedia's home page (optional).
+            if (Core.cfg.homeReturnHome) web.evaluateJavascript("window.launcherHome && window.launcherHome()", null)
             return
         }
         val link = playLink(intent)
