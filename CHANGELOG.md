@@ -2,6 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.13.0
+
+- **Embedded subtitle translation no longer stops partway through a video.** Reading the video's own subtitles for translation now reconnects and resumes when the stream drops or a range request fails, and a translation batch that hits a temporary network or server error is retried instead of ending the whole translation. The translated part stays available while the rest catches up.
+- **New buttons on My Apps, on by default:** **Reboot** (restarts the whole media player), **Restart** (closes all other running apps, except Google and system apps, and opens AtlasMedia Player again) and **Google Play Store**. Reboot opens the system power menu and chooses Restart; allow AtlasMedia Player in Settings › Accessibility once (and allow restricted settings for the sideloaded app if Android asks).
+
 ## 6.12.1
 
 - **The keyboard only opens when you ask for it on a TV.** Moving focus onto a text field with the remote no longer pops up the Android keyboard. Press OK/Enter on the field to open it; leaving the field closes it. Touch devices keep the usual tap-to-type behaviour.

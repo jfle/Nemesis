@@ -169,11 +169,12 @@ private class FileBytes(f: File) : Bytes {
  * opens a new range request. Used to read built-in subtitles while the video streams.
  */
 internal class HttpBytes(private val url: String, private val headers: Map<String, String>) : Bytes {
+    private class StatusException(val status: Int) : IOException("HTTP $status")
     private val client = PlayerHttp.client.newBuilder().readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
     private var body: okhttp3.ResponseBody? = null
     private var stream: java.io.InputStream? = null
     private var streamPos = 0L
-    override val len: Long = open(0).also { if (it <= 0) throw IOException("The server did not report the video size.") }
+    override val len: Long = openRetrying(0).also { if (it <= 0) throw IOException("The server did not report the video size.") }
     var transferred = 0L; private set
 
     /** Opens a response at [pos]; returns the total size from Content-Range. */
@@ -182,22 +183,66 @@ internal class HttpBytes(private val url: String, private val headers: Map<Strin
         val request = okhttp3.Request.Builder().url(url).header("Range", "bytes=$pos-").header("User-Agent", Core.client.ua)
         headers.forEach { (k, v) -> if (!k.equals("range", true)) request.header(k, v) }
         val response = client.newCall(request.build()).execute()
-        if (response.code != 206 && !(response.code == 200 && pos == 0L)) { response.close(); throw IOException("HTTP ${response.code}") }
+        if (response.code != 206 && !(response.code == 200 && pos == 0L)) { response.close(); throw StatusException(response.code) }
         body = response.body; stream = response.body?.byteStream(); streamPos = pos
         val range = response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
         return range ?: response.body?.contentLength()?.takeIf { it > 0 }?.plus(pos) ?: -1
     }
 
-    override fun read(pos: Long, buf: ByteArray, off: Int, n: Int): Int {
-        if (stream == null || pos < streamPos || pos - streamPos > 8L * 1024 * 1024) open(pos)
-        val input = stream!!
-        while (streamPos < pos) {
-            val skipped = input.skip(pos - streamPos)
-            if (skipped <= 0) { if (input.read() < 0) throw EOFException(); streamPos++; transferred++ } else { streamPos += skipped; transferred += skipped }
+    private fun pause(attempt: Int) {
+        val wait = minOf(250L shl (attempt - 1), 1_500L)
+        try { Thread.sleep(wait) } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw java.io.InterruptedIOException("Video read cancelled.").also { it.initCause(e) }
         }
-        val read = input.read(buf, off, n)
-        if (read > 0) { streamPos += read; transferred += read }
-        return read
+    }
+
+    private fun transient(error: IOException): Boolean = when (error) {
+        is StatusException -> error.status in setOf(408, 425, 429, 500, 502, 503, 504)
+        else -> true
+    }
+
+    private fun openRetrying(pos: Long): Long {
+        var attempt = 0
+        while (true) {
+            try { return open(pos) }
+            catch (e: IOException) {
+                close()
+                if (Thread.currentThread().isInterrupted) throw e
+                if (!transient(e) || ++attempt >= 4) throw e
+                pause(attempt)
+            }
+        }
+    }
+
+    override fun read(pos: Long, buf: ByteArray, off: Int, n: Int): Int {
+        if (pos >= len) return -1
+        var attempt = 0
+        while (true) {
+            try {
+                if (stream == null || pos < streamPos || pos - streamPos > 8L * 1024 * 1024) openRetrying(pos)
+                val input = stream!!
+                while (streamPos < pos) {
+                    val skipped = input.skip(pos - streamPos)
+                    if (skipped <= 0) {
+                        if (input.read() < 0) throw IOException("Video stream ended early")
+                        streamPos++; transferred++
+                    } else { streamPos += skipped; transferred += skipped }
+                }
+                val read = input.read(buf, off, n)
+                if (read > 0) { streamPos += read; transferred += read; return read }
+                if (read < 0) {
+                    if (pos >= len) return -1
+                    throw IOException("Video stream ended early")
+                }
+                throw IOException("Video stream returned no bytes")
+            } catch (e: IOException) {
+                close()
+                if (Thread.currentThread().isInterrupted) throw e
+                if (++attempt >= 4 || (e is StatusException && !transient(e))) throw e
+                pause(attempt)
+            }
+        }
     }
 
     override fun close() { runCatching { body?.close() }; body = null; stream = null }
@@ -413,23 +458,48 @@ object Mkv {
 
         /** The next cluster's cues and its start time in ms, or null at the end of the video. */
         fun next(): Pair<List<Cue>, Long>? {
+            var failures = 0
             while (!ended && s.pos < s.len) {
                 val elStart = s.pos
-                val id = try { s.id() } catch (_: EOFException) { ended = true; return null }
-                val sz = s.size()
-                if (id == CLUSTER) {
-                    val end = if (sz < 0) s.len else min(s.len, s.pos + sz)
-                    val collector = MkvTextTrack(track.number, track.codec, track.lang, track.name, track.forced)
-                    val ctc = try { cluster(s, end, scale, mapOf(track.number to collector)) } catch (_: EOFException) { ended = true; 0L }
-                    if (sz >= 0) s.pos = end
-                    else if (s.pos == elStart) { ended = true; return null }
-                    return collector.cues.toList() to (ctc * scale / 1_000_000.0).roundToLong()
+                try {
+                    val id = s.id()
+                    val sz = s.size()
+                    if (id == CLUSTER) {
+                        val end = if (sz < 0) s.len else min(s.len, s.pos + sz)
+                        val collector = MkvTextTrack(track.number, track.codec, track.lang, track.name, track.forced)
+                        var ctc = 0L
+                        try { ctc = cluster(s, end, scale, mapOf(track.number to collector)) }
+                        catch (_: EOFException) {
+                            if (s.pos < end && s.pos < s.len) throw IOException("Video stream ended inside a cluster")
+                            ended = true
+                        }
+                        if (sz >= 0) s.pos = end
+                        else if (s.pos == elStart) { ended = true; return null }
+                        return collector.cues.toList() to (ctc * scale / 1_000_000.0).roundToLong()
+                    }
+                    if (sz < 0) { ended = true; return null }
+                    s.pos += sz
+                } catch (e: EOFException) {
+                    if (s.pos >= s.len || elStart >= s.len) { ended = true; return null }
+                    s.pos = elStart
+                    if (Thread.currentThread().isInterrupted || ++failures >= 6) throw e
+                    pause(failures)
+                } catch (e: IOException) {
+                    s.pos = elStart
+                    if (Thread.currentThread().isInterrupted || e is java.io.InterruptedIOException || ++failures >= 6) throw e
+                    pause(failures)
                 }
-                if (sz < 0) { ended = true; return null }
-                s.pos += sz
             }
             ended = true
             return null
+        }
+
+        private fun pause(attempt: Int) {
+            val wait = minOf(150L shl (attempt - 1), 1_500L)
+            try { Thread.sleep(wait) } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw java.io.InterruptedIOException("Video read cancelled.").also { it.initCause(e) }
+            }
         }
 
         override fun close() = s.close()

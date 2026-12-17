@@ -1,7 +1,9 @@
 package gr.fletouris.nemesis
 
 import android.content.Context
+import android.content.Intent
 import android.os.StatFs
+import android.provider.Settings
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
 import org.json.JSONObject
@@ -273,6 +275,21 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 val order = b.optJSONArray("apps") ?: throw ApiError(400, "Missing apps.")
                 val hidden = b.optJSONArray("hidden")?.let { a -> List(a.length()) { a.optString(it) } }
                 Core.cfg.setMyApps(List(order.length()) { order.optString(it) }, hidden, MyApps.unlocked(b.str("token")))
+                return json(JSONObject().put("ok", true))
+            }
+            "/api/apps/play-store" -> {
+                if (!MyApps.launch(ctx, "com.android.vending"))
+                    throw ApiError(404, "Google Play Store is not installed on this device.")
+                return json(JSONObject().put("ok", true))
+            }
+            "/api/apps/restart" -> { DeviceControls.restart(ctx); return json(JSONObject().put("ok", true)) }
+            "/api/apps/reboot" -> {
+                val problem = DeviceControls.reboot(ctx)
+                if (problem != null) throw ApiError(409, problem)
+                return json(JSONObject().put("ok", true))
+            }
+            "/api/apps/accessibility" -> {
+                runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 return json(JSONObject().put("ok", true))
             }
             "/api/apps/unlock" -> return json(JSONObject().put("token", MyApps.unlock(b.optString("pin"))))

@@ -658,6 +658,9 @@ button.thumb{padding:0;border:0;cursor:pointer}
 .app-tile .app-name{font-weight:650;font-size:15px;line-height:1.25;overflow-wrap:anywhere}
 .app-tile small{color:var(--muted);font-size:12px}
 .app-tile.missing{opacity:.6}
+.app-tile.system-tile .app-icon{background:rgba(123,91,245,.18);color:#b9a6ff}
+.app-empty.apps-empty{margin-top:8px}
+.app-empty.apps-empty .apps-add{margin-top:10px}
 .app-icon{display:grid;place-items:center;width:72px;height:72px;border-radius:16px;overflow:hidden;flex:none}
 .app-icon img{width:100%;height:100%;object-fit:contain}
 .app-icon svg{width:36px;height:36px;color:var(--muted)}

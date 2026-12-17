@@ -140,5 +140,11 @@ object Core {
 }
 
 class NemesisApp : Application() {
-    override fun onCreate() { super.onCreate(); Core.init(this); ActivityReporter.install(this) }
+    override fun onCreate() {
+        super.onCreate()
+        // The restart splash runs in its own process and must not start the library, server or background work.
+        if (getProcessName() != packageName) return
+        Core.init(this)
+        ActivityReporter.install(this)
+    }
 }

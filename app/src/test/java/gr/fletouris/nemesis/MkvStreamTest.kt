@@ -18,7 +18,35 @@ class MkvStreamTest {
         override fun close() {}
     }
 
+    private class FlakyBytes(private val data: ByteArray) : Bytes {
+        var failEvery = 0
+        private var calls = 0
+        override val len = data.size.toLong()
+        override fun read(pos: Long, buf: ByteArray, off: Int, n: Int): Int {
+            if (failEvery > 0 && ++calls % failEvery == 0) throw java.io.IOException("connection dropped")
+            if (pos >= len) return -1
+            val count = minOf(n.toLong(), len - pos).toInt()
+            System.arraycopy(data, pos.toInt(), buf, off, count)
+            return count
+        }
+        override fun close() {}
+    }
+
     private val sample = File(javaClass.classLoader!!.getResource("sample.mkv").toURI())
+
+    @Test fun readingSurvivesADroppedConnection() {
+        val everything = Mkv.read(sample)!!.textTracks.first { it.lang.startsWith("en") }.cues
+        val bytes = FlakyBytes(sample.readBytes())
+        val stream = Mkv.Stream.open(bytes, "eng")!!
+        bytes.failEvery = 17
+        val read = mutableListOf<Cue>()
+        while (true) {
+            val (cues, _) = stream.next() ?: break
+            read += cues
+        }
+        assertEquals(everything.map { it.text }, read.map { it.text })
+        assertTrue(read.isNotEmpty())
+    }
 
     @Test fun readsTheBuiltInTrackFromTheMiddleOfTheVideo() {
         val everything = Mkv.read(sample)!!.textTracks.first { it.lang.startsWith("en") }.cues

@@ -2081,6 +2081,9 @@ ICON.downArrow = '<svg viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></sv
 ICON.lock = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>';
 ICON.unlock = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 017.5-2"/></svg>';
 ICON.eyeOff = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0112 5c6.4 0 10 7 10 7a17 17 0 01-3.2 4.1M6.6 6.6C3.9 8.3 2 12 2 12s3.6 7 10 7a9.6 9.6 0 004.4-1.1M9.9 9.9a3 3 0 004.2 4.2"/></svg>';
+ICON.restart = '<svg viewBox="0 0 24 24" style="width:36px;height:36px;fill:none;stroke:currentColor;stroke-width:2"><path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/></svg>';
+ICON.power = '<svg viewBox="0 0 24 24" style="width:36px;height:36px;fill:none;stroke:currentColor;stroke-width:2"><path d="M12 3v9M7.5 6.5a7.5 7.5 0 109 0"/></svg>';
+ICON.playStore = '<svg viewBox="0 0 24 24" style="width:36px;height:36px;fill:none;stroke:currentColor;stroke-width:1.8"><path d="M5 4.5l10.5 7.5L5 19.5z"/><path d="M5 4.5l8.5 8.5M5 19.5l8.5-8.5"/></svg>';
 
 let APPS_TOKEN = null;   // unlock token while hidden apps are shown
 const appsQuery = () => (APPS_TOKEN ? `?token=${encodeURIComponent(APPS_TOKEN)}` : '');
@@ -2169,6 +2172,32 @@ document.addEventListener('keydown', (event) => {
   api('/api/apps/unlock', { pin }).then(({ token }) => { APPS_TOKEN = token; render(); }).catch((e) => toast(e.message));
 });
 
+function confirmDeviceAction(kind) {
+  const restart = kind === 'restart';
+  sheet(`<h3>${esc(t(restart ? 'APPS_RESTART_CONFIRM' : 'APPS_REBOOT_CONFIRM'))}</h3>
+    <p class="muted small" style="padding:0 20px">${esc(t(restart ? 'APPS_RESTART_CONFIRM_DESC' : 'APPS_REBOOT_CONFIRM_DESC'))}</p>
+    <button class="opt" id="device-confirm">${restart ? ICON.restart : ICON.power}<span>${esc(t(restart ? 'APPS_RESTART' : 'APPS_REBOOT'))}</span></button>
+    <button class="opt" id="device-cancel">${ICON.x}<span>${esc(t('APPS_PIN_CANCEL'))}</span></button>`);
+  $('#device-cancel').onclick = closeSheet;
+  $('#device-confirm').onclick = async () => {
+    try {
+      await api(restart ? '/api/apps/restart' : '/api/apps/reboot', {});
+      closeSheet();
+      toast(t(restart ? 'APPS_RESTARTING' : 'APPS_REBOOTING'));
+    } catch (e) {
+      if (restart) { toast(e.message); return; }
+      closeSheet();
+      sheet(`<h3>${esc(t('APPS_REBOOT'))}</h3><p class="muted small" style="padding:0 20px">${esc(e.message)}</p>
+        <button class="opt" id="device-accessibility">${ICON.settings}<span>${esc(t('APPS_OPEN_ACCESSIBILITY'))}</span></button>
+        <button class="opt" id="device-cancel">${ICON.x}<span>${esc(t('APPS_PIN_CANCEL'))}</span></button>`);
+      $('#device-accessibility').onclick = async () => { closeSheet(); try { await api('/api/apps/accessibility', {}); } catch (err) { toast(err.message); } };
+      $('#device-cancel').onclick = closeSheet;
+      $('#device-accessibility').focus({ preventScroll: true });
+    }
+  };
+  $('#device-confirm').focus({ preventScroll: true });
+}
+
 route(/^\/apps$/, async () => {
   window.titleSource = 'apps';
   $('#app').innerHTML = `${pageHeader(t('APPS_TITLE'), { brand: true })}<div class="page"><div id="apps-grid"><p class="muted">${esc(t('LOADING'))}</p></div></div>`;
@@ -2186,18 +2215,33 @@ route(/^\/apps$/, async () => {
   if ($('#apps-unlock')) $('#apps-unlock').onclick = () => unlockApps(render);
   if ($('#apps-lock')) $('#apps-lock').onclick = () => { lockApps(); render(); };
   const grid = $('#apps-grid');
-  if (!apps.length) {
-    grid.innerHTML = `<div class="empty"><div class="big">${ICON.apps}</div><h2>${esc(t('APPS_TITLE'))}</h2><p class="muted">${esc(t('APPS_EMPTY'))}</p>
-      <button class="btn blue apps-add" id="apps-add">${ICON.plus}<span>${esc(t('APPS_ADD'))}</span></button></div>`;
-    $('#apps-add').onclick = manageApps;
-    return;
-  }
-  grid.innerHTML = `<div class="app-grid">${apps.map((a) => `<button class="app-tile${a.installed ? '' : ' missing'}${a.hidden ? ' hidden-app' : ''}" data-pkg="${esc(a.pkg)}"
+  const systemTiles = [
+    { id: 'reboot', title: t('APPS_REBOOT'), desc: t('APPS_REBOOT_DESC'), icon: ICON.power },
+    { id: 'restart', title: t('APPS_RESTART'), desc: t('APPS_RESTART_DESC'), icon: ICON.restart },
+    { id: 'playstore', title: t('APPS_PLAY_STORE'), desc: t('APPS_PLAY_STORE_DESC'), icon: ICON.playStore },
+  ];
+  const systemHtml = systemTiles.map((s) => `<button class="app-tile system-tile" data-action="${s.id}" aria-label="${esc(`${s.title}: ${s.desc}`)}">
+      <span class="app-icon system-icon">${s.icon}</span><span class="app-name">${esc(s.title)}</span><small>${esc(s.desc)}</small></button>`).join('');
+  const userHtml = apps.map((a) => `<button class="app-tile${a.installed ? '' : ' missing'}${a.hidden ? ' hidden-app' : ''}" data-pkg="${esc(a.pkg)}"
       aria-label="${esc(a.installed ? `${t('APPS_OPEN')} ${a.label}` : `${a.label}: ${t('APPS_NOT_INSTALLED')}`)}">
       ${a.hidden ? `<span class="hidden-badge" title="${esc(t('APPS_HIDDEN'))}">${ICON.eyeOff}</span>` : ''}
       ${a.installed ? appIconHtml(a.pkg) : `<span class="app-icon">${ICON.err}</span>`}<span class="app-name">${esc(a.label)}</span>
-      ${a.installed ? '' : `<small>${esc(t('APPS_NOT_INSTALLED'))}</small>`}</button>`).join('')}</div>`;
-  grid.querySelectorAll('.app-tile').forEach((tile) => {
+      ${a.installed ? '' : `<small>${esc(t('APPS_NOT_INSTALLED'))}</small>`}</button>`).join('');
+  grid.innerHTML = `<div class="app-grid">${systemHtml}${userHtml}</div>` + (apps.length ? ''
+    : `<div class="empty apps-empty"><p class="muted">${esc(t('APPS_EMPTY'))}</p>
+      <button class="btn blue apps-add" id="apps-add">${ICON.plus}<span>${esc(t('APPS_ADD'))}</span></button></div>`);
+  if ($('#apps-add')) $('#apps-add').onclick = manageApps;
+  grid.querySelectorAll('[data-action]').forEach((tile) => {
+    tile.onclick = async () => {
+      if (!APP) { toast(t('APPS_ONLY_IN_APP')); return; }
+      if (tile.dataset.action === 'playstore') {
+        try { await api('/api/apps/play-store', {}); } catch (e) { toast(e.message); }
+        return;
+      }
+      confirmDeviceAction(tile.dataset.action);
+    };
+  });
+  grid.querySelectorAll('.app-tile[data-pkg]').forEach((tile) => {
     tile.onclick = async () => {
       if (!APP) { toast(t('APPS_ONLY_IN_APP')); return; }
       if (tile.classList.contains('missing')) { manageApps(); return; }
