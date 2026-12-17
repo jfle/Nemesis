@@ -2454,6 +2454,7 @@ async function drawRemoteButtons(focusKey) {
     actions.push(`<button class="btn grey" id="remote-refresh"><span>${esc(t('REMOTE_CHECK_AGAIN'))}</span></button>`);
     if (!status.restrictedAllowed) actions.push(`<p class="muted small">${esc(t('REMOTE_RESTRICTED_HINT'))}</p>`);
   }
+  if (enabled && !status.canRestore) actions.push(`<p class="muted small">${esc(t('REMOTE_RESTORE_HINT'))}</p>`);
   if (enabled && missing.length) actions.push(`<p class="remote-warning">${esc(t('REMOTE_MISSING_MANY'))}</p>`);
   const rows = (status.buttons || []).map((b) => {
     const value = b.value || 'default';
@@ -2489,9 +2490,12 @@ async function drawRemoteButtons(focusKey) {
     try {
       const saved = await api('/api/remote/service', { enabled: want, token: APPS_TOKEN });
       await drawRemoteButtons('remote-service-toggle');
-      // Turning it back on after disableSelf() needs Android Accessibility; open it straight away if still off.
-      if (want && saved && saved.service === 'off') {
+      // After disableSelf() Android needs the service enabled again. With WRITE_SECURE_SETTINGS granted Player puts it
+      // back by itself (refresh once it has done so); otherwise open Accessibility settings for the user.
+      if (want && saved && saved.service === 'off' && (!saved.canRestore || !saved.restrictedAllowed)) {
         try { await api('/api/apps/accessibility', {}); } catch (e) { toast(e.message); }
+      } else if (want && saved && saved.canRestore && saved.restrictedAllowed && saved.service !== 'on') {
+        setTimeout(() => { if (location.hash === '#/remote-buttons') drawRemoteButtons('remote-service-toggle'); }, 2500);
       }
     } catch (e) {
       toast(e.message);

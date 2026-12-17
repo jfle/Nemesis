@@ -1,5 +1,6 @@
 package gr.fletouris.nemesis
 
+import android.Manifest
 import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
@@ -49,6 +50,8 @@ object RemoteKeys {
     @Volatile private var notifiedOff = false
     @Volatile private var lastState = ""
     @Volatile private var watchdogStarted = false
+    @Volatile private var restoreRunning = false
+    private val restoreLock = Any()
 
     /** Keeps only known buttons and valid targets ("none" or a package name); "default" and junk are dropped. */
     fun clean(raw: JSONObject?): Map<String, String> {
@@ -151,6 +154,124 @@ object RemoteKeys {
         }.getOrDefault(true)
     }
 
+    /** Android TV 14 / some Xiaomi builds clear accessibility on boot; putting RemoteWatcher back needs this permission. */
+    fun canRestoreAccessibility(ctx: Context): Boolean =
+        runCatching { ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
+
+    private fun accessibilityMasterOn(ctx: Context): Boolean =
+        runCatching { Settings.Secure.getInt(ctx.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) != 0 }.getOrDefault(false)
+
+    /**
+     * Puts RemoteWatcher back on the accessibility enabled-services list when Android cleared it on boot (or when
+     * the app was replaced), preserving any other enabled services. Needs WRITE_SECURE_SETTINGS granted once over adb.
+     * Runs on a background thread with a short retry loop, and never runs when the user switched the Remote button
+     * service off in the app.
+     */
+    fun restoreAfterBoot(ctx: Context, reason: String) {
+        if (!Core.cfg.remoteKeysEnabled) return
+        val app = ctx.applicationContext
+        if (!canRestoreAccessibility(app)) {
+            Log.i(TAG, "restore($reason): WRITE_SECURE_SETTINGS not granted; leaving accessibility unchanged")
+            return
+        }
+        // Android 13+ refuses RemoteWatcher while "Allow restricted settings" is denied (it resets after a sideload
+        // update). Writing the settings then only logs "Skipping enabling service disallowed by device admin policy".
+        if (!restrictedAllowed(app)) {
+            Log.i(TAG, "restore($reason): ACCESS_RESTRICTED_SETTINGS denied; allow restricted settings for this app first")
+            return
+        }
+        if (runCatching { isListed(app) && accessibilityMasterOn(app) && RemoteWatcher.instance != null }.getOrDefault(false)) return
+        synchronized(this) {
+            if (restoreRunning) return
+            restoreRunning = true
+        }
+        Thread {
+            try {
+                restoreLoop(app, reason)
+            } catch (t: Throwable) {
+                Log.w(TAG, "restore($reason) failed: $t")
+            } finally {
+                restoreRunning = false
+            }
+        }.apply { name = "remote-accessibility-restore"; isDaemon = true }.start()
+    }
+
+    private fun restoreLoop(ctx: Context, reason: String) {
+        val component = expectedComponent(ctx)
+        var attempt = 0
+        // If Android already has RemoteWatcher enabled in settings, give it a few seconds to bind before forcing a
+        // re-bind by toggling the enabled-services list (the app process often starts just before the service binds).
+        if (isListed(ctx) && accessibilityMasterOn(ctx) && RemoteWatcher.instance == null) {
+            val deadline = SystemClock.elapsedRealtime() + 6_000L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (!Core.cfg.remoteKeysEnabled) return
+                if (RemoteWatcher.instance != null) break
+                Thread.sleep(250L)
+            }
+            if (RemoteWatcher.instance != null) {
+                Thread.sleep(2_000L)
+                if (Core.cfg.remoteKeysEnabled && isListed(ctx) && accessibilityMasterOn(ctx) && RemoteWatcher.instance != null) {
+                    Log.i(TAG, "restore($reason): RemoteWatcher accessibility is on and bound")
+                    return
+                }
+            }
+        }
+        // Up to ~25 s: the boot can keep AccessibilityManagerService busy for a while.
+        while (attempt < 6) {
+            if (!Core.cfg.remoteKeysEnabled) {
+                Log.i(TAG, "restore($reason): cancelled (Remote button service is off)")
+                return
+            }
+            val listed = isListed(ctx)
+            val masterOn = accessibilityMasterOn(ctx)
+            val bound = RemoteWatcher.instance != null
+            if (listed && masterOn && bound) {
+                Thread.sleep(2_000L)
+                if (Core.cfg.remoteKeysEnabled && isListed(ctx) && accessibilityMasterOn(ctx) && RemoteWatcher.instance != null) {
+                    Log.i(TAG, "restore($reason): RemoteWatcher accessibility is on and bound")
+                    return
+                }
+            }
+            attempt++
+            Log.i(TAG, "restore($reason): attempt $attempt (listed=$listed masterOn=$masterOn bound=$bound) writing accessibility settings")
+            writeAccessibilitySettings(ctx, component)
+            val waitUntil = SystemClock.elapsedRealtime() + 2_500L
+            while (SystemClock.elapsedRealtime() < waitUntil) {
+                if (!Core.cfg.remoteKeysEnabled) return
+                if (isListed(ctx) && accessibilityMasterOn(ctx) && RemoteWatcher.instance != null) break
+                Thread.sleep(200L)
+            }
+            Thread.sleep(750L)
+        }
+        if (Core.cfg.remoteKeysEnabled) Log.w(TAG, "restore($reason): accessibility service is still not bound after $attempt attempt(s)")
+    }
+
+    private fun writeAccessibilitySettings(ctx: Context, component: ComponentName) {
+        synchronized(restoreLock) {
+            if (!Core.cfg.remoteKeysEnabled) return
+            val cr = ctx.contentResolver
+            val want = component.flattenToString()
+            val raw = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            val others = raw.split(':').map { it.trim() }.filter { it.isNotEmpty() && ComponentName.unflattenFromString(it) != component }
+            val listed = isListed(ctx)
+            val masterOn = accessibilityMasterOn(ctx)
+            try {
+                if (listed) {
+                    // Toggle our entry out and back in: a service whose binding was refused or crashed binds again only
+                    // after the enabled-services list changes.
+                    Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, others.joinToString(":"))
+                    if (masterOn) Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+                    Thread.sleep(250L)
+                }
+                if (!Core.cfg.remoteKeysEnabled) return
+                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, (others + want).joinToString(":"))
+                Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            } catch (t: Throwable) {
+                Log.w(TAG, "writing accessibility settings failed: $t")
+            }
+        }
+    }
+
     /**
      * Live check of everything the remapping needs: the accessibility master switch, RemoteWatcher's entry in the
      * enabled services list, the component itself, its bound instance ([RemoteWatcher.instance]), the restricted
@@ -195,7 +316,8 @@ object RemoteKeys {
                 .put("keyCode", button.keyCode)
                 .put("value", Core.cfg.remoteKeys[button.id] ?: DEFAULT))
         }
-        return out.put("buttons", buttons).put("apps", MyApps.installed(ctx, unlocked, includeSelf = true))
+        return out.put("canRestore", canRestoreAccessibility(ctx))
+            .put("buttons", buttons).put("apps", MyApps.installed(ctx, unlocked, includeSelf = true))
     }
 
     /** Start-up checks: re-arm our component if needed, then audit early and again once Android has had time to bind. */
@@ -206,6 +328,7 @@ object RemoteKeys {
             return
         }
         repairComponent(app)
+        restoreAfterBoot(app, "startup")
         handler.postDelayed({ evaluate(app, final = false) }, 1_500L)
         handler.postDelayed({ evaluate(app, final = false) }, 5_000L)
         handler.postDelayed({ evaluate(app, final = true) }, 10_000L)
