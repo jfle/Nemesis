@@ -2241,10 +2241,21 @@ function confirmDeviceAction(kind) {
 route(/^\/apps$/, async () => {
   window.titleSource = 'apps';
   $('#app').innerHTML = `${pageHeader(t('APPS_TITLE'), { brand: true })}<div class="page"><div id="apps-grid"><p class="muted">${esc(t('LOADING'))}</p></div></div>`;
-  const res = await api(`/api/apps${appsQuery()}`);
+  let res, installed = [];
+  try {
+    const [appRes, installedRes] = await Promise.all([
+      api(`/api/apps${appsQuery()}`),
+      api(`/api/apps/installed${appsQuery()}`).catch(() => ({ apps: [] })),
+    ]);
+    res = appRes; installed = installedRes.apps || [];
+  } catch (e) {
+    if ($('#apps-grid')) $('#apps-grid').innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    return;
+  }
   if (APPS_TOKEN && !res.unlocked) APPS_TOKEN = null;   // the unlock ran out
   if (location.hash !== '#/apps' || !$('#apps-grid')) return;
-  const { apps } = res;
+  const apps = res.apps || [];
+  const recent = res.recent || [];
   if (res.hasPin) document.body.dataset.appsPin = '1'; else delete document.body.dataset.appsPin;
   const pinButton = !res.hasPin ? '' : APPS_TOKEN
     ? `<button class="header-action" id="apps-lock" aria-label="${esc(t('APPS_LOCK'))}" title="${esc(t('APPS_LOCK'))}">${ICON.unlock}<span>${esc(t('APPS_LOCK'))}</span></button>`
@@ -2267,9 +2278,16 @@ route(/^\/apps$/, async () => {
       ${a.hidden ? `<span class="hidden-badge" title="${esc(t('APPS_HIDDEN'))}">${ICON.eyeOff}</span>` : ''}
       ${a.installed ? appIconHtml(a.pkg) : `<span class="app-icon">${ICON.err}</span>`}<span class="app-name">${esc(a.label)}</span>
       ${a.installed ? '' : `<small>${esc(t('APPS_NOT_INSTALLED'))}</small>`}</button>`).join('');
-  grid.innerHTML = `<div class="app-grid">${systemHtml}${userHtml}</div>` + (apps.length ? ''
+  const launchTile = (a) => `<button class="app-tile" data-launch-pkg="${esc(a.pkg)}" aria-label="${esc(`${t('APPS_OPEN')} ${a.label}`)}">
+      ${appIconHtml(a.pkg)}<span class="app-name">${esc(a.label)}</span></button>`;
+  const allApps = installed.filter((a) => !a.added);
+  const recentHtml = recent.length ? `<section class="apps-section" id="apps-recent"><h2 class="section-title">${esc(t('APPS_RECENT_TITLE'))}</h2>
+      <div class="app-grid">${recent.map(launchTile).join('')}</div></section>` : '';
+  const allHtml = allApps.length ? `<section class="apps-section" id="apps-all"><h2 class="section-title">${esc(t('APPS_ALL_TITLE'))}</h2>
+      <div class="app-grid">${allApps.map(launchTile).join('')}</div></section>` : '';
+  grid.innerHTML = `<section class="apps-section" id="apps-mine"><div class="app-grid">${systemHtml}${userHtml}</div></section>` + (apps.length ? ''
     : `<div class="empty apps-empty"><p class="muted">${esc(t('APPS_EMPTY'))}</p>
-      <button class="btn blue apps-add" id="apps-add">${ICON.plus}<span>${esc(t('APPS_ADD'))}</span></button></div>`);
+      <button class="btn blue apps-add" id="apps-add">${ICON.plus}<span>${esc(t('APPS_ADD'))}</span></button></div>`) + recentHtml + allHtml;
   if ($('#apps-add')) $('#apps-add').onclick = manageApps;
   grid.querySelectorAll('[data-action]').forEach((tile) => {
     tile.onclick = async () => {
@@ -2286,6 +2304,12 @@ route(/^\/apps$/, async () => {
       if (!APP) { toast(t('APPS_ONLY_IN_APP')); return; }
       if (tile.classList.contains('missing')) { manageApps(); return; }
       try { await api('/api/apps/open', { pkg: tile.dataset.pkg, token: APPS_TOKEN }); } catch (e) { toast(e.message); }
+    };
+  });
+  grid.querySelectorAll('[data-launch-pkg]').forEach((tile) => {
+    tile.onclick = async () => {
+      if (!APP) { toast(t('APPS_ONLY_IN_APP')); return; }
+      try { await api('/api/apps/launch', { pkg: tile.dataset.launchPkg, token: APPS_TOKEN }); } catch (e) { toast(e.message); }
     };
   });
 });
@@ -2587,6 +2611,7 @@ function drawSettings() {
   const q = [['auto', 'Best for this device', s.deviceCaps ? `Recommended · ${s.deviceCaps}` : 'Recommended · picks the resolution that fills your screen'], ['720p', 'Standard', 'Downloads faster, uses less storage'], ['1080p', 'Higher', 'Full HD, uses more storage'], ['2160p', 'Best', '4K when available, very large files']];
   let body = '';
   if (settingsTab === 'general') body = [
+    `<section class="settings-section" id="home-screen-section"><h2 class="section-title">${esc(t('HOME_SCREEN_SECTION'))}</h2><div class="set" id="home-screen-set"><button class="r setting-action" id="home-screen-action"><span class="grow"><b>${esc(t('LOADING'))}</b></span>${ICON.chev}</button></div></section>`,
     `<section class="settings-section" id="remote-setup"><h2 class="section-title">${APP ? 'Set up from phone or computer' : 'Phone & computer setup'}</h2><div class="set"><div class="r"><span class="grow"><small>Loading…</small></span></div></div></section>`,
     group(t('SETTINGS_GROUP_LANGUAGE_DISPLAY'), [
       sel('uiLanguage', t('SETTINGS_INTERFACE_LANGUAGE'), '', Object.entries(UI_LANGUAGE_NAMES), s.uiLanguage || 'en'),
@@ -2721,7 +2746,7 @@ function drawSettings() {
   document.querySelectorAll('[data-settings-tab]').forEach((b) => {
     b.onclick = () => { settingsTab = b.dataset.settingsTab; drawSettings(); $(`[data-settings-tab="${settingsTab}"]`)?.focus(); };
   });
-  if (settingsTab === 'general') drawRemoteSetup();
+  if (settingsTab === 'general') { drawRemoteSetup(); drawHomeStatus(); }
   if (settingsTab === 'rules') drawStreamRules();
   document.querySelectorAll('[data-theme-choice]').forEach((b) => b.onclick = () => {
     localStorage.setItem(THEME_KEY, b.dataset.themeChoice); applyTheme();
@@ -2880,6 +2905,33 @@ function drawSettings() {
   document.querySelectorAll('[data-q]').forEach((b) => {
     b.onclick = async () => { try { await api('/api/config', { quality: b.dataset.q }); await loadLibrary(); drawSettings(); } catch (e) { toast(e.message); } };
   });
+}
+
+/** Settings › General › Home screen: shows whether AtlasMedia is the default Home app and opens Android's chooser. */
+async function drawHomeStatus(focus = false) {
+  const box = $('#home-screen-set');
+  if (!box) return;
+  let st;
+  try { st = await api('/api/home/status'); } catch (e) {
+    box.innerHTML = `<div class="r"><span class="grow muted">${esc(t('HOME_SCREEN_UNAVAILABLE'))}</span></div>`;
+    return;
+  }
+  if (!box.isConnected) return;
+  const current = !!st.home;
+  const title = current ? t('HOME_SCREEN_CURRENT') : t('HOME_SCREEN_SET');
+  const desc = current ? t('HOME_SCREEN_CURRENT_DESC')
+    : (st.label ? `${t('HOME_SCREEN_OTHER', { name: st.label })} · ` : '') + t('HOME_SCREEN_SET_DESC');
+  box.innerHTML = `<button class="r setting-action home-screen-row" id="home-screen-action" aria-pressed="${current}">
+    <span class="grow"><b>${esc(title)}</b><small>${esc(desc)}</small></span><span class="switch ${current ? 'on' : ''}" aria-hidden="true"></span></button>`;
+  const action = $('#home-screen-action', box);
+  action.onclick = async () => {
+    try {
+      await api('/api/home/request', {});
+      if (!current) toast(t('HOME_SCREEN_CHOOSE'));
+      setTimeout(() => drawHomeStatus(true), 1000);
+    } catch (e) { toast(e.message); }
+  };
+  if (focus) action.focus({ preventScroll: true });
 }
 
 route(/^\/config-master$/, async () => {
@@ -3349,7 +3401,24 @@ route(/^\/(sources|setup)$/, async (view) => {
 });
 
 // Android back button + app resume hooks
-window.appBack = () => { if (navigation.close()) return true; if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/home') return false; if (h.startsWith('#/title/')) backFromDetails(); else history.back(); return true; };
+window.appBack = () => {
+  if (navigation.close()) return true;
+  if (!$('#sheet').hidden) { closeSheet(); return true; }
+  const h = location.hash;
+  // As the home screen, Back at the root stays on AtlasMedia's home page instead of leaving the launcher.
+  if (!h || h === '#/home') return !!(APP && window.Android.isHomeApp && window.Android.isHomeApp());
+  if (h.startsWith('#/title/')) backFromDetails(); else history.back();
+  return true;
+};
+/** Home key / HOME intent: close overlays and return to the launcher's home page. */
+window.launcherHome = () => {
+  lockApps();
+  closeSheet();
+  navigation.close(null);
+  const h = location.hash;
+  if (!h || h === '#/home' || h === '#/') { render(); window.scrollTo(0, 0); }
+  else location.hash = '#/home';
+};
 window.appResume = () => { if (/^#\/(downloads|settings|sources|remote-buttons)$|^#\/title\//.test(location.hash)) render(); };
 
 // ---------------------------------------------------------------- boot

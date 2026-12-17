@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.17.0
+
+- **AtlasMedia Player can now replace the home screen.** It declares the Android TV Home intent, and Settings › General has a new **Home screen** section showing the current home app with a one-tap **Use AtlasMedia Player as your home screen** flow (opens Android's Home-app role chooser; falls back to Home app settings). Pressing Home returns to AtlasMedia's home page and closes menus/sheets; when AtlasMedia is the default Home app, Back at the root stays on AtlasMedia instead of exiting.
+- **All apps and Recent apps on My Apps.** The My Apps page now has a **Recent apps** row (apps opened from AtlasMedia, newest first) and an **All apps** section listing every installed launchable app, with hidden apps still protected by the PIN. Added `/api/apps/launch` and per-app recent tracking; the default Reboot, Restart and Google Play Store tiles and your configured My Apps stay as before.
+- The existing Xiaomi remote config already handles the Home/Back keys: leaving them on Default returns to AtlasMedia once it is the home app, or Home can be mapped directly to AtlasMedia Player.
+
 ## 6.16.0
 
 - **Checklist no longer reports subtitles that never appear.** Built-in image subtitles (PGS, VobSub, DVB) and forced, signs, songs or commentary tracks are no longer chosen as the automatic full subtitle. The checklist waits until the chosen built-in track is actually selected; if it is not, it falls back to online or translated subtitles instead of starting the video empty.

@@ -127,7 +127,39 @@ object MyApps {
     fun launch(c: Context, pkg: String): Boolean {
         if (!validPackage(pkg)) return false
         val intent = launchIntent(c, pkg) ?: return false
-        return runCatching { c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)
+        val opened = runCatching { c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)
+        if (opened) rememberRecent(c, pkg)
+        return opened
+    }
+
+    /** 6.17: opens any installed launchable app (for the All Apps grid); hidden apps stay locked behind the PIN. */
+    fun launchAny(c: Context, pkg: String, unlocked: Boolean): Boolean {
+        if (!validPackage(pkg) || pkg == c.packageName) return false
+        if (pkg in Core.cfg.myAppsHidden && !unlocked) return false
+        return launch(c, pkg)
+    }
+
+    // ---- 6.17: Recently opened apps (from AtlasMedia's My Apps / All Apps grids), kept on this device.
+    private const val RECENT_LIMIT = 12
+
+    private fun recentPrefs(c: Context) = c.applicationContext.getSharedPreferences("myapps-recent", Context.MODE_PRIVATE)
+
+    private fun rememberRecent(c: Context, pkg: String) {
+        if (!validPackage(pkg) || pkg == c.packageName) return
+        val prefs = recentPrefs(c)
+        val kept = prefs.getString("order", "").orEmpty().split(',').filter { it.isNotBlank() && it != pkg }
+        prefs.edit().putString("order", (listOf(pkg) + kept).take(RECENT_LIMIT).joinToString(",")).apply()
+    }
+
+    /** Recently opened apps, newest first; uninstalled or hidden-and-locked apps are left out. */
+    fun recent(c: Context, unlocked: Boolean): JSONArray {
+        val hidden = Core.cfg.myAppsHidden
+        val rows = recentPrefs(c).getString("order", "").orEmpty().split(',').filter { it.isNotBlank() }
+            .filter { it != c.packageName && (unlocked || it !in hidden) }
+            .mapNotNull { pkg -> if (launchIntent(c, pkg) == null) null else label(c, pkg)?.let { pkg to it } }
+        return JSONArray().apply {
+            rows.forEach { (pkg, name) -> put(JSONObject().put("pkg", pkg).put("label", name).put("hidden", pkg in hidden)) }
+        }
     }
 
     fun forget(pkg: String) { icons.remove(pkg) }

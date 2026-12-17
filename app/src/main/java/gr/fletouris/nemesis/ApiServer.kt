@@ -184,9 +184,10 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     if (Core.cfg.saverContent == "clock") JSONArray() else Core.browse.screenSaverSlides(Core.cfg.saverContent)))
                 p == "/api/apps" -> {
                     val open = MyApps.unlocked(s.parameters["token"]?.firstOrNull())
-                    return json(JSONObject().put("apps", MyApps.mine(ctx, open)).put("hasPin", Core.cfg.hasAppsPin).put("unlocked", open))
+                    return json(JSONObject().put("apps", MyApps.mine(ctx, open)).put("recent", MyApps.recent(ctx, open)).put("hasPin", Core.cfg.hasAppsPin).put("unlocked", open))
                 }
                 p == "/api/apps/installed" -> return json(JSONObject().put("apps", MyApps.installed(ctx, MyApps.unlocked(s.parameters["token"]?.firstOrNull()))))
+                p == "/api/home/status" -> return json(HomeScreen.status(ctx))
                 p == "/api/remote/status" -> return json(RemoteKeys.statusJson(ctx, MyApps.unlocked(s.parameters["token"]?.firstOrNull())))
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
                 p == "/api/local" -> return json(LocalMedia.state())
@@ -281,6 +282,16 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/apps/play-store" -> {
                 if (!MyApps.launch(ctx, "com.android.vending"))
                     throw ApiError(404, "Google Play Store is not installed on this device.")
+                return json(JSONObject().put("ok", true))
+            }
+            "/api/apps/launch" -> {
+                val pkg = b.optString("pkg")
+                val open = MyApps.unlocked(b.str("token"))
+                if (!MyApps.launchAny(ctx, pkg, open)) throw ApiError(404, "This app is not installed on this device.")
+                return json(JSONObject().put("ok", true))
+            }
+            "/api/home/request" -> {
+                if (!HomeScreen.request(ctx)) throw ApiError(400, "Open Settings > Apps > Home app to choose AtlasMedia Player.")
                 return json(JSONObject().put("ok", true))
             }
             "/api/apps/restart" -> { DeviceControls.restart(ctx); return json(JSONObject().put("ok", true)) }

@@ -202,7 +202,10 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 web.evaluateJavascript("(window.appBack && window.appBack()) ? 'handled' : 'exit'") { r ->
-                    if (r?.contains("exit") == true) { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
+                    // When AtlasMedia is the home screen, Back at the root stays on the home page instead of exiting the launcher.
+                    if (r?.contains("exit") == true && !HomeScreen.isDefault(this@MainActivity)) {
+                        isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true
+                    }
                 }
             }
         })
@@ -240,9 +243,17 @@ class MainActivity : AppCompatActivity() {
         return "launch/$type/$id"
     }
 
+    private fun isHomeIntent(intent: Intent): Boolean =
+        intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (isHomeIntent(intent)) {
+            // Pressing Home while another app (or a player) was in front returns to AtlasMedia's home page.
+            web.evaluateJavascript("window.launcherHome && window.launcherHome()", null)
+            return
+        }
         val link = playLink(intent)
         if (link != null) web.evaluateJavascript("location.hash = '#/$link'", null)
         else if (intent.getBooleanExtra("calendar", false)) openStart(intent)
@@ -451,6 +462,7 @@ class MainActivity : AppCompatActivity() {
             if (!runCatching { TrailerActivity.open(this@MainActivity, ytId) }.getOrDefault(false)) TrailerActivity.openExternally(this@MainActivity, ytId)
         }
         @JavascriptInterface fun isTelevision(): Boolean = packageManager.hasSystemFeature("android.software.leanback")
+        @JavascriptInterface fun isHomeApp(): Boolean = HomeScreen.isDefault(this@MainActivity)
         @JavascriptInterface fun setScreenPinned(pin: Boolean) = runOnUiThread {
             runCatching { if (pin) startLockTask() else stopLockTask() }
                 .onFailure { Toast.makeText(this@MainActivity, "Screen pinning is unavailable on this device.", Toast.LENGTH_SHORT).show() }

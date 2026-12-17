@@ -1577,6 +1577,9 @@ body.tv #app .settings-tabs { -webkit-backdrop-filter: var(--glass-blur-tv) !imp
 .glass-custom input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 .glass-custom input[type="color"]::-webkit-color-swatch { border: 1px solid var(--glass-line-strong); border-radius: 50%; }
 #remote-page, .remote-settings-page { grid-column: 1 / -1; min-width: 0; width: 100%; }
+.apps-section .section-title { margin-top: 18px; }
+.apps-section .app-grid { padding-bottom: 12px; }
+#home-screen-set .home-screen-row .switch { pointer-events: none; }
 @media (max-width: 620px) {
   .glass-colors { justify-content: flex-start; }
   .glass-range { width: 100%; }
