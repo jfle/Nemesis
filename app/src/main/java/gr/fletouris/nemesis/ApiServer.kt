@@ -187,6 +187,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     return json(JSONObject().put("apps", MyApps.mine(ctx, open)).put("hasPin", Core.cfg.hasAppsPin).put("unlocked", open))
                 }
                 p == "/api/apps/installed" -> return json(JSONObject().put("apps", MyApps.installed(ctx, MyApps.unlocked(s.parameters["token"]?.firstOrNull()))))
+                p == "/api/remote/status" -> return json(RemoteKeys.statusJson(ctx, MyApps.unlocked(s.parameters["token"]?.firstOrNull())))
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
                 p == "/api/local" -> return json(LocalMedia.state())
                 p == "/api/local/volumes" -> return json(JSONObject().put("volumes", LocalMedia.volumes()).put("allFiles", Core.cfg.hasAllFiles()))
@@ -291,6 +292,16 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             "/api/apps/accessibility" -> {
                 runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 return json(JSONObject().put("ok", true))
+            }
+            "/api/remote/service" -> {
+                // User's master switch for the remote-button accessibility service. Off persists across boots and
+                // auto-start; it also disables the accessibility service itself, not just the mapping.
+                val enabled = b.optBoolean("enabled", true)
+                val was = Core.cfg.remoteKeysEnabled
+                Core.cfg.setRemoteKeysEnabled(enabled)
+                if (!enabled) RemoteWatcher.disableSelfForUser()
+                else if (!was) RemoteKeys.startupCheck(ctx)
+                return json(RemoteKeys.statusJson(ctx, MyApps.unlocked(b.str("token"))))
             }
             "/api/apps/unlock" -> return json(JSONObject().put("token", MyApps.unlock(b.optString("pin"))))
             "/api/apps/lock" -> { MyApps.lock(b.str("token")); return json(JSONObject().put("ok", true)) }

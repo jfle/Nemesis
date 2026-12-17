@@ -23,6 +23,9 @@ object MyApps {
 
     fun validPackage(pkg: String) = pkg.length <= 200 && PACKAGE.matches(pkg)
 
+    /** True when the package is installed and has a launcher activity that can be opened. */
+    fun isLaunchable(c: Context, pkg: String): Boolean = validPackage(pkg) && launchIntent(c, pkg) != null
+
     private fun launchIntent(c: Context, pkg: String): Intent? {
         val pm = c.packageManager
         val tv = pm.hasSystemFeature("android.software.leanback")
@@ -74,7 +77,7 @@ object MyApps {
 
     /** Every app on this device that can be opened (phone/tablet launcher or Google TV launcher), except AtlasMedia Player itself.
      *  Hidden apps are left out entirely unless unlocked, so this list never gives them away. */
-    fun installed(c: Context, unlocked: Boolean): JSONArray {
+    fun installed(c: Context, unlocked: Boolean, includeSelf: Boolean = false): JSONArray {
         val pm = c.packageManager
         val chosen = Core.cfg.myApps.toSet()
         val hidden = Core.cfg.myAppsHidden
@@ -84,7 +87,7 @@ object MyApps {
             runCatching { pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0)) }.getOrDefault(emptyList())
                 .forEach { pkgs += it.activityInfo.packageName }
         }
-        pkgs.remove(c.packageName)
+        if (includeSelf) pkgs += c.packageName else pkgs.remove(c.packageName)
         if (!unlocked) pkgs.removeAll(hidden)
         val rows = pkgs.mapNotNull { pkg -> label(c, pkg)?.let { pkg to it } }.sortedBy { it.second.lowercase() }
         return JSONArray().apply {

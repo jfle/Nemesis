@@ -260,6 +260,7 @@ class MainActivity : AppCompatActivity() {
         }
         Core.history.schedule()
         Core.startServer()
+        RemoteKeys.onForeground(this)
         Core.cfg.refreshDir(); Core.library.invalidate()
         web.evaluateJavascript("window.appResume && window.appResume()", null)
         web.evaluateJavascript("window.saverSuspend && window.saverSuspend(false)", null)

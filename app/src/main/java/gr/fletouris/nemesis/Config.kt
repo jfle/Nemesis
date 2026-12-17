@@ -83,6 +83,8 @@ class Config(private val ctx: Context) {
     @Volatile var homeAssistantDevice = ""    // name used in Home Assistant events
     @Volatile var myApps = emptyList<String>(); private set   // 4.1: package names shown on My Apps, in order
     @Volatile var myAppsHidden = emptySet<String>(); private set   // 4.1: apps in myApps shown only after the PIN
+    @Volatile var remoteKeys: Map<String, String> = emptyMap(); private set   // 6.14: button id -> "none" or package (absent = default)
+    @Volatile var remoteKeysEnabled = true; private set   // 6.14: user switch for the remote-button accessibility service (survives boot)
     private var appsPinSalt: String? = null
     private var appsPinHash: String? = null   // SHA-256(salt + PIN); the PIN itself is never stored
     val hasAppsPin get() = appsPinHash != null
@@ -173,6 +175,8 @@ class Config(private val ctx: Context) {
         appsPinSalt = j.str("appsPinSalt"); appsPinHash = j.str("appsPinHash")
         if (appsPinSalt == null) appsPinHash = null
         myAppsHidden = if (appsPinHash == null) emptySet() else list(j.optJSONArray("myAppsHidden")).filter { it in myApps }.toSet()
+        remoteKeys = RemoteKeys.clean(j.optJSONObject("remoteKeys"))
+        remoteKeysEnabled = j.optBoolean("remoteKeysEnabled", true)
         quality = j.optString("quality", quality)
         // 3.0: the old default (1080p) becomes "best for this device"; a choice made on purpose (720p / 4K) stays
         if (!j.optBoolean("v3", false)) { if (quality == "1080p") quality = "auto"; v3 = true }
@@ -232,6 +236,8 @@ class Config(private val ctx: Context) {
         put("wifiOnly", wifiOnly); put("nightOnly", nightOnly); put("nightStart", nightStart); put("nightEnd", nightEnd); put("storageLimitGb", storageLimitGb)
         put("homeAssistantUrl", homeAssistantUrl ?: JSONObject.NULL); put("homeAssistantToken", homeAssistantToken ?: JSONObject.NULL); put("homeAssistantDevice", homeAssistantDevice)
         put("myApps", JSONArray(myApps)); put("myAppsHidden", JSONArray(myAppsHidden.toList()))
+        put("remoteKeys", RemoteKeys.toJson(remoteKeys))
+        put("remoteKeysEnabled", remoteKeysEnabled)
         put("appsPinSalt", appsPinSalt ?: JSONObject.NULL); put("appsPinHash", appsPinHash ?: JSONObject.NULL)
         put("quality", quality); put("v3", true)
         put("preferCompatible", preferCompatible); put("smartDownloads", smartDownloads); put("deleteWatched", deleteWatched)
@@ -295,6 +301,13 @@ class Config(private val ctx: Context) {
         if (next.size > MyApps.MAX) throw ApiError(400, "Add up to ${MyApps.MAX} apps.")
         if (nextHidden.isNotEmpty() && appsPinHash == null) throw ApiError(400, "Set a PIN before hiding apps.")
         myApps = next; myAppsHidden = nextHidden
+        save()
+    }
+
+    /** 6.14: the user's master switch for the remote-button accessibility service. Kept on this device only. */
+    @Synchronized fun setRemoteKeysEnabled(enabled: Boolean) {
+        if (remoteKeysEnabled == enabled) return
+        remoteKeysEnabled = enabled
         save()
     }
 
@@ -369,11 +382,28 @@ class Config(private val ctx: Context) {
         if (p.has("smartDownloads")) smartDownloads = p.optBoolean("smartDownloads")
         if (p.has("episodeAlerts")) episodeAlerts = p.optBoolean("episodeAlerts")
         if (p.has("deleteWatched")) deleteWatched = p.optBoolean("deleteWatched")
+        if (p.has("remoteKeys")) {
+            val requested = p.optJSONObject("remoteKeys") ?: JSONObject()
+            val next = LinkedHashMap<String, String>()
+            for (button in RemoteKeys.BUTTONS) {
+                if (!requested.has(button.id)) continue
+                val value = requested.optString(button.id, RemoteKeys.DEFAULT).trim()
+                when {
+                    value.isEmpty() || value == RemoteKeys.DEFAULT -> {}
+                    value == RemoteKeys.NONE -> next[button.id] = value
+                    !MyApps.validPackage(value) -> throw ApiError(400, "Unknown app.")
+                    remoteKeys[button.id] != value && !MyApps.isLaunchable(ctx, value) ->
+                        throw ApiError(400, "This app is not installed on this device.")
+                    else -> next[button.id] = value
+                }
+            }
+            remoteKeys = next
+        }
         save()
     }
 
     companion object {
-        private val DEVICE_SETTINGS = setOf("screenSaver", "homeAssistantDevice", "downloadDir", "translationLanguages")
+        private val DEVICE_SETTINGS = setOf("screenSaver", "homeAssistantDevice", "downloadDir", "translationLanguages", "remoteKeys", "remoteKeysEnabled")
         private val REGION = Regex("[A-Z]{2}")
         private val LANGUAGE = Regex("[a-z]{2}-[A-Z]{2}")
         val UI_LANGUAGES = setOf("en", "el")

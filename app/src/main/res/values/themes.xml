@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.NemesisPlayer" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:windowBackground">#130E23</item>
-        <item name="android:statusBarColor">#130E23</item>
-        <item name="android:navigationBarColor">#130E23</item>
-        <item name="colorAccent">#CDB5FF</item>
+        <item name="android:windowBackground">#0B0D19</item>
+        <item name="android:statusBarColor">#0B0D19</item>
+        <item name="android:navigationBarColor">#0B0D19</item>
+        <item name="colorAccent">#A78BFA</item>
+        <item name="colorPrimary">#7C5CFF</item>
+        <item name="alertDialogTheme">@style/Theme.Atlas.GlassDialog</item>
+    </style>
+    <style name="Theme.Atlas.GlassDialog" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_glass_dialog</item>
+        <item name="android:backgroundDimAmount">0.46</item>
+        <item name="colorAccent">#A78BFA</item>
+        <item name="colorPrimary">#7C5CFF</item>
+        <item name="android:textColorPrimary">#F7F8FF</item>
+        <item name="android:textColorSecondary">#AAB2CA</item>
     </style>
     <style name="Theme.NemesisPlayer.Player">
         <item name="android:windowFullscreen">true</item>

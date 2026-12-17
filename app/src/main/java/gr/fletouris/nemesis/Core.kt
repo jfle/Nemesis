@@ -146,5 +146,7 @@ class NemesisApp : Application() {
         if (getProcessName() != packageName) return
         Core.init(this)
         ActivityReporter.install(this)
+        // 6.14: make sure the accessibility service and mapped remote-button targets are ready, and warn if not.
+        RemoteKeys.startupCheck(this)
     }
 }

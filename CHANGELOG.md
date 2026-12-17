@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.15.0
+
+- **A new glass interface.** Translucent frosted glass across every overlay and menu: a floating glass header, frosted navigation drawer and menu pill, glass action sheets and dialogs, glass menu rows with icon tiles, glass toast, tabs, chips, inputs, cards and My Apps tiles. Native player controls now float on rounded glass bars, subtitle menus are translucent glass with background blur, and all player dialogs share a glass theme. TV boxes keep live blur on overlays and menus while large content cards stay light on the GPU.
+- **Remap Xiaomi remote buttons.** Choose what the Netflix, Prime Video, YouTube, Apps, Back and Home buttons do: keep the original action, do nothing, or open an installed app. Find it under Settings › General › Remap Xiaomi Remote Buttons, with a Remote button service switch that turns accessibility off and keeps it off across restarts. Mapped launches wait for key release so stock apps never open first.
+- **Player logs upload.** Player diagnostic journals are sent to AtlasMedia Server for the server log view.
+
 ## 6.13.0
 
 - **Embedded subtitle translation no longer stops partway through a video.** Reading the video's own subtitles for translation now reconnects and resumes when the stream drops or a range request fails, and a translation batch that hits a temporary network or server error is retried instead of ending the whole translation. The translated part stays available while the rest catches up.

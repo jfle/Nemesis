@@ -21,6 +21,7 @@ internal object NativeControl {
     @Volatile private var freeMb = 0L
     @Volatile private var ack = ""
     private val tasks = Executors.newSingleThreadScheduledExecutor()
+    private val logWorker = Executors.newSingleThreadScheduledExecutor()
 
     fun telemetry(): JSONObject {
         val u = Updater.status()
@@ -43,6 +44,9 @@ internal object NativeControl {
         tasks.scheduleWithFixedDelay({
             runCatching { diagnose(); Core.history.schedule(); Updater.maintain() }
         }, 5, 60, TimeUnit.SECONDS)
+        logWorker.scheduleWithFixedDelay({
+            runCatching { Core.nemesis.uploadPlayerLogs() }
+        }, 8, 20, TimeUnit.SECONDS)
         worker.scheduleWithFixedDelay({
             runCatching {
                 if (connected) HomeAssistantDiscovery.sendNativeState()

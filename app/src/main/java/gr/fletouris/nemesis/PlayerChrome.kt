@@ -65,10 +65,10 @@ internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> U
                     setPadding(dp(18), dp(12), dp(18), dp(12))
                     minimumHeight = dp(58)
                     background = StateListDrawable().apply {
-                        addState(intArrayOf(android.R.attr.state_pressed), shape(0x55FFFFFF))
+                        addState(intArrayOf(android.R.attr.state_pressed), shape(0x33FFFFFF, 0x66FFFFFF))
                         addState(intArrayOf(android.R.attr.state_focused), shape(PLAYER_ACCENT_DIM, Color.WHITE))
                         addState(intArrayOf(android.R.attr.state_selected), shape(PLAYER_ACCENT_DIM, Color.WHITE))
-                        addState(intArrayOf(), shape(0x0FFFFFFF))
+                        addState(intArrayOf(), shape(0x16FFFFFF, 0x24FFFFFF))
                     }
                     addView(TextView(context).apply { textSize = 17f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
                     addView(TextView(context).apply { textSize = 13f; setTextColor(0xB3FFFFFF.toInt()) })
@@ -84,8 +84,8 @@ internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> U
         }
     }
     val heading = TextView(context).apply {
-        text = el(title); textSize = 22f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
-        setPadding(dp(28), dp(24), dp(28), dp(10))
+        text = el(title); textSize = 21f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(24), dp(20), dp(24), dp(10))
     }
     val dialog = AlertDialog.Builder(context).setCustomTitle(heading)
         .setView(rows).setNegativeButton(el("Close"), null).create()
@@ -94,10 +94,9 @@ internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> U
         if (index in items.indices) { dialog.dismiss(); items[index].second() }
     }
     dialog.show()
-    dialog.window?.setBackgroundDrawable(GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xF2181826.toInt(), 0xF20B0B12.toInt())).apply {
-        cornerRadius = dp(26).toFloat(); setStroke(dp(1), 0x29FFFFFF)
-    })
-    dialog.window?.setDimAmount(0.55f)
+    dialog.window?.setBackgroundDrawable(glassPanelDrawable(context, 28, soft = true))
+    dialog.window?.setDimAmount(0.42f)
+    if (android.os.Build.VERSION.SDK_INT >= 31) runCatching { dialog.window?.setBackgroundBlurRadius(dp(24)) }
     dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply { setTextColor(Color.WHITE); isAllCaps = false; textSize = 16f }
     if (selected >= 0) rows.post { rows.setSelection(selected + rows.headerViewsCount); rows.requestFocus() }
 }
@@ -109,6 +108,16 @@ internal fun showSubtitleSyncOptions(context: Context, automatic: () -> Unit, ma
 }
 
 private fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density).toInt()
+
+/** Translucent glass panel with a bright hairline used by the players' overlays and menus. */
+private fun glassPanelDrawable(context: Context, cornerDp: Int = 24, soft: Boolean = false): GradientDrawable {
+    val colors = if (soft) intArrayOf(0xE6292B52.toInt(), 0xE6191B36.toInt(), 0xE60C0D1A.toInt())
+    else intArrayOf(0xC620223E.toInt(), 0xBC14162C.toInt(), 0xB60B0C18.toInt())
+    return GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
+        cornerRadius = dp(context, cornerDp).toFloat()
+        setStroke(dp(context, 1).coerceAtLeast(1), if (soft) 0x44FFFFFF else 0x38FFFFFF)
+    }
+}
 
 /** A sample line styled exactly like the player's subtitles, over a dark cinematic frame. */
 private fun subtitlePreview(context: Context): View {
@@ -162,9 +171,9 @@ internal fun showSubtitleAppearance(context: Context, changed: () -> Unit) {
         header = subtitlePreview(context))
 }
 
-internal const val PLAYER_ACCENT = 0xFF7B68FF.toInt()
-internal const val PLAYER_ACCENT_DIM = 0x667B68FF
-internal const val PLAYER_ACCENT_LIGHT = 0xFFB3A8FF.toInt()
+internal const val PLAYER_ACCENT = 0xFF8B6CFF.toInt()
+internal const val PLAYER_ACCENT_DIM = 0x668B6CFF
+internal const val PLAYER_ACCENT_LIGHT = 0xFFC2B0FF.toInt()
 
 /** Pill-shaped text button, used for floating actions (Skip intro, Next episode, Play on TV). */
 internal fun playerControl(context: Context, label: String, action: () -> Unit): Button {
@@ -175,9 +184,9 @@ internal fun playerControl(context: Context, label: String, action: () -> Unit):
         setStroke(dp(width).coerceAtLeast(1), stroke)
     }
     val shape = StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_pressed), surface(0xFFDADAE6.toInt(), Color.WHITE))
+        addState(intArrayOf(android.R.attr.state_pressed), surface(0xE6DADAE6.toInt(), Color.WHITE))
         addState(intArrayOf(android.R.attr.state_focused), surface(Color.WHITE, Color.WHITE, 2))
-        addState(intArrayOf(), surface(0xB3141420.toInt(), 0x40FFFFFF))
+        addState(intArrayOf(), surface(0xAD191A2E.toInt(), 0x59FFFFFF))
     }
     return Button(context).apply {
         text = label
@@ -209,20 +218,20 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
     val header = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(20), dp(14), dp(24), dp(40))
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xE6000000.toInt(), 0x99000000.toInt(), 0x00000000))
+        setPadding(dp(10), dp(8), dp(16), dp(10))
+        background = glassPanelDrawable(activity, 24)
     }
     val bottom = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(24), dp(48), dp(24), dp(14))
-        background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xF0000000.toInt(), 0xA6000000.toInt(), 0x00000000))
+        setPadding(dp(16), dp(12), dp(16), dp(10))
+        background = glassPanelDrawable(activity, 24)
     }
     val title = TextView(activity).apply {
-        setTextColor(Color.WHITE); textSize = 20f; typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.WHITE); textSize = 19f; typeface = Typeface.DEFAULT_BOLD
         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
     }
     val subtitle = TextView(activity).apply {
-        setTextColor(0xCCFFFFFF.toInt()); textSize = 14f
+        setTextColor(0xCCFFFFFF.toInt()); textSize = 13f
         maxLines = 1; ellipsize = TextUtils.TruncateAt.END; visibility = View.GONE
     }
     /** Room on the top bar for Cast controls and similar extras. */
@@ -230,9 +239,9 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
     private val playerName = TextView(activity).apply {
         setTextColor(0x99FFFFFF.toInt()); textSize = 12f; setPadding(dp(12), 0, dp(12), 0)
     }
-    private val clock = TextView(activity).apply { setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.DEFAULT_BOLD }
-    val elapsed = TextView(activity).apply { setTextColor(Color.WHITE); textSize = 14f; minWidth = dp(56); gravity = Gravity.START }
-    val total = TextView(activity).apply { setTextColor(0xCCFFFFFF.toInt()); textSize = 14f; minWidth = dp(56); gravity = Gravity.END }
+    private val clock = TextView(activity).apply { setTextColor(Color.WHITE); textSize = 17f; typeface = Typeface.DEFAULT_BOLD }
+    val elapsed = TextView(activity).apply { setTextColor(Color.WHITE); textSize = 13f; minWidth = dp(56); gravity = Gravity.START }
+    val total = TextView(activity).apply { setTextColor(0xCCFFFFFF.toInt()); textSize = 13f; minWidth = dp(56); gravity = Gravity.END }
     private val timeline = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
     /** Left group: rewind, play/pause, forward, next. Right group: streams, subtitles, audio, settings, picture-in-picture. */
     val left = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -255,7 +264,7 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
         header.addView(clock)
         bottom.addView(timeline, LinearLayout.LayoutParams(-1, -2))
         timeline.addView(elapsed)
-        val controls = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, 0) }
+        val controls = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
         controls.addView(left)
         controls.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
         controls.addView(right)
@@ -302,8 +311,8 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
 
     fun addTo(root: FrameLayout) {
         root.addView(spinner, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
-        root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dp(16), dp(14), dp(16), 0) })
+        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), dp(14)) })
         saver.attach(root)
     }
 
@@ -363,9 +372,9 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
             val pad = dp(if (big) 14 else 12)
             setPadding(pad, pad, pad, pad)
             background = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_pressed), circle(0x55FFFFFF, 0))
+                addState(intArrayOf(android.R.attr.state_pressed), circle(0x4DFFFFFF, 0x66FFFFFF))
                 addState(intArrayOf(android.R.attr.state_focused), circle(0xF2FFFFFF.toInt(), 0))
-                addState(intArrayOf(), circle(0x00000000, 0))
+                addState(intArrayOf(), circle(0x1FFFFFFF, 0x33FFFFFF))
             }
             imageTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(0xFF0B0B10.toInt(), Color.WHITE))
             isFocusable = true

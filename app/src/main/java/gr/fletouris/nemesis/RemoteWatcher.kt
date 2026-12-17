@@ -9,8 +9,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 /**
  * Sees every remote key press and which app is on screen, in every app (not only AtlasMedia Player), and passes them to
- * [ActivityReporter]. Keys are never consumed. Needs accessibility access (granted once with ADB or in Settings).
- * Also used by the Reboot button: opens the system power menu and chooses Restart.
+ * [ActivityReporter]. Keys are never consumed unless the user mapped that button in Settings › Remap Xiaomi Remote
+ * Buttons ([RemoteKeys]): then the mapped Xiaomi remote buttons are consumed and open the chosen app, or do nothing.
+ * Needs accessibility access (granted once with ADB or in Settings). Also used by the Reboot button: opens the system
+ * power menu and chooses Restart.
  */
 class RemoteWatcher : AccessibilityService() {
     private var fg = ""
@@ -43,8 +45,15 @@ class RemoteWatcher : AccessibilityService() {
     }
 
     override fun onKeyEvent(e: KeyEvent?): Boolean {
-        if (e != null && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) ActivityReporter.key(e, "remote")
-        return false
+        if (e == null) return false
+        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) ActivityReporter.key(e, "remote")
+        // Mapped Xiaomi remote buttons are consumed here, before the stock global-key handlers see them.
+        return try {
+            RemoteKeys.handleKeyEvent(e)
+        } catch (t: Throwable) {
+            android.util.Log.w("NemesisKeys", "key handling failed", t)
+            false
+        }
     }
 
     override fun onInterrupt() {}
@@ -87,6 +96,16 @@ class RemoteWatcher : AccessibilityService() {
         @Volatile var instance: RemoteWatcher? = null
             private set
         private val RESTART_WORD = Regex("(?i)\\brestart\\b|\\breboot\\b|επανεκκ|επαναεκκ|επανεκίνηση")
+
+        /** Turns the accessibility service itself off for the user's Remote button service switch. */
+        fun disableSelfForUser() {
+            val service = instance ?: return
+            service.handler.post {
+                if (Core.cfg.remoteKeysEnabled) return@post   // switched back on before this ran
+                runCatching { service.disableSelf() }
+                    .onFailure { android.util.Log.w("NemesisKeys", "disableSelf failed", it) }
+            }
+        }
 
         /** Opens the system power menu and clicks Restart; false when accessibility access is not on. */
         fun reboot(): Boolean {

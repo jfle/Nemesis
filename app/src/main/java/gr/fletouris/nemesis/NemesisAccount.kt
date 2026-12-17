@@ -133,6 +133,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     private val sync = NemesisSync(api, syncKv, ::videoIds, ::titleMeta, SystemClock) { android.util.Log.i("NemesisSync", it) }
         .also { it.metadataConfigured = profile?.metadataConfigured == true }
     @Volatile private var connectedAt = 0L
+    @Volatile private var uploadedLogSignature = ""
     private val features = NemesisFeatures(api, sync)
     private val feed = ChangeFeed(api, OkHttpStreamTransport(client.http, client.ua, ::pins), { onRemoteChange() },
         { android.util.Log.i("NemesisSync", it) })
@@ -473,6 +474,41 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     fun translationStatus(): JSONObject = guard {
         org(api.call("GET", "/api/ai").json)
             .put("serverPage", api.baseUrl.trimEnd('/') + "/web-player")
+    }
+
+    /**
+     * Sends the player's bounded diagnostic journals (errors, subtitle sync steps, translation history)
+     * to AtlasMedia Server so they are kept for five days and readable over the LAN log link.
+     * The server deduplicates entries; only a changed snapshot is uploaded.
+     */
+    fun uploadPlayerLogs() {
+        if (!signedIn) return
+        val entries = JSONArray()
+        fun add(category: String, journal: Diagnostics.Journal) {
+            val items = journal.snapshot()
+            for (i in 0 until items.length()) {
+                entries.put(JSONObject().put("category", category).put("data", items.getJSONObject(i)))
+            }
+        }
+        runCatching {
+            add("player", Core.diagnostics.errors)
+            add("sync", Core.diagnostics.syncs)
+            add("translation", Core.diagnostics.translations)
+        }.onFailure { return }
+        if (entries.length() == 0) return
+        val payload = JSONObject()
+            .put("player", HomeAssistantDiscovery.id)
+            .put("name", Core.cfg.homeAssistantDevice.ifBlank { android.os.Build.MODEL })
+            .put("version", BuildConfig.VERSION_NAME)
+            .put("entries", entries)
+        val text = payload.toString()
+        if (text == uploadedLogSignature) return
+        runCatching {
+            guard(retryOnConnectionFailure = false) {
+                api.call("POST", "/api/logs/player", body = Json.parseToJsonElement(text), timeoutMs = 30_000)
+            }
+            uploadedLogSignature = text
+        }
     }
 
     fun translateLines(lines: List<String>, language: String): List<String> = guard(retryOnConnectionFailure = false) {

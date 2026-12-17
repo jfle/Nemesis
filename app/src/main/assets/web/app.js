@@ -164,7 +164,7 @@ async function render() {
   const tab = h.split('/')[1];
   document.querySelectorAll('#tabs a').forEach((a) => {
     const activeTab = tab === 'title' || tab === 'person' ? (window.titleSource || 'search')
-      : tab === 'calendar' ? 'home' : tab === 'setup' ? 'library' : ['sources', 'about', 'ai', 'diagnostics'].includes(tab) ? 'settings' : tab === 'activity' ? 'downloads' : tab;
+      : tab === 'calendar' ? 'home' : tab === 'setup' ? 'library' : ['sources', 'about', 'ai', 'diagnostics', 'remote-buttons'].includes(tab) ? 'settings' : tab === 'activity' ? 'downloads' : tab;
     a.classList.toggle('on', a.dataset.tab === activeTab);
     if (a.dataset.tab === activeTab) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -2343,6 +2343,129 @@ async function drawAppsSettings(focusKey) {
   }
 }
 
+// ---------------------------------------------------------------- 6.14 Remap Xiaomi Remote Buttons
+const REMOTE_BUTTON_KEYS = { netflix: 'REMOTE_BUTTON_NETFLIX', prime: 'REMOTE_BUTTON_PRIME', youtube: 'REMOTE_BUTTON_YOUTUBE', apps: 'REMOTE_BUTTON_APPS', back: 'REMOTE_BUTTON_BACK', home: 'REMOTE_BUTTON_HOME' };
+
+/** Settings › Remap Xiaomi Remote Buttons: map each Xiaomi remote app button to an installed app, Do nothing or Default. */
+async function drawRemoteButtons(focusKey) {
+  const box = $('#remote-page');
+  if (!box) return;
+  let status;
+  try {
+    status = await api(`/api/remote/status${appsQuery()}`);
+  } catch (e) {
+    box.innerHTML = `<p class="muted">${esc(e.message)}</p><button class="btn grey" id="remote-refresh">${esc(t('REMOTE_CHECK_AGAIN'))}</button>`;
+    if ($('#remote-refresh')) $('#remote-refresh').onclick = () => drawRemoteButtons('remote-refresh');
+    return;
+  }
+  if (!box.isConnected || location.hash !== '#/remote-buttons') return;
+  const apps = status.apps || [];
+  const missing = Array.isArray(status.missing) ? status.missing : [];
+  const service = status.service || 'off';
+  const enabled = status.enabled !== false;   // the user's Remote button service switch
+  let statusClass, statusTitle, statusDetail;
+  if (!enabled) {
+    statusClass = 'disabled';
+    statusTitle = t('REMOTE_DISABLED_TITLE');
+    statusDetail = t('REMOTE_DISABLED_DETAIL');
+  } else if (service === 'on') {
+    statusClass = 'on';
+    statusTitle = t('REMOTE_STATUS_ON');
+    statusDetail = t('REMOTE_STATUS_ON_DETAIL');
+  } else if (service === 'starting') {
+    statusClass = 'starting';
+    statusTitle = t('REMOTE_STATUS_STARTING');
+    statusDetail = t('REMOTE_STATUS_STARTING_DETAIL');
+  } else {
+    statusClass = 'off';
+    statusTitle = t('REMOTE_STATUS_OFF');
+    statusDetail = t('REMOTE_STATUS_OFF_DETAIL');
+  }
+  const actions = [];
+  if (enabled && service !== 'on') {
+    actions.push(`<button class="btn grey" id="remote-accessibility">${ICON.settings}<span>${esc(t('REMOTE_OPEN_SETTINGS'))}</span></button>`);
+    actions.push(`<button class="btn grey" id="remote-refresh"><span>${esc(t('REMOTE_CHECK_AGAIN'))}</span></button>`);
+    if (!status.restrictedAllowed) actions.push(`<p class="muted small">${esc(t('REMOTE_RESTRICTED_HINT'))}</p>`);
+  }
+  if (enabled && missing.length) actions.push(`<p class="remote-warning">${esc(t('REMOTE_MISSING_MANY'))}</p>`);
+  const rows = (status.buttons || []).map((b) => {
+    const value = b.value || 'default';
+    const app = apps.find((a) => a.pkg === value);
+    const known = value === 'default' || value === 'none' || !!app;
+    const appOptions = apps.map((a) => `<option value="${esc(a.pkg)}"${a.pkg === value ? ' selected' : ''}>${esc(a.label)}</option>`).join('');
+    const missingOption = known ? '' : `<option value="${esc(value)}" selected>${esc(t('REMOTE_MISSING_APP', { pkg: value }))}</option>`;
+    const hint = value === 'default' ? t('REMOTE_DEFAULT_DESC') : value === 'none' ? t('REMOTE_NONE_DESC')
+      : (missing.includes(b.id) || !app) ? t('REMOTE_MISSING_DESC') : t('REMOTE_OPEN_DESC', { app: app.label });
+    const title = t(REMOTE_BUTTON_KEYS[b.id] || b.id);
+    return `<label class="r setting-select remote-key-row">
+      <span class="grow"><b>${esc(title)}</b><small>${esc(hint)}</small></span>
+      <select data-remote="${esc(b.id)}" aria-label="${esc(title)}">
+        <option value="default"${value === 'default' ? ' selected' : ''}>${esc(t('REMOTE_DEFAULT'))}</option>
+        <option value="none"${value === 'none' ? ' selected' : ''}>${esc(t('REMOTE_NOTHING'))}</option>
+        <optgroup label="${esc(t('REMOTE_APPS'))}">${appOptions}${missingOption}</optgroup>
+      </select></label>`;
+  }).join('');
+  box.innerHTML = `<section class="settings-section"><h2 class="section-title">${esc(t('REMOTE_STATUS_SECTION'))}</h2>
+      <div class="set">
+        <button class="r setting-action" id="remote-service-toggle" aria-pressed="${enabled}">
+          <span class="grow"><b>${esc(t('REMOTE_SERVICE_TOGGLE'))}</b><small>${esc(t('REMOTE_SERVICE_TOGGLE_DESC'))}</small></span>
+          <span class="switch ${enabled ? 'on' : ''}"></span>
+        </button>
+        <div class="r remote-status ${esc(statusClass)}" role="status"><span class="remote-dot" aria-hidden="true"></span><span class="grow"><b>${esc(statusTitle)}</b><small>${esc(statusDetail)}</small></span></div>
+      </div>
+      ${actions.length ? `<div class="remote-status-actions">${actions.join('')}</div>` : ''}</section>
+    <section class="settings-section"><h2 class="section-title">${esc(t('REMOTE_SECTION'))}</h2><p class="muted small">${esc(t('REMOTE_SECTION_DESC'))}</p><div class="set" id="remote-rows">${rows}</div></section>`;
+  const toggle = $('#remote-service-toggle');
+  if (toggle) toggle.onclick = async () => {
+    toggle.disabled = true;
+    const want = !enabled;
+    try {
+      const saved = await api('/api/remote/service', { enabled: want, token: APPS_TOKEN });
+      await drawRemoteButtons('remote-service-toggle');
+      // Turning it back on after disableSelf() needs Android Accessibility; open it straight away if still off.
+      if (want && saved && saved.service === 'off') {
+        try { await api('/api/apps/accessibility', {}); } catch (e) { toast(e.message); }
+      }
+    } catch (e) {
+      toast(e.message);
+      await drawRemoteButtons('remote-service-toggle');
+    }
+  };
+  const accessibility = $('#remote-accessibility');
+  if (accessibility) accessibility.onclick = async () => { try { await api('/api/apps/accessibility', {}); } catch (e) { toast(e.message); } };
+  const refresh = $('#remote-refresh');
+  if (refresh) refresh.onclick = () => drawRemoteButtons('remote-refresh');
+  box.querySelectorAll('select[data-remote]').forEach((select) => {
+    select.onchange = async () => {
+      const next = {};
+      box.querySelectorAll('select[data-remote]').forEach((el) => { next[el.dataset.remote] = el.value; });
+      select.disabled = true;
+      try {
+        const saved = await api('/api/config', { remoteKeys: next });
+        if (LIB && LIB.settings) LIB.settings.remoteKeys = saved.remoteKeys;
+        toast(t('TOAST_SAVED'));
+      } catch (e) {
+        toast(e.message);
+      }
+      await drawRemoteButtons(select.dataset.remote);
+    };
+  });
+  if (focusKey) {
+    const target = focusKey === 'remote-service-toggle' ? $('#remote-service-toggle')
+      : focusKey === 'remote-refresh' ? $('#remote-refresh')
+      : box.querySelector(`select[data-remote="${focusKey}"]`);
+    target?.focus({ preventScroll: true }); target?.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+route(/^\/remote-buttons$/, async () => {
+  window.titleSource = 'remote';
+  await loadLibrary();
+  if (location.hash !== '#/remote-buttons') return;
+  $('#app').innerHTML = `${pageHeader(t('REMOTE_TITLE'), { back: '#/settings' })}<div class="page settings-page"><div class="settings-grid"><div id="remote-page"><p class="muted">${esc(t('LOADING'))}</p></div></div></div>`;
+  await drawRemoteButtons();
+});
+
 // ---------------------------------------------------------------- Settings
 route(/^\/settings$/, async () => {
   await loadLibrary();
@@ -2433,6 +2556,7 @@ function drawSettings() {
       sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
       sw('navSounds', 'Navigation sounds', 'Soft tone when moving between items, with a different rising chime when opening one.', true),
       sw('launchOnBoot', 'Open AtlasMedia Player at startup', 'Try to open the app after Android finishes starting.', false),
+      link('#/remote-buttons', t('REMOTE_TITLE'), t('REMOTE_GENERAL_DESC')),
       link('#/categories', 'Categories', 'Reality, Speed and your own categories for Discover and the Library.'),
       ...(APP ? [`<button class="r setting-action" id="screen-pin"><span class="grow"><b>${window.Android.isScreenPinned() ? 'Unpin AtlasMedia Player' : 'Pin AtlasMedia Player to the screen'}</b><small>Android asks before pinning the app.</small></span>${ICON.chev}</button>`] : []),
       link('#/config-master', 'Config Master', 'Share settings with other AtlasMedia Players on your local network.'),
@@ -3151,7 +3275,7 @@ route(/^\/(sources|setup)$/, async (view) => {
 
 // Android back button + app resume hooks
 window.appBack = () => { if (navigation.close()) return true; if (!$('#sheet').hidden) { closeSheet(); return true; } const h = location.hash; if (!h || h === '#/home') return false; if (h.startsWith('#/title/')) backFromDetails(); else history.back(); return true; };
-window.appResume = () => { if (/^#\/(downloads|settings|sources)$|^#\/title\//.test(location.hash)) render(); };
+window.appResume = () => { if (/^#\/(downloads|settings|sources|remote-buttons)$|^#\/title\//.test(location.hash)) render(); };
 
 // ---------------------------------------------------------------- boot
 if (APP) document.body.classList.add('app');
@@ -3704,3 +3828,11 @@ route(/^\/local\/edit(?:\/([0-9a-f]{10}))?$/, async (id) => {
   }
   draw();
 });
+
+// 6.15: the floating glass header deepens its edge and shadow once content scrolls beneath it.
+(() => {
+  const update = () => document.body.classList.toggle('scrolled', (window.scrollY || document.documentElement.scrollTop || 0) > 6);
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('hashchange', () => requestAnimationFrame(update));
+  update();
+})();
