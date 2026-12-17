@@ -329,6 +329,12 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 else if (!was) RemoteKeys.startupCheck(ctx)
                 return json(RemoteKeys.statusJson(ctx, MyApps.unlocked(b.str("token"))))
             }
+            "/api/remote/repair" -> {
+                // On-device ADB repair of the restricted-settings app-op and WRITE_SECURE_SETTINGS grant
+                // (needed when a sideload update resets ACCESS_RESTRICTED_SETTINGS to deny).
+                AdbSelfRepair.start(ctx)
+                return json(RemoteKeys.statusJson(ctx, MyApps.unlocked(b.str("token"))))
+            }
             "/api/apps/unlock" -> return json(JSONObject().put("token", MyApps.unlock(b.optString("pin"))))
             "/api/apps/lock" -> { MyApps.lock(b.str("token")); return json(JSONObject().put("ok", true)) }
             "/api/apps/pin" -> {

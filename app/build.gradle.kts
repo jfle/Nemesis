@@ -44,7 +44,11 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { buildConfig = true }
-    packaging { jniLibs { pickFirsts += "**/libc++_shared.so" } }
+    packaging {
+        jniLibs { pickFirsts += "**/libc++_shared.so" }
+        // BouncyCastle (Kadb cert) and jspecify ship duplicate OSGi manifests; they are not needed on Android.
+        resources { excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" }
+    }
 }
 dependencies {
     implementation(project(":nemesis-core"))
@@ -64,6 +68,7 @@ dependencies {
     implementation("eu.agno3.jcifs:jcifs-ng:2.1.10")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.flyfishxu:kadb:1.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

@@ -43,6 +43,7 @@ object RemoteKeys {
     private const val DEBOUNCE_MS = 500L
     private const val LAUNCH_DELAY_MS = 120L
     private const val ACTION_ACCESS_RESTRICTED_SETTINGS = "android:access_restricted_settings"
+    private const val HOME_LAUNCHER_KEY = "__home_launcher"
 
     private val byKey = BUTTONS.associateBy { it.keyCode }
     private val lastLaunch = HashMap<String, Long>()
@@ -86,6 +87,22 @@ object RemoteKeys {
      */
     fun handleKeyEvent(e: KeyEvent): Boolean {
         if (!Core.cfg.remoteKeysEnabled) return false
+        // When AtlasMedia is selected as the Home app, make the Home button open our home page even on Google TV
+        // builds where the stock launcher still outranks third-party HOME entries in intent resolution.
+        if (e.keyCode == KeyEvent.KEYCODE_HOME && HomeScreen.isSelected(Core.app)) {
+            if (e.action == KeyEvent.ACTION_UP) {
+                val now = SystemClock.uptimeMillis()
+                val due = synchronized(lastLaunch) {
+                    val last = lastLaunch[HOME_LAUNCHER_KEY] ?: 0L
+                    if (now - last <= DEBOUNCE_MS) false else {
+                        lastLaunch[HOME_LAUNCHER_KEY] = now
+                        true
+                    }
+                }
+                if (due) handler.postDelayed({ HomeScreen.launch(Core.app) }, LAUNCH_DELAY_MS)
+            }
+            return true
+        }
         val button = byKey[e.keyCode] ?: return false
         val target = Core.cfg.remoteKeys[button.id] ?: return false
         if (e.action == KeyEvent.ACTION_UP) {
@@ -317,6 +334,7 @@ object RemoteKeys {
                 .put("value", Core.cfg.remoteKeys[button.id] ?: DEFAULT))
         }
         return out.put("canRestore", canRestoreAccessibility(ctx))
+            .put("repair", AdbSelfRepair.status(ctx))
             .put("buttons", buttons).put("apps", MyApps.installed(ctx, unlocked, includeSelf = true))
     }
 

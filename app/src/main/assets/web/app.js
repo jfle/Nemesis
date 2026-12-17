@@ -2412,6 +2412,17 @@ async function drawAppsSettings(focusKey) {
 
 // ---------------------------------------------------------------- 6.14 Remap Xiaomi Remote Buttons
 const REMOTE_BUTTON_KEYS = { netflix: 'REMOTE_BUTTON_NETFLIX', prime: 'REMOTE_BUTTON_PRIME', youtube: 'REMOTE_BUTTON_YOUTUBE', apps: 'REMOTE_BUTTON_APPS', back: 'REMOTE_BUTTON_BACK', home: 'REMOTE_BUTTON_HOME' };
+let remoteRepairTimer = null;
+function scheduleRemoteRepairRefresh() {
+  clearTimeout(remoteRepairTimer);
+  remoteRepairTimer = setTimeout(async () => {
+    if (location.hash !== '#/remote-buttons' || !$('#remote-page')) return;
+    let st = null;
+    try { st = await api(`/api/remote/status${appsQuery()}`); } catch (e) {}
+    if (st && st.repair && st.repair.running) { await drawRemoteButtons('remote-adb-repair'); return; }
+    await drawRemoteButtons('remote-adb-repair');
+  }, 1000);
+}
 
 /** Settings › Remap Xiaomi Remote Buttons: map each Xiaomi remote app button to an installed app, Do nothing or Default. */
 async function drawRemoteButtons(focusKey) {
@@ -2430,6 +2441,8 @@ async function drawRemoteButtons(focusKey) {
   const missing = Array.isArray(status.missing) ? status.missing : [];
   const service = status.service || 'off';
   const enabled = status.enabled !== false;   // the user's Remote button service switch
+  const repair = status.repair || null;
+  const repairRunning = !!(repair && repair.running);
   let statusClass, statusTitle, statusDetail;
   if (!enabled) {
     statusClass = 'disabled';
@@ -2449,6 +2462,10 @@ async function drawRemoteButtons(focusKey) {
     statusDetail = t('REMOTE_STATUS_OFF_DETAIL');
   }
   const actions = [];
+  if (enabled) {
+    actions.push(`<button class="btn grey" id="remote-adb-repair"${repairRunning ? ' disabled' : ''}>${ICON.settings}<span>${esc(t(repairRunning ? 'REMOTE_ADB_REPAIR_RUNNING' : 'REMOTE_ADB_REPAIR'))}</span></button>`);
+    if (repair && repair.message) actions.push(`<p class="${repair.ok === false && !repairRunning ? 'remote-warning' : 'muted small'}">${esc(repair.message)}</p>`);
+  }
   if (enabled && service !== 'on') {
     actions.push(`<button class="btn grey" id="remote-accessibility">${ICON.settings}<span>${esc(t('REMOTE_OPEN_SETTINGS'))}</span></button>`);
     actions.push(`<button class="btn grey" id="remote-refresh"><span>${esc(t('REMOTE_CHECK_AGAIN'))}</span></button>`);
@@ -2502,6 +2519,18 @@ async function drawRemoteButtons(focusKey) {
       await drawRemoteButtons('remote-service-toggle');
     }
   };
+  const repairBtn = $('#remote-adb-repair');
+  if (repairBtn) repairBtn.onclick = async () => {
+    repairBtn.disabled = true;
+    try {
+      await api('/api/remote/repair', { token: APPS_TOKEN });
+      await drawRemoteButtons('remote-adb-repair');
+    } catch (e) {
+      toast(e.message);
+      await drawRemoteButtons('remote-adb-repair');
+    }
+  };
+  if (repairRunning) scheduleRemoteRepairRefresh();
   const accessibility = $('#remote-accessibility');
   if (accessibility) accessibility.onclick = async () => { try { await api('/api/apps/accessibility', {}); } catch (e) { toast(e.message); } };
   const refresh = $('#remote-refresh');
@@ -2523,6 +2552,7 @@ async function drawRemoteButtons(focusKey) {
   });
   if (focusKey) {
     const target = focusKey === 'remote-service-toggle' ? $('#remote-service-toggle')
+      : focusKey === 'remote-adb-repair' ? $('#remote-adb-repair')
       : focusKey === 'remote-refresh' ? $('#remote-refresh')
       : box.querySelector(`select[data-remote="${focusKey}"]`);
     target?.focus({ preventScroll: true }); target?.scrollIntoView({ block: 'nearest' });

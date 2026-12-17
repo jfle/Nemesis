@@ -201,9 +201,10 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                // When AtlasMedia is the home app, Back navigates inside the app and never exits it at the top level.
+                val asHome = Core.cfg.homeBackStays && HomeScreen.isSelected(this@MainActivity)
                 web.evaluateJavascript("(window.appBack && window.appBack()) ? 'handled' : 'exit'") { r ->
-                    // When AtlasMedia is the home screen, Back at the root stays on the home page instead of exiting the launcher (optional).
-                    if (r?.contains("exit") == true && !(Core.cfg.homeBackStays && HomeScreen.isDefault(this@MainActivity))) {
+                    if (r?.contains("exit") == true && !asHome) {
                         isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true
                     }
                 }
