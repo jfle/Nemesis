@@ -109,13 +109,23 @@ internal fun showSubtitleSyncOptions(context: Context, automatic: () -> Unit, ma
 
 private fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density).toInt()
 
-/** Translucent glass panel with a bright hairline used by the players' overlays and menus. */
-private fun glassPanelDrawable(context: Context, cornerDp: Int = 24, soft: Boolean = false): GradientDrawable {
-    val colors = if (soft) intArrayOf(0xE6292B52.toInt(), 0xE6191B36.toInt(), 0xE60C0D1A.toInt())
-    else intArrayOf(0xC620223E.toInt(), 0xBC14162C.toInt(), 0xB60B0C18.toInt())
+/** Translucent glass panel with a bright hairline used by the players' overlays and menus. Follows the Settings glass tint and transparency. */
+internal fun glassPanelDrawable(context: Context, cornerDp: Int = 24, soft: Boolean = false): GradientDrawable {
+    val hex = runCatching { Core.cfg.glassColor }.getOrNull() ?: "#232646"
+    val raw = runCatching { Color.parseColor(hex) }.getOrDefault(0xFF232646.toInt())
+    val r = Color.red(raw); val g = Color.green(raw); val b = Color.blue(raw)
+    val transparency = runCatching { Core.cfg.glassTransparency }.getOrDefault(38).coerceIn(0, 70)
+    val base = (1f - transparency / 100f).coerceIn(.40f, 1f)
+    fun blend(v: Int, target: Int, f: Float) = (v + (target - v) * f).toInt().coerceIn(0, 255)
+    fun tint(dark: Float): Int = Color.rgb(blend(r, 0, dark), blend(g, 0, dark), blend(b, 0, dark))
+    fun tinted(alpha: Float, color: Int) = Color.argb((alpha.coerceIn(0f, 1f) * 255).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+    val colors = if (soft)
+        intArrayOf(tinted(base + .14f, tint(0f)), tinted(base + .08f, tint(.10f)), tinted(base + .02f, tint(.32f)))
+    else
+        intArrayOf(tinted(base * .95f, tint(0f)), tinted(base * .92f, tint(.10f)), tinted(base * .88f, tint(.32f)))
     return GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
         cornerRadius = dp(context, cornerDp).toFloat()
-        setStroke(dp(context, 1).coerceAtLeast(1), if (soft) 0x44FFFFFF else 0x38FFFFFF)
+        setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(if (soft) 0x44 else 0x38, 255, 255, 255))
     }
 }
 

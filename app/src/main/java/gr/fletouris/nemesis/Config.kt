@@ -32,6 +32,8 @@ class Config(private val ctx: Context) {
     // 4.0 — settings
     @Volatile var uiLanguage = deviceUiLanguage()   // interface language: "en" or "el"
     @Volatile var uiZoom = 100               // interface zoom, percent
+    @Volatile var glassTransparency = 38     // 6.16: liquid glass transparency, percent (0 solid .. 70 very clear)
+    @Volatile var glassColor = "#232646"     // 6.16: liquid glass tint, #RRGGBB
     @Volatile var showTitles = false         // show title under catalog items
     @Volatile var blurUnwatched = false      // blur unwatched episodes image
     @Volatile var navSounds = true           // soft move/enter tones while navigating the interface
@@ -141,6 +143,8 @@ class Config(private val ctx: Context) {
         updateToken = j.str("updateToken")
         uiLanguage = j.optString("uiLanguage", deviceUiLanguage()).takeIf { it in UI_LANGUAGES } ?: deviceUiLanguage()
         uiZoom = j.optInt("uiZoom", 100).takeIf { it in UI_ZOOMS } ?: 100
+        glassTransparency = j.optInt("glassTransparency", 38).coerceIn(0, 70)
+        glassColor = j.optString("glassColor", "#232646").takeIf { GLASS_COLOR.matches(it) }?.uppercase() ?: "#232646"
         showTitles = j.optBoolean("showTitles", false)
         blurUnwatched = j.optBoolean("blurUnwatched", false)
         navSounds = j.optBoolean("navSounds", true)
@@ -218,7 +222,7 @@ class Config(private val ctx: Context) {
         put("progressiveSeek", progressiveSeek)
         put("playerFallback", playerFallback); put("matchFrameRate", matchFrameRate); put("passthrough", passthrough); put("tunneling", tunneling)
         put("progressSync", progressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired);
-        put("uiLanguage", uiLanguage); put("uiZoom", uiZoom); put("showTitles", showTitles); put("blurUnwatched", blurUnwatched); put("navSounds", navSounds)
+        put("uiLanguage", uiLanguage); put("uiZoom", uiZoom); put("glassTransparency", glassTransparency); put("glassColor", glassColor); put("showTitles", showTitles); put("blurUnwatched", blurUnwatched); put("navSounds", navSounds)
         put("autoplayNext", autoplayNext); put("nextPopup", nextPopup); put("prepareBeforePlay", prepareBeforePlay)
         put("subSize", subSize); put("subColor", subColor); put("subBackground", subBackground); put("subOutline", subOutline); put("updateToken", updateToken ?: JSONObject.NULL)
         put("introSkip", introSkip)
@@ -344,6 +348,13 @@ class Config(private val ctx: Context) {
         if (p.has("introSkip") && p.optString("introSkip") in setOf("auto", "button", "off")) introSkip = p.optString("introSkip")
         if (p.has("uiLanguage") && p.optString("uiLanguage") in UI_LANGUAGES) uiLanguage = p.optString("uiLanguage")
         if (p.has("uiZoom") && p.optInt("uiZoom") in UI_ZOOMS) uiZoom = p.optInt("uiZoom")
+        if (p.has("glassTransparency")) glassTransparency = p.optInt("glassTransparency", glassTransparency).coerceIn(0, 70)
+        if (p.has("glassColor")) {
+            val color = p.optString("glassColor").trim()
+            if (color.isEmpty()) glassColor = "#232646"
+            else if (GLASS_COLOR.matches(color)) glassColor = color.uppercase()
+            else throw ApiError(400, "Choose a glass color like #232646.")
+        }
         if (p.has("showTitles")) showTitles = p.optBoolean("showTitles", showTitles)
         if (p.has("blurUnwatched")) blurUnwatched = p.optBoolean("blurUnwatched", blurUnwatched)
         if (p.has("navSounds")) navSounds = p.optBoolean("navSounds", navSounds)
@@ -403,8 +414,9 @@ class Config(private val ctx: Context) {
     }
 
     companion object {
-        private val DEVICE_SETTINGS = setOf("screenSaver", "homeAssistantDevice", "downloadDir", "translationLanguages", "remoteKeys", "remoteKeysEnabled")
+        private val DEVICE_SETTINGS = setOf("screenSaver", "homeAssistantDevice", "downloadDir", "translationLanguages", "remoteKeys", "remoteKeysEnabled", "glassTransparency", "glassColor")
         private val REGION = Regex("[A-Z]{2}")
+        private val GLASS_COLOR = Regex("^#[0-9A-Fa-f]{6}$")
         private val LANGUAGE = Regex("[a-z]{2}-[A-Z]{2}")
         val UI_LANGUAGES = setOf("en", "el")
         val UI_ZOOMS = setOf(60, 70, 80, 90, 100, 115, 130)

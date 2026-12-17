@@ -2,6 +2,14 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.16.0
+
+- **Checklist no longer reports subtitles that never appear.** Built-in image subtitles (PGS, VobSub, DVB) and forced, signs, songs or commentary tracks are no longer chosen as the automatic full subtitle. The checklist waits until the chosen built-in track is actually selected; if it is not, it falls back to online or translated subtitles instead of starting the video empty.
+- **Liquid glass settings and more transparent menus.** Settings › General now has **Liquid glass transparency** and **Liquid glass color** (presets plus a custom colour picker). The tint and transparency apply to the floating header, the left overlay menu, action sheets, dialogs, toast, tabs, cards, My Apps tiles and native player chrome/menus. Menus and the left overlay are noticeably more transparent by default with live frosted blur on TV.
+- **Checklist matches the glass interface.** The preparation checklist uses the same frosted glass panel, glass status circles and accent spinner as the rest of the app.
+- **Xiaomi remote buttons are easier to find.** They now have their own **Xiaomi remote** tab in Settings, next to General (the Settings › General link and `#/remote-buttons` page still work). All six buttons and the service switch are right there.
+- **TV navigation moves to the next row's left icon.** On pages that are not split into side-by-side columns, Down and Up now land on the leftmost control of the next or previous row, including new rows in the Library grid; title-page panels keep column navigation only when they really sit side by side.
+
 ## 6.15.0
 
 - **A new glass interface.** Translucent frosted glass across every overlay and menu: a floating glass header, frosted navigation drawer and menu pill, glass action sheets and dialogs, glass menu rows with icon tiles, glass toast, tabs, chips, inputs, cards and My Apps tiles. Native player controls now float on rounded glass bars, subtitle menus are translucent glass with background blur, and all player dialogs share a glass theme. TV boxes keep live blur on overlays and menus while large content cards stay light on the GPU.

@@ -65,6 +65,10 @@ const I18N = {
     SETTINGS_NAV_OFFLINE: 'Downloads', SETTINGS_NAV_INTEGRATIONS: 'Integrations', SETTINGS_ABOUT: 'About',
     SETTINGS_GROUP_LANGUAGE_DISPLAY: 'Language and display', SETTINGS_INTERFACE_LANGUAGE: 'Interface Language',
     SETTINGS_UI_ZOOM: 'Interface zoom', SETTINGS_UI_ZOOM_DESC: 'Makes text and posters larger or smaller on this device.',
+    GLASS_TRANSPARENCY: 'Liquid glass transparency', GLASS_TRANSPARENCY_DESC: 'Higher is more see-through. Live blur keeps text readable on overlays and menus.',
+    GLASS_COLOR: 'Liquid glass color', GLASS_COLOR_DESC: 'Tints the translucent glass behind overlays, menus and cards.',
+    GLASS_COLOR_CUSTOM: 'Custom', GLASS_VIOLET: 'Violet', GLASS_INDIGO: 'Indigo', GLASS_OCEAN: 'Ocean', GLASS_EMERALD: 'Emerald', GLASS_AMBER: 'Amber', GLASS_ROSE: 'Rose', GLASS_GRAPHITE: 'Graphite',
+    SETTINGS_NAV_REMOTE: 'Xiaomi remote',
     SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS: 'Show title under catalog items',
     SETTINGS_BLUR_UNWATCHED_IMAGE: 'Blur unwatched episodes image', SETTINGS_BLUR_DESC: 'Avoids spoilers in episode thumbnails.',
     SETTINGS_ACCOUNT: 'Account', SETTINGS_ACCOUNT_SOURCES: 'AtlasMedia Server & stream source',
@@ -167,6 +171,10 @@ const I18N = {
     SETTINGS_NAV_OFFLINE: 'Λήψεις', SETTINGS_NAV_INTEGRATIONS: 'Ενσωματώσεις', SETTINGS_ABOUT: 'Πληροφορίες',
     SETTINGS_GROUP_LANGUAGE_DISPLAY: 'Γλώσσα και εμφάνιση', SETTINGS_INTERFACE_LANGUAGE: 'Γλώσσα εφαρμογής',
     SETTINGS_UI_ZOOM: 'Ζουμ διεπαφής', SETTINGS_UI_ZOOM_DESC: 'Μεγαλώνει ή μικραίνει κείμενα και αφίσες σε αυτή τη συσκευή.',
+    GLASS_TRANSPARENCY: 'Διαφάνεια υγρού γυαλιού', GLASS_TRANSPARENCY_DESC: 'Μεγαλύτερη τιμή = πιο διαφανές. Η θόλωση κρατά το κείμενο ευανάγνωστο σε επικαλύψεις και μενού.',
+    GLASS_COLOR: 'Χρώμα υγρού γυαλιού', GLASS_COLOR_DESC: 'Χρωματίζει το ημιδιαφανές γυαλί πίσω από επικαλύψεις, μενού και κάρτες.',
+    GLASS_COLOR_CUSTOM: 'Προσαρμοσμένο', GLASS_VIOLET: 'Βιολετί', GLASS_INDIGO: 'Λουλακί', GLASS_OCEAN: 'Ωκεανό', GLASS_EMERALD: 'Σμαραγδί', GLASS_AMBER: 'Κεχριμπάρι', GLASS_ROSE: 'Ροζ', GLASS_GRAPHITE: 'Γραφίτης',
+    SETTINGS_NAV_REMOTE: 'Τηλεχειριστήριο',
     SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS: 'Εμφάνιση τίτλου κάτω από τα στοιχεία καταλόγου',
     SETTINGS_BLUR_UNWATCHED_IMAGE: 'Θόλωμα εικόνας μη παρακολουθημένων επεισοδίων', SETTINGS_BLUR_DESC: 'Αποφεύγει τα spoilers στις μικρογραφίες επεισοδίων.',
     SETTINGS_ACCOUNT: 'Λογαριασμός', SETTINGS_ACCOUNT_SOURCES: 'AtlasMedia Server και πηγή streams',
@@ -225,6 +233,7 @@ function applyInterface(settings) {
   }
   document.documentElement.lang = UI_LANG;
   if (settings?.uiZoom) document.body.style.zoom = `${settings.uiZoom}%`;
+  try { window.applyGlass?.({ glassColor: settings?.glassColor, glassTransparency: settings?.glassTransparency }); } catch { /* interface still loading */ }
   document.body.classList.toggle('show-titles', !!settings?.showTitles);
   document.body.classList.toggle('blur-unwatched', !!settings?.blurUnwatched);
   try { window.Android?.setNavSounds?.(settings?.navSounds !== false); } catch { /* plain browser */ }

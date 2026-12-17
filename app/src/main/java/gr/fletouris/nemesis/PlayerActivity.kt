@@ -113,6 +113,8 @@ class PlayerActivity : AppCompatActivity() {
     private var prep: PrepScreen? = null
     private var prepReadyAt = 0L
     private var prepSettledAt = 0L
+    private var builtInCheck: Runnable? = null
+    private var pendingBuiltInTarget: String? = null
     private var addonTrack: Subtitles.OnlineTrack? = null
     private val prepTick = object : Runnable {
         override fun run() { checkPrep(); if (prep != null) handler.postDelayed(this, 300) }
@@ -509,26 +511,51 @@ class PlayerActivity : AppCompatActivity() {
                         checkedSubtitles = true
                         if (subChoice == "builtin") {
                             val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-                            val embedded = Core.cfg.subtitleLangs.firstNotNullOfOrNull { language ->
-                                textGroups.firstNotNullOfOrNull { group ->
-                                    (0 until group.length).firstOrNull { index ->
-                                        val format = group.getTrackFormat(index)
-                                        group.isTrackSupported(index) && AudioLanguages.code(format.language) == language &&
-                                            format.selectionFlags and C.SELECTION_FLAG_FORCED == 0
-                                    }?.let { language to TrackSelectionOverride(group.mediaTrackGroup, it) }
+                            val target = Core.ai.targetLang()
+                            fun pick(languages: List<String>): Pair<String, TrackSelectionOverride>? =
+                                languages.firstNotNullOfOrNull { language ->
+                                    textGroups.firstNotNullOfOrNull { group ->
+                                        (0 until group.length).firstOrNull { index ->
+                                            usableBuiltInTrack(group, index) &&
+                                                AudioLanguages.code(group.getTrackFormat(index).language) == language
+                                        }?.let { language to TrackSelectionOverride(group.mediaTrackGroup, it) }
+                                    }
                                 }
-                            }
-                            val selection = pl.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, embedded == null)
+                            val builtInLanguages = textGroups.flatMap { g -> (0 until g.length).filter { usableBuiltInTrack(g, it) }
+                                .map { AudioLanguages.code(g.getTrackFormat(it).language) } }.distinct()
+                            val targetPick = pick(listOf(target))
+                            val sourcePick = if (targetPick == null) pick(Core.cfg.subtitleSources.filter { it != target }) else null
+                            val embedded = targetPick ?: sourcePick
+                            val selection = pl.trackSelectionParameters.buildUpon()
+                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, embedded == null)
                             embedded?.let { selection.setOverrideForType(it.second) }
                             if (online != null || embedded != null) pl.trackSelectionParameters = selection.build()
-                            val builtInLanguages = textGroups.flatMap { g -> (0 until g.length).filter { g.isTrackSupported(it) }
-                                .map { AudioLanguages.code(g.getTrackFormat(it).language) } }.distinct()
-                            embeddedSubtitle = embedded?.first
-                            if (embedded?.first == Core.ai.targetLang()) {
-                                prep?.done("subs", tr("Built into the video", "Ενσωματωμένοι στο βίντεο"))
-                                prep?.done("timing", tr("Built into the video, no check needed", "Ενσωματωμένοι, δεν χρειάζεται έλεγχος"))
+                            embeddedSubtitle = sourcePick?.first
+                            if (targetPick != null) {
+                                pendingBuiltInTarget = target
+                                prep?.running("subs", tr("Built into the video", "Ενσωματωμένοι στο βίντεο") + " · " + subtitleLanguage(target))
+                                val check = Runnable {
+                                    builtInCheck = null
+                                    if (pendingBuiltInTarget != target) return@Runnable
+                                    pendingBuiltInTarget = null
+                                    if (builtInTargetSelected(target)) {
+                                        prep?.done("subs", tr("Built into the video", "Ενσωματωμένοι στο βίντεο") + " · " + subtitleLanguage(target))
+                                        prep?.done("timing", tr("Built into the video, no check needed", "Ενσωματωμένοι, δεν χρειάζεται έλεγχος"))
+                                    } else {
+                                        // The track was listed but never became the active subtitle (for example image
+                                        // subtitles): let the online/translation fallback take over instead of starting empty.
+                                        embeddedSubtitle = null
+                                        pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
+                                            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                        onlineSubtitles?.selectPreferred({ pl.duration }, null, builtInLanguages, ::selectAddonSubtitle)
+                                    }
+                                }
+                                builtInCheck = check
+                                handler.postDelayed(check, 400)
+                            } else {
+                                onlineSubtitles?.selectPreferred({ pl.duration }, embedded?.first, builtInLanguages, ::selectAddonSubtitle)
                             }
-                            onlineSubtitles?.selectPreferred({ pl.duration }, embedded?.first, builtInLanguages, ::selectAddonSubtitle)
                         }
                     }
                     if (prep?.state("subs") == PrepScreen.State.WAITING || prep?.state("subs") == PrepScreen.State.RUNNING && !checkedSubtitles) {
@@ -760,6 +787,7 @@ class PlayerActivity : AppCompatActivity() {
 
     /** [update]: the same add-on subtitle grew (an AI translation filling in) — keep its timing and any running check. */
     private fun applyChoice(choice: String?, update: Boolean = false) {
+        builtInCheck?.let(handler::removeCallbacks); builtInCheck = null; pendingBuiltInTarget = null
         if (choice != "addon") onlineSubtitles?.cancelAutomatic()
         if (choice == null || choice == "off" || choice == "builtin") {
             listening?.let { handler.removeCallbacks(it) }
@@ -842,8 +870,31 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun savePref() { if (streamKey != null || subChoice == "addon") return; val cur = id; val c = subChoice; val o = subOffset; Thread { runCatching { Core.progress.setSubPref(cur, c, o) } }.start() }
 
+    private val imageSubtitleMimes = setOf("application/pgs", "application/vobsub", "application/dvbsubs", "application/x-rawcc")
+    private val excludedBuiltInLabel = Regex("(?i)(^|[^a-z])(forced|signs?|songs?|commentary)([^a-z]|$)")
+
+    /** A built-in subtitle track this player can actually draw as readable text (not image subtitles, signs or forced tracks). */
+    private fun usableBuiltInTrack(group: androidx.media3.common.Tracks.Group, index: Int): Boolean {
+        if (!group.isTrackSupported(index)) return false
+        val format = group.getTrackFormat(index)
+        if (format.selectionFlags and C.SELECTION_FLAG_FORCED != 0) return false
+        val mime = format.sampleMimeType ?: return false
+        if (!androidx.media3.common.MimeTypes.isText(mime) || mime in imageSubtitleMimes) return false
+        return !excludedBuiltInLabel.containsMatchIn(format.label.orEmpty())
+    }
+
+    private fun builtInTargetSelected(target: String): Boolean {
+        val p = player ?: return false
+        return p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.any { group ->
+            (0 until group.length).any { index ->
+                group.isTrackSelected(index) && usableBuiltInTrack(group, index) &&
+                    AudioLanguages.code(group.getTrackFormat(index).language) == target
+            }
+        }
+    }
+
     private fun builtinTextTracks() = player?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_TEXT }
-        .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
+        .flatMap { group -> (0 until group.length).filter { usableBuiltInTrack(group, it) }.map { group to it } }
 
     private fun chooseBuiltinSubtitle() {
         val current = player ?: return
@@ -1119,6 +1170,7 @@ class PlayerActivity : AppCompatActivity() {
     /** Starts the video: when everything is settled, or at once from "Play now". */
     private fun finishPrep() {
         val screen = prep ?: return
+        builtInCheck?.let(handler::removeCallbacks); builtInCheck = null; pendingBuiltInTarget = null
         val p = player
         screen.settleRest()
         Core.diagnostics.sync("media3", "prepared", screen.summary() + mapOf("shownMs" to screen.shownFor))
@@ -1159,7 +1211,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun release() {
-        handler.removeCallbacks(prepTick); prep?.dismiss(); prep = null
+        handler.removeCallbacks(prepTick); builtInCheck?.let(handler::removeCallbacks); builtInCheck = null; pendingBuiltInTarget = null; prep?.dismiss(); prep = null
         noPictureWatch?.let(handler::removeCallbacks); noPictureWatch = null
         onlinePlayback.close()
         handler.removeCallbacks(ticker)

@@ -20,10 +20,50 @@ async function api(path, body) {
 
 // 6.0: light or dark theme (a device preference, kept in this browser) and ambient light from the artwork on screen.
 const THEME_KEY = 'nemesis-theme';
+// 6.16: liquid glass material: tint and transparency come from Settings and drive every glass overlay, menu and card.
+const GLASS_COLOR_DEFAULT = '#232646';
+const GLASS_TRANSPARENCY_DEFAULT = 38;
+let GLASS_STATE = { color: GLASS_COLOR_DEFAULT, transparency: GLASS_TRANSPARENCY_DEFAULT };
+function applyGlass(settings) {
+  const s = settings || {};
+  if (s.glassColor !== undefined) GLASS_STATE.color = /^#[0-9a-f]{6}$/i.test(String(s.glassColor)) ? String(s.glassColor) : GLASS_COLOR_DEFAULT;
+  if (s.glassTransparency !== undefined) {
+    const n = Number(s.glassTransparency);
+    GLASS_STATE.transparency = Number.isFinite(n) ? Math.max(0, Math.min(70, n)) : GLASS_TRANSPARENCY_DEFAULT;
+  }
+  if (!document.body) return;
+  const light = document.documentElement.dataset.theme === 'light';
+  const tv = document.body.classList.contains('tv');
+  const hex = GLASS_STATE.color.replace('#', '');
+  const r0 = parseInt(hex.slice(0, 2), 16), g0 = parseInt(hex.slice(2, 4), 16), b0 = parseInt(hex.slice(4, 6), 16);
+  const mix = (a, b, f) => Math.round(a + (b - a) * f);
+  const tint = light ? [mix(r0, 255, .86), mix(g0, 255, .86), mix(b0, 255, .86)] : [r0, g0, b0];
+  const shade = (f, white = 0) => tint.map((c) => mix(mix(c, 0, f), 255, white));
+  const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+  let a = 1 - GLASS_STATE.transparency / 100;
+  if (light) a = Math.min(1, a + .12);
+  if (tv) a = Math.min(1, a + .02);
+  const set = (k, v) => document.body.style.setProperty(k, v);
+  set('--glass-menu-top', rgba(tint, a - .05));
+  set('--glass-menu-mid', rgba(tint, a));
+  set('--glass-menu-bottom', rgba(shade(light ? .06 : .45), a + .06));
+  set('--glass-bar-top', rgba(tint, a - .09));
+  set('--glass-bar-bottom', rgba(shade(light ? .05 : .42), a - .01));
+  const cardTint = [mix(tint[0], 255, light ? .55 : .22), mix(tint[1], 255, light ? .55 : .22), mix(tint[2], 255, light ? .55 : .22)];
+  const cardA = Math.max(.025, Math.min(.16, (1 - GLASS_STATE.transparency / 100) * (light ? .72 : .072)));
+  set('--glass-card', rgba(cardTint, cardA));
+  set('--glass-card-low', rgba(cardTint, cardA * .5));
+  set('--glass-hover', rgba(cardTint, Math.min(.3, cardA * 1.8)));
+  set('--glass', rgba(cardTint, cardA));
+  set('--glass-2', rgba(cardTint, Math.min(.3, cardA * 1.8)));
+  set('--glass-3', rgba(cardTint, Math.min(.45, cardA * 2.9)));
+}
+window.applyGlass = applyGlass;
 function applyTheme(choice = localStorage.getItem(THEME_KEY) || 'dark') {
   const light = choice === 'light' || (choice === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f3f4f8' : '#07070b');
+  applyGlass();
 }
 applyTheme();
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => applyTheme());
@@ -2358,7 +2398,7 @@ async function drawRemoteButtons(focusKey) {
     if ($('#remote-refresh')) $('#remote-refresh').onclick = () => drawRemoteButtons('remote-refresh');
     return;
   }
-  if (!box.isConnected || location.hash !== '#/remote-buttons') return;
+  if (!box.isConnected) return;
   const apps = status.apps || [];
   const missing = Array.isArray(status.missing) ? status.missing : [];
   const service = status.service || 'off';
@@ -2536,7 +2576,7 @@ function drawSettings() {
   const link = (href, title, desc) => `<a class="r" href="${href}"><span class="grow"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span>${ICON.chev}</a>`;
   const group = (title, rows) => `<section class="settings-section"><h2 class="section-title">${title}</h2><div class="set">${rows.join('')}</div></section>`;
   const secs = (n) => n === 1 ? t('SECOND') : t('SECONDS', { n });
-  const tabs = [['general', 'SETTINGS_NAV_GENERAL'], ['player', 'SETTINGS_NAV_PLAYER'], ['subtitles', 'SETTINGS_SECTION_SUBTITLES'], ['streaming', 'SETTINGS_NAV_STREAMING'], ['rules', 'RULES_NAV'], ['downloads', 'SETTINGS_NAV_OFFLINE'], ['integrations', 'SETTINGS_NAV_INTEGRATIONS'], ['apps', 'SETTINGS_NAV_APPS'], ['about', 'SETTINGS_ABOUT']];
+  const tabs = [['general', 'SETTINGS_NAV_GENERAL'], ['remote', 'SETTINGS_NAV_REMOTE'], ['player', 'SETTINGS_NAV_PLAYER'], ['subtitles', 'SETTINGS_SECTION_SUBTITLES'], ['streaming', 'SETTINGS_NAV_STREAMING'], ['rules', 'RULES_NAV'], ['downloads', 'SETTINGS_NAV_OFFLINE'], ['integrations', 'SETTINGS_NAV_INTEGRATIONS'], ['apps', 'SETTINGS_NAV_APPS'], ['about', 'SETTINGS_ABOUT']];
   const subPreview = () => {
     const bg = { none: 'transparent', semi: 'rgba(0,0,0,.6)', solid: '#000' }[s.subBackground || 'semi'];
     const edge = { none: 'none', shadow: '2px 2px 3px #000', outline: '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000' }[s.subOutline || 'shadow'];
@@ -2552,6 +2592,8 @@ function drawSettings() {
       sel('uiLanguage', t('SETTINGS_INTERFACE_LANGUAGE'), '', Object.entries(UI_LANGUAGE_NAMES), s.uiLanguage || 'en'),
       sel('uiZoom', t('SETTINGS_UI_ZOOM'), t('SETTINGS_UI_ZOOM_DESC'), [[60, '60%'], [70, '70%'], [80, '80%'], [90, '90%'], [100, '100%'], [115, '115%'], [130, '130%']], s.uiZoom || 100, true),
       `<div class="r"><span class="grow"><b>Theme</b><small>Dark suits a TV in a dim room. Applies to this device.</small></span><span class="theme-picker" role="group" aria-label="Theme">${[['dark', 'Dark'], ['light', 'Light'], ['system', 'System']].map(([k, label]) => `<button data-theme-choice="${k}" aria-pressed="${(localStorage.getItem(THEME_KEY) || 'dark') === k}">${label}</button>`).join('')}</span></div>`,
+      `<div class="r glass-setting"><span class="grow"><b>${esc(t('GLASS_TRANSPARENCY'))}</b><small>${esc(t('GLASS_TRANSPARENCY_DESC'))}</small></span><span class="glass-range"><input id="glass-transparency" type="range" min="0" max="70" step="5" value="${s.glassTransparency ?? GLASS_TRANSPARENCY_DEFAULT}" aria-label="${esc(t('GLASS_TRANSPARENCY'))}"><output id="glass-transparency-value">${s.glassTransparency ?? GLASS_TRANSPARENCY_DEFAULT}%</output></span></div>`,
+      `<div class="r glass-setting glass-color-row"><span class="grow"><b>${esc(t('GLASS_COLOR'))}</b><small>${esc(t('GLASS_COLOR_DESC'))}</small></span><span class="glass-colors" role="group" aria-label="${esc(t('GLASS_COLOR'))}">${[['#232646', 'GLASS_VIOLET'], ['#151d3b', 'GLASS_INDIGO'], ['#0c2d3e', 'GLASS_OCEAN'], ['#0e2f28', 'GLASS_EMERALD'], ['#32250f', 'GLASS_AMBER'], ['#331a2c', 'GLASS_ROSE'], ['#1c1e26', 'GLASS_GRAPHITE']].map(([hex, name]) => `<button class="glass-swatch" data-glass-color="${hex}" aria-label="${esc(t(name))}" title="${esc(t(name))}" aria-pressed="${(s.glassColor || GLASS_COLOR_DEFAULT).toUpperCase() === hex}"><i style="--glass-swatch:${hex}"></i></button>`).join('')}<label class="glass-custom" title="${esc(t('GLASS_COLOR_CUSTOM'))}"><input id="glass-color" type="color" value="${esc((s.glassColor || GLASS_COLOR_DEFAULT).toLowerCase())}" aria-label="${esc(t('GLASS_COLOR_CUSTOM'))}"><span>${esc(t('GLASS_COLOR_CUSTOM'))}</span></label></span></div>`,
       sw('showTitles', t('SETTINGS_SHOW_TITLE_UNDER_CATALOG_ITEMS'), '', false),
       sw('blurUnwatched', t('SETTINGS_BLUR_UNWATCHED_IMAGE'), t('SETTINGS_BLUR_DESC'), false),
       sw('navSounds', 'Navigation sounds', 'Soft tone when moving between items, with a different rising chime when opening one.', true),
@@ -2653,6 +2695,7 @@ function drawSettings() {
       s.homeAssistantUrl && s.hasHomeAssistantToken ? `<button class="r setting-action" id="ha-test"><span class="grow"><b>Send a test event</b></span>${ICON.chev}</button>` : '',
     ]),
   ].join('');
+  else if (settingsTab === 'remote') body = `<div id="remote-page" class="remote-settings-page"><p class="muted">${esc(t('LOADING'))}</p></div>`;
   else if (settingsTab === 'apps') body = `<div id="apps-settings" class="apps-settings"><p class="muted">${esc(t('LOADING'))}</p></div>`;
   else body = [
     group(t('SETTINGS_ABOUT'), [
@@ -2670,6 +2713,7 @@ function drawSettings() {
       `<button class="settings-tab${k === settingsTab ? ' on' : ''}" data-settings-tab="${k}" aria-current="${k === settingsTab ? 'page' : 'false'}">${t(label)}</button>`).join('')}</nav>
     <div class="settings-grid">${body}</div></div>`;
   restore();
+  if (settingsTab === 'remote') drawRemoteButtons();
   if (settingsTab === 'apps') {
     drawAppsSettings();
     if (focusAppsTab) { focusAppsTab = false; $('[data-settings-tab="apps"]')?.focus({ preventScroll: true }); }
@@ -2683,6 +2727,37 @@ function drawSettings() {
     localStorage.setItem(THEME_KEY, b.dataset.themeChoice); applyTheme();
     document.querySelectorAll('[data-theme-choice]').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
   });
+  const glassRange = $('#glass-transparency');
+  if (glassRange) {
+    const output = $('#glass-transparency-value');
+    const paintGlassRange = () => { const v = Number(glassRange.value); if (output) output.textContent = `${v}%`; applyGlass({ glassTransparency: v }); };
+    glassRange.oninput = paintGlassRange;
+    glassRange.onchange = async () => {
+      const value = Number(glassRange.value); paintGlassRange();
+      try { Object.assign(s, await api('/api/config', { glassTransparency: value })); toast(t('TOAST_SAVED')); }
+      catch (e) { toast(e.message); applyGlass({ glassTransparency: s.glassTransparency ?? GLASS_TRANSPARENCY_DEFAULT }); if (output) output.textContent = `${s.glassTransparency ?? GLASS_TRANSPARENCY_DEFAULT}%`; glassRange.value = s.glassTransparency ?? GLASS_TRANSPARENCY_DEFAULT; }
+    };
+  }
+  const glassColorInput = $('#glass-color');
+  const saveGlassColor = async (hex, focusTarget) => {
+    const color = String(hex || '').toLowerCase();
+    applyGlass({ glassColor: color });
+    if (glassColorInput) glassColorInput.value = color;
+    document.querySelectorAll('[data-glass-color]').forEach((o) => o.setAttribute('aria-pressed', String((o.dataset.glassColor || '').toUpperCase() === color.toUpperCase())));
+    try {
+      Object.assign(s, await api('/api/config', { glassColor: color }));
+      focusTarget?.focus?.({ preventScroll: true });
+      toast(t('TOAST_SAVED'));
+    } catch (e) {
+      toast(e.message);
+      applyGlass({ glassColor: s.glassColor || GLASS_COLOR_DEFAULT });
+    }
+  };
+  document.querySelectorAll('[data-glass-color]').forEach((b) => b.onclick = () => saveGlassColor(b.dataset.glassColor, b));
+  if (glassColorInput) {
+    glassColorInput.oninput = () => applyGlass({ glassColor: glassColorInput.value });
+    glassColorInput.onchange = () => saveGlassColor(glassColorInput.value, glassColorInput);
+  }
   $('#saver-preview')?.addEventListener('click', () => window.screenSaverPreview?.());
   $('#screen-pin')?.addEventListener('click', () => window.Android.setScreenPinned(!window.Android.isScreenPinned()));
   bindAudioLanguage(s);
@@ -3283,7 +3358,7 @@ if (!APP && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.
 // Apply the interface language and zoom from Settings before the first page is drawn.
 loadLibrary().catch(() => {}).finally(render);
 
-if (APP && window.Android.isTelevision?.()) document.body.classList.add('tv');
+if (APP && window.Android.isTelevision?.()) { document.body.classList.add('tv'); applyGlass(); }
 
 // ---------------------------------------------------------------- In-app updates
 function updateSheet(u) {

@@ -72,7 +72,45 @@ const navigation = (() => {
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  function moveVertically(current, list, key) {
+  // Visible box of a control; items scrolled out of a horizontal strip do not count as the next row's first item.
+  function navBox(el) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const strip = el.closest('.scroller,.chips');
+    if (!strip) return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height };
+    const bounds = strip.getBoundingClientRect();
+    const left = Math.max(rect.left, bounds.left), right = Math.min(rect.right, bounds.right);
+    if (right - left < 4) return null;
+    return { left, right, top: rect.top, bottom: rect.bottom, width: right - left, height: rect.height };
+  }
+
+  // On a page that is not split into side-by-side columns, Down/Up lands on the leftmost control of the next row.
+  function moveToAdjacentRow(current, list, key) {
+    const from = navBox(current) || current.getBoundingClientRect();
+    const down = key === 'ArrowDown';
+    const rows = [];
+    for (const el of list) {
+      if (el === current || el.contains(current) || current.contains(el)) continue;
+      const rect = navBox(el);
+      if (!rect) continue;
+      const gap = down ? rect.top - from.bottom : from.top - rect.bottom;
+      if (gap < -4) continue;
+      rows.push({ el, rect, gap: Math.max(0, gap) });
+    }
+    if (!rows.length) return null;
+    rows.sort((a, b) => a.gap - b.gap);
+    const nearest = rows[0];
+    // Members of the nearest row share its vertical band; ignore controls that belong to a later row.
+    const first = nearest.rect;
+    const row = rows.filter(({ rect, gap }) => gap <= nearest.gap + 18 &&
+      ((Math.min(rect.bottom, first.bottom) - Math.max(rect.top, first.top) > Math.min(rect.height, first.height) / 2) ||
+       Math.abs(rect.top - first.top) <= 8));
+    row.sort((a, b) => a.rect.left - b.rect.left || a.rect.top - b.rect.top || a.rect.height - b.rect.height);
+    return (row[0] || nearest).el;
+  }
+
+  function moveVertically(current, list, key, keepColumn = false) {
+    if (!keepColumn) return moveToAdjacentRow(current, list, key);
     const from = current.getBoundingClientRect();
     if (verticalFocus !== current) column = (from.left + from.right) / 2;
     const down = key === 'ArrowDown';
@@ -91,8 +129,7 @@ const navigation = (() => {
     const first = candidates.reduce((nearest, item) => !nearest || item.gap < nearest.gap ? item : nearest, null);
     if (!first) return null;
 
-    // Choose the next row by height before considering horizontal alignment.
-    // Preserve the starting column through short rows so a later row can restore it.
+    // Inside a side-by-side panel keep its column position between rows.
     let best = first, bestDistance = Infinity, bestCenter = Infinity;
     for (const item of candidates) {
       const overlap = Math.min(first.rect.bottom, item.rect.bottom) - Math.max(first.rect.top, item.rect.top);
@@ -113,17 +150,24 @@ const navigation = (() => {
     const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
     return Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left) <= 0;
   }
-  function moveInColumn(current, list, key) {
-    const col = current.closest(COLUMN);
-    if (!col) {
-      // Outside the panels, skip any panel that sits beside the current position's column line.
-      return moveVertically(current, list, key);
+  // Title panels only act as columns when they actually sit side by side; stacked on a narrow screen they are ordinary rows.
+  function columnOf(el) {
+    const col = el.closest(COLUMN);
+    if (!col) return null;
+    if (col.matches('.mleft,.mright')) {
+      const other = document.querySelector(col.classList.contains('mleft') ? '.mright' : '.mleft');
+      if (!other || besides(other, col)) return null;
     }
-    const inside = moveVertically(current, list.filter(el => col.contains(el)), key);
+    return col;
+  }
+  function moveInColumn(current, list, key) {
+    const col = columnOf(current);
+    if (!col) return moveVertically(current, list, key);
+    const inside = moveVertically(current, list.filter(el => col.contains(el)), key, true);
     if (inside) return inside;
     const outside = list.filter(el => {
       if (col.contains(el)) return false;
-      const other = el.closest(COLUMN);
+      const other = columnOf(el);
       return !other || other.contains(col) || !besides(other, col);
     });
     const next = moveVertically(current, outside, key);
@@ -267,16 +311,22 @@ const navigation = (() => {
     if (sheet.hidden && current.matches('#libbody [data-lib]')) {
       const grid = current.parentElement;
       const cells = grid.children;
-      const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+      const columns = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length);
       const i = Array.prototype.indexOf.call(cells, current);
-      const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[key];
-      const next = cells[i + offset];
-      if (key === 'ArrowLeft' && i % columns === 0) { open(); return; }
-      if (key === 'ArrowRight' && (i + 1) % columns === 0) return;
-      if (next) { verticalFocus = null; focus(next); return; }
-      if (key === 'ArrowDown' && i + columns >= cells.length) {
-        if (Math.floor(i / columns) < Math.floor((cells.length - 1) / columns)) focus(grid.lastElementChild);
+      const rowIndex = Math.floor(i / columns);
+      if (key === 'ArrowDown') {
+        const nextRow = cells[(rowIndex + 1) * columns];
+        if (nextRow) { verticalFocus = null; focus(nextRow); }
         return;
+      }
+      if (key === 'ArrowUp') {
+        if (rowIndex > 0) { verticalFocus = null; focus(cells[(rowIndex - 1) * columns]); return; }
+      } else if (key === 'ArrowLeft') {
+        if (i % columns === 0) { open(); return; }
+        verticalFocus = null; focus(cells[i - 1]); return;
+      } else if (key === 'ArrowRight') {
+        if (i === cells.length - 1 || (i + 1) % columns === 0) return;
+        verticalFocus = null; focus(cells[i + 1]); return;
       }
     }
     const list = controls(sheet.hidden ? app : sheet);
