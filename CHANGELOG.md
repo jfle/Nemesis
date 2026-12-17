@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.19.0
+
+- **Wi-Fi access point lock (optional, device only).** Settings → General now has a **Wi-Fi access point lock** section: enter the Wi-Fi network name (SSID), the access point BSSID (for example a mesh node such as `F4:2D:06:7F:E1:28`) and the Wi-Fi password, then switch **Lock Wi-Fi to one access point** on or off. While on, AtlasMedia Player adds an Android `WifiNetworkSuggestion` pinned to that BSSID, so the TV only associates with the chosen access point for that network and stops roaming to other nodes.
+- Android always prefers a saved network over an app suggestion, so for the lock to take effect the saved copy of that network must be forgotten in Android Wi-Fi settings (the section has a one-tap **Open Android Wi-Fi settings** button) and the AtlasMedia Player network suggestion must be approved once on the TV. The section shows live status (locked BSSID/RSSI, waiting for approval, saved-network conflict, or error). Turning the lock off removes the suggestion; re-add the network in Wi-Fi settings to connect normally again. Suggested networks use a private (random) Wi-Fi MAC address.
+- Implementation: new `WifiPinner.kt` with a startup/60 s watchdog, `GET/POST /api/wifi/lock` and `POST /api/wifi/lock/settings`, Keystore-sealed password in device-only `Config` (`wifiLockEnabled`, `wifiLockSsid`, `wifiLockBssid`, `wifiLockPassword`, excluded from Config Master and `/api/config`), `ACCESS_WIFI_STATE`/`CHANGE_WIFI_STATE` permissions, en/el Settings text. `compileDebugKotlin`, `testDebugUnitTest`, `node --check` pass; on-device verification pending.
+
 ## 6.18.0
 
 - **The new home-screen features can now be changed later in Settings.** All four switches start on, so existing 6.17.0 behaviour is unchanged, and are stored on this device only.

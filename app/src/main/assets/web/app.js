@@ -2619,6 +2619,7 @@ function drawSettings() {
       sw('homeReturnHome', t('HOME_RETURN_HOME'), t('HOME_RETURN_HOME_DESC'), true),
       sw('homeBackStays', t('HOME_BACK_STAYS'), t('HOME_BACK_STAYS_DESC'), true),
     ]),
+    `<section class="settings-section" id="wifi-lock-section"><h2 class="section-title">${esc(t('WIFI_LOCK_SECTION'))}</h2><div class="set" id="wifi-lock-set"><div class="r"><span class="grow muted">${esc(t('LOADING'))}</span></div></div></section>`,
     `<section class="settings-section" id="remote-setup"><h2 class="section-title">${APP ? 'Set up from phone or computer' : 'Phone & computer setup'}</h2><div class="set"><div class="r"><span class="grow"><small>Loading…</small></span></div></div></section>`,
     group(t('SETTINGS_GROUP_LANGUAGE_DISPLAY'), [
       sel('uiLanguage', t('SETTINGS_INTERFACE_LANGUAGE'), '', Object.entries(UI_LANGUAGE_NAMES), s.uiLanguage || 'en'),
@@ -2759,7 +2760,7 @@ function drawSettings() {
   document.querySelectorAll('[data-settings-tab]').forEach((b) => {
     b.onclick = () => { settingsTab = b.dataset.settingsTab; drawSettings(); $(`[data-settings-tab="${settingsTab}"]`)?.focus(); };
   });
-  if (settingsTab === 'general') { drawRemoteSetup(); drawHomeStatus(); }
+  if (settingsTab === 'general') { drawRemoteSetup(); drawHomeStatus(); drawWifiLock(); }
   if (settingsTab === 'rules') drawStreamRules();
   document.querySelectorAll('[data-theme-choice]').forEach((b) => b.onclick = () => {
     localStorage.setItem(THEME_KEY, b.dataset.themeChoice); applyTheme();
@@ -2945,6 +2946,51 @@ async function drawHomeStatus(focus = false) {
     } catch (e) { toast(e.message); }
   };
   if (focus) action.focus({ preventScroll: true });
+}
+
+/** Settings → General → Wi-Fi access point lock: pins the TV to one access point with a network suggestion. */
+async function drawWifiLock(focusId) {
+  const box = $('#wifi-lock-set');
+  if (!box) return;
+  let st;
+  try { st = await api('/api/wifi/lock'); } catch (e) {
+    if (box.isConnected) box.innerHTML = `<div class="r"><span class="grow muted">${esc(t('WIFI_LOCK_UNAVAILABLE'))}</span></div>`;
+    return;
+  }
+  if (!box.isConnected) return;
+  const ssid = st.ssid || '';
+  const bssid = st.bssid || '';
+  let status;
+  if (st.state === 'locked') status = t('WIFI_LOCK_STATE_LOCKED', { ssid, bssid, rssi: st.rssi != null ? `${st.rssi} dBm` : '' });
+  else if (st.state === 'other_ap') status = t('WIFI_LOCK_STATE_OTHER_AP', { ssid, bssid: st.connectedBssid || '?', want: bssid });
+  else if (st.state === 'error' && st.error) status = st.error;
+  else status = t({ off: 'WIFI_LOCK_STATE_OFF', incomplete: 'WIFI_LOCK_STATE_INCOMPLETE', pending_approval: 'WIFI_LOCK_STATE_PENDING', rejected: 'WIFI_LOCK_STATE_REJECTED', missing: 'WIFI_LOCK_STATE_MISSING', not_connected: 'WIFI_LOCK_STATE_NOT_CONNECTED', waiting: 'WIFI_LOCK_STATE_WAITING' }[st.state] || 'WIFI_LOCK_STATE_OFF');
+  box.innerHTML = `
+    <button class="r setting-action" id="wifi-lock-toggle" aria-pressed="${!!st.enabled}"><span class="grow"><b>${esc(t('WIFI_LOCK_TOGGLE'))}</b><small>${esc(status)}</small></span><span class="switch ${st.enabled ? 'on' : ''}" aria-hidden="true"></span></button>
+    <label class="r setting-select"><span class="grow"><b>${esc(t('WIFI_LOCK_SSID'))}</b><small>${esc(t('WIFI_LOCK_SSID_DESC'))}</small></span><input id="wifi-lock-ssid" type="text" autocomplete="off" value="${esc(ssid)}" placeholder="Fletouris5G" aria-label="${esc(t('WIFI_LOCK_SSID'))}"></label>
+    <label class="r setting-select"><span class="grow"><b>${esc(t('WIFI_LOCK_BSSID'))}</b><small>${esc(t('WIFI_LOCK_BSSID_DESC'))}</small></span><input id="wifi-lock-bssid" type="text" autocomplete="off" value="${esc(bssid)}" placeholder="F4:2D:06:7F:E1:28" aria-label="${esc(t('WIFI_LOCK_BSSID'))}"></label>
+    <label class="r setting-select"><span class="grow"><b>${esc(t('WIFI_LOCK_PASSWORD'))}</b><small>${esc(t('WIFI_LOCK_PASSWORD_DESC'))}</small></span><input id="wifi-lock-password" type="password" autocomplete="off" placeholder="${st.hasPassword ? esc(t('WIFI_LOCK_PASSWORD_SAVED')) : ''}" aria-label="${esc(t('WIFI_LOCK_PASSWORD'))}"></label>
+    <button class="r setting-action" id="wifi-lock-settings"><span class="grow"><b>${esc(t('WIFI_LOCK_OPEN_SETTINGS'))}</b><small>${esc(t('WIFI_LOCK_OPEN_SETTINGS_DESC'))}</small></span>${ICON.chev}</button>
+    <div class="r setting-note"><span class="grow"><small>${esc(t('WIFI_LOCK_HELP'))}</small></span></div>`;
+  const save = async (body, id) => {
+    try {
+      const next = await api('/api/wifi/lock', body);
+      await drawWifiLock(id);
+      toast(t('TOAST_SAVED'));
+      if (next.state === 'error' && next.error) toast(next.error);
+    } catch (e) { toast(e.message); await drawWifiLock(id); }
+  };
+  const toggle = $('#wifi-lock-toggle', box);
+  if (toggle) toggle.onclick = () => save({ enabled: !st.enabled }, 'wifi-lock-toggle');
+  for (const [id, key] of [['#wifi-lock-ssid', 'ssid'], ['#wifi-lock-bssid', 'bssid']]) {
+    const input = $(id, box);
+    if (input) input.onchange = () => save({ [key]: input.value }, id.slice(1));
+  }
+  const pw = $('#wifi-lock-password', box);
+  if (pw) pw.onchange = () => { if (pw.value) save({ password: pw.value }, 'wifi-lock-password'); };
+  const settings = $('#wifi-lock-settings', box);
+  if (settings) settings.onclick = async () => { try { await api('/api/wifi/lock/settings', {}); } catch (e) { toast(e.message); } };
+  if (focusId) requestAnimationFrame(() => $('#' + focusId, box)?.focus({ preventScroll: true }));
 }
 
 route(/^\/config-master$/, async () => {

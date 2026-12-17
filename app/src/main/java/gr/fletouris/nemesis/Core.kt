@@ -148,5 +148,7 @@ class NemesisApp : Application() {
         ActivityReporter.install(this)
         // 6.14: make sure the accessibility service and mapped remote-button targets are ready, and warn if not.
         RemoteKeys.startupCheck(this)
+        // 6.19: restore the optional Wi-Fi access point lock suggestion after a restart or update.
+        runCatching { WifiPinner.audit(this) }
     }
 }

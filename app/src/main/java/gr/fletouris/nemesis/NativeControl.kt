@@ -43,6 +43,7 @@ internal object NativeControl {
     fun start() {
         tasks.scheduleWithFixedDelay({
             runCatching { diagnose(); Core.history.schedule(); Updater.maintain() }
+            runCatching { WifiPinner.audit(Core.app) }
         }, 5, 60, TimeUnit.SECONDS)
         logWorker.scheduleWithFixedDelay({
             runCatching { Core.nemesis.uploadPlayerLogs() }

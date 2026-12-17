@@ -38,6 +38,13 @@ class Config(private val ctx: Context) {
     @Volatile var myAppsShowAll = true       // 6.18: show every installed launchable app on My Apps
     @Volatile var homeReturnHome = true      // 6.18: Home button returns to the Home page
     @Volatile var homeBackStays = true       // 6.18: Back at the root stays when AtlasMedia is the home screen
+    @Volatile var wifiLockEnabled = false    // 6.19: optional Wi-Fi access point lock (BSSID pin, device only)
+    @Volatile var wifiLockSsid = ""; private set
+    @Volatile var wifiLockBssid = ""; private set
+    @Volatile private var wifiLockPassword = ""   // kept sealed in config.json, never shared
+    val wifiLockConfigured: Boolean get() = wifiLockSsid.isNotEmpty() && wifiLockBssid.isNotEmpty() && wifiLockPassword.isNotEmpty()
+    val hasWifiLockPassword: Boolean get() = wifiLockPassword.isNotEmpty()
+    fun wifiLockPassphrase(): String = wifiLockPassword
     @Volatile var showTitles = false         // show title under catalog items
     @Volatile var blurUnwatched = false      // blur unwatched episodes image
     @Volatile var navSounds = true           // soft move/enter tones while navigating the interface
@@ -153,6 +160,10 @@ class Config(private val ctx: Context) {
         myAppsShowAll = j.optBoolean("myAppsShowAll", true)
         homeReturnHome = j.optBoolean("homeReturnHome", true)
         homeBackStays = j.optBoolean("homeBackStays", true)
+        wifiLockEnabled = j.optBoolean("wifiLockEnabled", false)
+        wifiLockSsid = j.optString("wifiLockSsid", "").takeIf { it.toByteArray(Charsets.UTF_8).size <= 32 } ?: ""
+        wifiLockBssid = j.optString("wifiLockBssid", "").uppercase().takeIf { WIFI_BSSID.matches(it) } ?: ""
+        wifiLockPassword = Vault.open(j.optString("wifiLockPassword", ""))
         showTitles = j.optBoolean("showTitles", false)
         blurUnwatched = j.optBoolean("blurUnwatched", false)
         navSounds = j.optBoolean("navSounds", true)
@@ -232,6 +243,7 @@ class Config(private val ctx: Context) {
         put("progressSync", progressSync); put("autoUpdate", autoUpdate); put("mpvRetired", mpvRetired);
         put("uiLanguage", uiLanguage); put("uiZoom", uiZoom); put("glassTransparency", glassTransparency); put("glassColor", glassColor); put("showTitles", showTitles); put("blurUnwatched", blurUnwatched); put("navSounds", navSounds)
         put("myAppsShowRecent", myAppsShowRecent); put("myAppsShowAll", myAppsShowAll); put("homeReturnHome", homeReturnHome); put("homeBackStays", homeBackStays)
+        put("wifiLockEnabled", wifiLockEnabled); put("wifiLockSsid", wifiLockSsid); put("wifiLockBssid", wifiLockBssid); put("wifiLockPassword", Vault.seal(wifiLockPassword))
         put("autoplayNext", autoplayNext); put("nextPopup", nextPopup); put("prepareBeforePlay", prepareBeforePlay)
         put("subSize", subSize); put("subColor", subColor); put("subBackground", subBackground); put("subOutline", subOutline); put("updateToken", updateToken ?: JSONObject.NULL)
         put("introSkip", introSkip)
@@ -265,7 +277,7 @@ class Config(private val ctx: Context) {
         put("serverSource", serverSource != null)
         put("nativeControl", NativeControl.connected)
         put("screenSaver", screenSaverOn); put("isTelevision", isTelevision)
-        remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey")
+        remove("updateToken"); remove("homeAssistantToken"); remove("tmdbKey"); remove("wifiLockPassword")
         remove("myApps"); remove("myAppsHidden"); remove("appsPinSalt"); remove("appsPinHash")   // only through /api/apps
         put("hasAppsPin", appsPinHash != null)
         put("hasUpdateToken", updateToken != null); put("hasHomeAssistantToken", homeAssistantToken != null)
@@ -314,6 +326,37 @@ class Config(private val ctx: Context) {
         if (next.size > MyApps.MAX) throw ApiError(400, "Add up to ${MyApps.MAX} apps.")
         if (nextHidden.isNotEmpty() && appsPinHash == null) throw ApiError(400, "Set a PIN before hiding apps.")
         myApps = next; myAppsHidden = nextHidden
+        save()
+    }
+
+    /** 6.19: Wi-Fi access point lock settings. Device only; the passphrase is stored sealed. */
+    @Synchronized fun setWifiLock(enabled: Boolean?, ssid: String?, bssid: String?, password: String?) {
+        var nextSsid = wifiLockSsid
+        var nextBssid = wifiLockBssid
+        var nextPassword = wifiLockPassword
+        var nextEnabled = if (enabled != null) enabled else wifiLockEnabled
+        if (ssid != null) {
+            val s = ssid.trim()
+            if (s.toByteArray(Charsets.UTF_8).size > 32) throw ApiError(400, "The Wi-Fi name can be at most 32 characters.")
+            nextSsid = s
+        }
+        if (bssid != null) {
+            val raw = bssid.trim()
+            if (raw.isEmpty()) nextBssid = ""
+            else {
+                val b = raw.replace('-', ':').uppercase()
+                if (!WIFI_BSSID.matches(b)) throw ApiError(400, "Enter the access point BSSID like F4:2D:06:7F:E1:28.")
+                nextBssid = b
+            }
+        }
+        if (password != null && password.isNotEmpty()) {
+            if (password.length !in 8..63 || password.any { it.code !in 32..126 }) throw ApiError(400, "The Wi-Fi password must be 8 to 63 characters.")
+            nextPassword = password
+        }
+        if (nextEnabled && (nextSsid.isEmpty() || nextBssid.isEmpty() || nextPassword.isEmpty())) {
+            throw ApiError(400, "Enter the Wi-Fi name, access point BSSID and password before turning on the lock.")
+        }
+        wifiLockSsid = nextSsid; wifiLockBssid = nextBssid; wifiLockPassword = nextPassword; wifiLockEnabled = nextEnabled
         save()
     }
 
@@ -427,7 +470,8 @@ class Config(private val ctx: Context) {
     }
 
     companion object {
-        private val DEVICE_SETTINGS = setOf("screenSaver", "homeAssistantDevice", "downloadDir", "translationLanguages", "remoteKeys", "remoteKeysEnabled", "glassTransparency", "glassColor", "myAppsShowRecent", "myAppsShowAll", "homeReturnHome", "homeBackStays")
+        private val DEVICE_SETTINGS = setOf("screenSaver", "homeAssistantDevice", "downloadDir", "translationLanguages", "remoteKeys", "remoteKeysEnabled", "glassTransparency", "glassColor", "myAppsShowRecent", "myAppsShowAll", "homeReturnHome", "homeBackStays", "wifiLockEnabled", "wifiLockSsid", "wifiLockBssid", "wifiLockPassword")
+        private val WIFI_BSSID = Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
         private val REGION = Regex("[A-Z]{2}")
         private val GLASS_COLOR = Regex("^#[0-9A-Fa-f]{6}$")
         private val LANGUAGE = Regex("[a-z]{2}-[A-Z]{2}")

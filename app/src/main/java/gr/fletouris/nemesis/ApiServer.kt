@@ -188,6 +188,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 }
                 p == "/api/apps/installed" -> return json(JSONObject().put("apps", MyApps.installed(ctx, MyApps.unlocked(s.parameters["token"]?.firstOrNull()))))
                 p == "/api/home/status" -> return json(HomeScreen.status(ctx))
+                p == "/api/wifi/lock" -> return json(WifiPinner.status(ctx))
                 p == "/api/remote/status" -> return json(RemoteKeys.statusJson(ctx, MyApps.unlocked(s.parameters["token"]?.firstOrNull())))
                 p == "/api/search" -> return json(JSONObject().put("results", Core.browse.search(s.parameters["q"]?.firstOrNull() ?: "")))
                 p == "/api/local" -> return json(LocalMedia.state())
@@ -292,6 +293,20 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
             }
             "/api/home/request" -> {
                 if (!HomeScreen.request(ctx)) throw ApiError(400, "Open Settings > Apps > Home app to choose AtlasMedia Player.")
+                return json(JSONObject().put("ok", true))
+            }
+            "/api/wifi/lock" -> {
+                Core.cfg.setWifiLock(
+                    if (b.has("enabled")) b.optBoolean("enabled") else null,
+                    if (b.has("ssid")) b.optString("ssid") else null,
+                    if (b.has("bssid")) b.optString("bssid") else null,
+                    if (b.has("password")) b.optString("password") else null,
+                )
+                WifiPinner.sync(ctx)
+                return json(WifiPinner.status(ctx))
+            }
+            "/api/wifi/lock/settings" -> {
+                WifiPinner.openSettings(ctx)
                 return json(JSONObject().put("ok", true))
             }
             "/api/apps/restart" -> { DeviceControls.restart(ctx); return json(JSONObject().put("ok", true)) }
