@@ -2,6 +2,10 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.21.2
+
+- **Config Master now applies shared settings on every automatic follower sync, not only when pressing “Download latest server settings”.** While the follower also keeps its own device-backup sync, each pull now fetches and applies the master's shared snapshot (skipped when unchanged). This makes replicated Xiaomi mappings, glass transparency/colour, screen saver, Home Assistant device name, Home button/Back behaviour and My Apps visibility switches update automatically.
+
 ## 6.21.1
 
 - **Config Master now also replicates Xiaomi remote mappings, glass transparency/colour, screen saver settings, Home Assistant device name, Home button/Back behaviour and My Apps page visibility switches.** These were previously device-only and are now included in the shared settings snapshot; followers apply them immediately on the next sync (`window.settingsChanged` refreshes the open Settings/Remote page and interface/glass styling) and remote-service changes re-audit or disable the accessibility service. Follower TVs still need the one-time accessibility permission (`RemoteWatcher` enabled / `ACCESS_RESTRICTED_SETTINGS` allowed) before remote mappings work. Download folder, Wi-Fi access point lock and static language metadata remain device-only.

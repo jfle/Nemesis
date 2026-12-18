@@ -218,10 +218,13 @@ internal object ConfigReplication {
                 }.getOrNull()
                 val v2 = server != null
                 val status = if (v2) {
-                    SettingsBackups.synchronize(requireNotNull(server), restore) { data ->
+                    val backupStatus = SettingsBackups.synchronize(requireNotNull(server), restore) { data ->
                         val path = "/backup/${SettingsBackups.id}"
                         JSONObject(request(host, path, key, SettingsBackups.MAX_MESSAGE, data).toString(Charsets.UTF_8))
                     }
+                    // Every sync also applies the master's shared settings (the backup only covers this device's own archive).
+                    val raw = runCatching { request(host, "/config", key, MAX_REPLY) }.getOrNull()
+                    if (raw != null) { applySharedSettings(raw); "Settings synchronized" } else backupStatus
                 } else {
                     if (host != manual || restore || settings.getBoolean("deviceBackups", false)) continue
                     val raw = runCatching { request(host, "/config", key, MAX_REPLY) }.getOrNull() ?: continue
