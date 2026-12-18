@@ -76,7 +76,7 @@ class IntroController(
         val modes = listOf("auto", "button", "off")
         val labels = arrayOf(el("Skip automatically"), el("Show Skip intro button"), el("Off"))
         val title = if (seg == null) el("Opening titles") else el("Opening titles detected")
-        val dialog = AlertDialog.Builder(activity).setTitle(title)
+        val dialog = GlassAlertDialog.Builder(activity).setTitle(title)
             .setSingleChoiceItems(labels, modes.indexOf(Core.cfg.introSkip)) { popup, index ->
                 val changed = modes[index] != Core.cfg.introSkip
                 Core.cfg.update(JSONObject().put("introSkip", modes[index]))

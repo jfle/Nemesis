@@ -20,50 +20,29 @@ async function api(path, body) {
 
 // 6.0: light or dark theme (a device preference, kept in this browser) and ambient light from the artwork on screen.
 const THEME_KEY = 'nemesis-theme';
-// 6.16: liquid glass material: tint and transparency come from Settings and drive every glass overlay, menu and card.
-const GLASS_COLOR_DEFAULT = '#232646';
-const GLASS_TRANSPARENCY_DEFAULT = 38;
+// 6.20: liquid glass material. The pure AtlasGlass module (glass.js) derives every surface from the two
+// Settings values (transparency 0..70 and tint) so overlays, chrome and content stay consistent in both themes.
+const GLASS_COLOR_DEFAULT = (window.AtlasGlass || {}).COLOR_DEFAULT || '#232646';
+const GLASS_TRANSPARENCY_DEFAULT = (window.AtlasGlass || {}).TRANSPARENCY_DEFAULT ?? 38;
 let GLASS_STATE = { color: GLASS_COLOR_DEFAULT, transparency: GLASS_TRANSPARENCY_DEFAULT };
 function applyGlass(settings) {
   const s = settings || {};
-  if (s.glassColor !== undefined) GLASS_STATE.color = /^#[0-9a-f]{6}$/i.test(String(s.glassColor)) ? String(s.glassColor) : GLASS_COLOR_DEFAULT;
-  if (s.glassTransparency !== undefined) {
-    const n = Number(s.glassTransparency);
-    GLASS_STATE.transparency = Number.isFinite(n) ? Math.max(0, Math.min(70, n)) : GLASS_TRANSPARENCY_DEFAULT;
-  }
+  const G = window.AtlasGlass;
+  if (!G) return;
+  if (s.glassColor !== undefined) GLASS_STATE.color = G.normalizeColor(s.glassColor);
+  if (s.glassTransparency !== undefined) GLASS_STATE.transparency = G.normalizeTransparency(s.glassTransparency);
   if (!document.body) return;
   const light = document.documentElement.dataset.theme === 'light';
-  const tv = document.body.classList.contains('tv');
-  const hex = GLASS_STATE.color.replace('#', '');
-  const r0 = parseInt(hex.slice(0, 2), 16), g0 = parseInt(hex.slice(2, 4), 16), b0 = parseInt(hex.slice(4, 6), 16);
-  const mix = (a, b, f) => Math.round(a + (b - a) * f);
-  const tint = light ? [mix(r0, 255, .86), mix(g0, 255, .86), mix(b0, 255, .86)] : [r0, g0, b0];
-  const shade = (f, white = 0) => tint.map((c) => mix(mix(c, 0, f), 255, white));
-  const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
-  let a = 1 - GLASS_STATE.transparency / 100;
-  if (light) a = Math.min(1, a + .12);
-  if (tv) a = Math.min(1, a + .02);
-  const set = (k, v) => document.body.style.setProperty(k, v);
-  set('--glass-menu-top', rgba(tint, a - .05));
-  set('--glass-menu-mid', rgba(tint, a));
-  set('--glass-menu-bottom', rgba(shade(light ? .06 : .45), a + .06));
-  set('--glass-bar-top', rgba(tint, a - .09));
-  set('--glass-bar-bottom', rgba(shade(light ? .05 : .42), a - .01));
-  const cardTint = [mix(tint[0], 255, light ? .55 : .22), mix(tint[1], 255, light ? .55 : .22), mix(tint[2], 255, light ? .55 : .22)];
-  const cardA = Math.max(.025, Math.min(.16, (1 - GLASS_STATE.transparency / 100) * (light ? .72 : .072)));
-  set('--glass-card', rgba(cardTint, cardA));
-  set('--glass-card-low', rgba(cardTint, cardA * .5));
-  set('--glass-hover', rgba(cardTint, Math.min(.3, cardA * 1.8)));
-  set('--glass', rgba(cardTint, cardA));
-  set('--glass-2', rgba(cardTint, Math.min(.3, cardA * 1.8)));
-  set('--glass-3', rgba(cardTint, Math.min(.45, cardA * 2.9)));
+  const tokens = G.tokens({ color: GLASS_STATE.color, transparency: GLASS_STATE.transparency }, { light, tv: document.body.classList.contains('tv') });
+  for (const [key, value] of Object.entries(tokens.vars)) document.body.style.setProperty(key, value);
 }
 window.applyGlass = applyGlass;
 function applyTheme(choice = localStorage.getItem(THEME_KEY) || 'dark') {
   const light = choice === 'light' || (choice === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f3f4f8' : '#07070b');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#eef0fa' : '#060711');
   applyGlass();
+  try { window.Android?.setChromeTheme?.(light); } catch (e) { /* plain browser */ }
 }
 applyTheme();
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => applyTheme());
@@ -3518,7 +3497,6 @@ window.appResume = () => { if (/^#\/(downloads|settings|sources|remote-buttons)$
 
 // ---------------------------------------------------------------- boot
 if (APP) document.body.classList.add('app');
-if (!APP && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 // Apply the interface language and zoom from Settings before the first page is drawn.
 loadLibrary().catch(() => {}).finally(render);
 

@@ -207,7 +207,7 @@ internal class OnlineSubtitlePicker(
         val from = AiKinds.languages[language] ?: language
         val into = AiKinds.languages[target] ?: target
         val agreed = suspendCancellableCoroutine { cont ->
-            val prompt = AlertDialog.Builder(activity)
+            val prompt = GlassAlertDialog.Builder(activity)
                 .setTitle(tr("Translate the built-in subtitles?", "Μετάφραση των ενσωματωμένων υποτίτλων;"))
                 .setMessage(tr(
                     "No $into subtitles were found. AtlasMedia can translate the $from subtitles built into this video while you watch.\n\n" +
@@ -259,7 +259,7 @@ internal class OnlineSubtitlePicker(
             if (!isActive || dialog !== loading) return@launch
             loading.dismiss()
             if (tracks.isEmpty()) {
-                dialog = AlertDialog.Builder(activity).setTitle(el("Subtitles inside the video"))
+                dialog = GlassAlertDialog.Builder(activity).setTitle(el("Subtitles inside the video"))
                     .setMessage(tr("This video has no built-in text subtitles that can be translated (only text subtitles in MKV videos can).",
                         "Αυτό το βίντεο δεν έχει ενσωματωμένους υπότιτλους κειμένου που μπορούν να μεταφραστούν (μόνο υπότιτλοι κειμένου σε βίντεο MKV)."))
                     .setNegativeButton(el("Close"), null).show()
@@ -269,7 +269,7 @@ internal class OnlineSubtitlePicker(
             val ordered = tracks.sortedWith(compareBy<MkvTextTrack> { it.forced }.thenBy {
                 Core.cfg.subtitleSources.indexOf(U.normLang(it.lang.substringBefore('-'))).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE
             })
-            dialog = AlertDialog.Builder(activity).setTitle(tr("Translate to ${subtitleLanguage(target)} from", "Μετάφραση σε ${subtitleLanguage(target)} από"))
+            dialog = GlassAlertDialog.Builder(activity).setTitle(tr("Translate to ${subtitleLanguage(target)} from", "Μετάφραση σε ${subtitleLanguage(target)} από"))
                 .setItems(ordered.map(::trackLabel).toTypedArray()) { _, index ->
                     val chosen = ordered[index]
                     val language = U.normLang(chosen.lang.substringBefore('-'))
@@ -380,7 +380,7 @@ internal class OnlineSubtitlePicker(
                     tr("The subtitle search failed. Try again.", "Η αναζήτηση υποτίτλων απέτυχε. Δοκιμάστε ξανά.")
                 else tr("The subtitle sources returned no tracks for this video. Check the tracks inside the video in the Subtitles menu.",
                     "Οι πηγές υποτίτλων δεν επέστρεψαν υπότιτλους. Ελέγξτε τους ενσωματωμένους υπότιτλους στο μενού.")
-                dialog = AlertDialog.Builder(activity).setTitle(el("No subtitles found")).setMessage(body)
+                dialog = GlassAlertDialog.Builder(activity).setTitle(el("No subtitles found")).setMessage(body)
                     .setPositiveButton(el("Try again")) { _, _ -> show(refresh = true, select = select) }
                     .setNegativeButton(el("Close"), null).show()
             } else {
@@ -398,7 +398,7 @@ internal class OnlineSubtitlePicker(
         if (result.manualTranslations.isNotEmpty()) actions += el("Translate a source subtitle") to { showTranslations(result, select) }
         if (canTranslateBuiltIn()) actions += tr("Translate the subtitles inside the video", "Μετάφραση των ενσωματωμένων υποτίτλων") to { chooseBuiltIn(select) }
         original.forEach { track -> actions += label(track.match, track.source) to { load(track, select) } }
-        dialog = AlertDialog.Builder(activity).setTitle(el("Find subtitles"))
+        dialog = GlassAlertDialog.Builder(activity).setTitle(el("Find subtitles"))
             .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
             .setNeutralButton(el("Refresh")) { _, _ -> show(refresh = true, select = select) }
             .setNegativeButton(el("Close"), null).show()
@@ -408,7 +408,7 @@ internal class OnlineSubtitlePicker(
         val tracks = result.manualTranslations
         val target = subtitleLanguage(tracks.first().lang)
         val savedSource = downloaded?.let(Core.subs::lastTranslationSource)
-        dialog = AlertDialog.Builder(activity).setTitle(tr("Translate to $target", "Μετάφραση σε $target"))
+        dialog = GlassAlertDialog.Builder(activity).setTitle(tr("Translate to $target", "Μετάφραση σε $target"))
             .setItems(tracks.map {
                 val origin = when {
                     it.embeddedTrack != null -> el("Subtitles inside the video")
@@ -432,7 +432,7 @@ internal class OnlineSubtitlePicker(
     private fun chooseTranslation(track: Subtitles.OnlineTrack, select: (File, Subtitles.OnlineTrack) -> Unit) {
         val existing = files[track]?.takeIf { it.isFile }
         if (existing == null) { load(track, select); return }
-        dialog = AlertDialog.Builder(activity).setTitle(el("AI translation"))
+        dialog = GlassAlertDialog.Builder(activity).setTitle(el("AI translation"))
             .setItems(elAll(arrayOf("Use saved translation", "Translate again"))) { _, choice ->
                 if (choice == 0) { cancelAutomatic(); lastTranslation = track; select(existing, track) }
                 else load(track, select, fresh = true)
@@ -467,7 +467,7 @@ internal class OnlineSubtitlePicker(
                 if (!isActive || dialog !== loading) return@launch
                 loading.dismiss()
                 val text = error.cause?.message ?: (error as? IllegalArgumentException)?.message ?: "Couldn’t load that subtitle. Try another track."
-                dialog = AlertDialog.Builder(activity).setTitle(el("Subtitle unavailable")).setMessage(text)
+                dialog = GlassAlertDialog.Builder(activity).setTitle(el("Subtitle unavailable")).setMessage(text)
                     .setPositiveButton(el("Try again")) { _, _ -> load(track, select, fresh) }
                     .setNeutralButton(el("Choose another")) { _, _ ->
                         if (track.ai && result?.manualTranslations?.isNotEmpty() == true) showTranslations(result!!, select)
@@ -584,7 +584,7 @@ internal class OnlineSubtitlePicker(
         } else file
     }
 
-    private fun busy(message: String): AlertDialog = AlertDialog.Builder(activity).setTitle(el("Online subtitles"))
+    private fun busy(message: String): AlertDialog = GlassAlertDialog.Builder(activity).setTitle(el("Online subtitles"))
         .setMessage(message).setNegativeButton(el("Cancel"), null).show().also { dialog = it }
 
     fun close() {

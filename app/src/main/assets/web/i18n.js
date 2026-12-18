@@ -3,7 +3,7 @@
 'use strict';
 const I18N = {
   en: {
-    NAV_HOME: 'Home', NAV_LIBRARY: 'Library', NAV_DISCOVER: 'Discover', NAV_DOWNLOADS: 'Downloads', NAV_SEARCH: 'Search', NAV_SETTINGS: 'Settings', NAV_MENU: 'Menu', NAV_APPS: 'My Apps',
+    NAV_HOME: 'Home', NAV_LIBRARY: 'Library', NAV_DISCOVER: 'Discover', NAV_DOWNLOADS: 'Downloads', NAV_SEARCH: 'Search', NAV_SETTINGS: 'Settings', NAV_MENU: 'Menu', NAV_CLOSE: 'Close', NAV_APPS: 'My Apps',
     APPS_TITLE: 'My Apps', APPS_EMPTY: 'You have not added any apps. Add apps such as Greek TV Lite to open them from here.',
     APPS_ADD: 'Add apps', APPS_MANAGE: 'Manage', APPS_NOT_INSTALLED: 'Not installed on this device',
     APPS_ADDED_SECTION: 'My Apps', APPS_ADDED_DESC: 'They appear on the My Apps page in this order.',
@@ -123,7 +123,7 @@ const I18N = {
     LANG_ell: 'Greek', LANG_eng: 'English', LANG_spa: 'Spanish', LANG_fre: 'French', LANG_ger: 'German', LANG_ita: 'Italian', LANG_por: 'Portuguese', LANG_tur: 'Turkish',
   },
   el: {
-    NAV_HOME: 'Αρχική', NAV_LIBRARY: 'Βιβλιοθήκη', NAV_DISCOVER: 'Ανακάλυψη', NAV_DOWNLOADS: 'Λήψεις', NAV_SEARCH: 'Αναζήτηση', NAV_SETTINGS: 'Ρυθμίσεις', NAV_MENU: 'Μενού', NAV_APPS: 'Εφαρμογές',
+    NAV_HOME: 'Αρχική', NAV_LIBRARY: 'Βιβλιοθήκη', NAV_DISCOVER: 'Ανακάλυψη', NAV_DOWNLOADS: 'Λήψεις', NAV_SEARCH: 'Αναζήτηση', NAV_SETTINGS: 'Ρυθμίσεις', NAV_MENU: 'Μενού', NAV_CLOSE: 'Κλείσιμο', NAV_APPS: 'Εφαρμογές',
     APPS_TITLE: 'Οι εφαρμογές μου', APPS_EMPTY: 'Δεν έχετε προσθέσει εφαρμογές. Προσθέστε εφαρμογές όπως το Greek TV Lite για να τις ανοίγετε από εδώ.',
     APPS_ADD: 'Προσθήκη εφαρμογών', APPS_MANAGE: 'Διαχείριση', APPS_NOT_INSTALLED: 'Δεν είναι εγκατεστημένη σε αυτή τη συσκευή',
     APPS_ADDED_SECTION: 'Οι εφαρμογές μου', APPS_ADDED_DESC: 'Με αυτή τη σειρά εμφανίζονται στη σελίδα Οι εφαρμογές μου.',
@@ -267,7 +267,11 @@ function applyInterface(settings) {
   try { window.Android?.setNavSounds?.(settings?.navSounds !== false); } catch { /* plain browser */ }
   const labels = { home: 'NAV_HOME', library: 'NAV_LIBRARY', discover: 'NAV_DISCOVER', downloads: 'NAV_DOWNLOADS', local: 'NAV_LOCAL', apps: 'NAV_APPS', search: 'NAV_SEARCH', settings: 'NAV_SETTINGS' };
   document.querySelectorAll('#tabs a[data-tab]').forEach((a) => { const span = a.querySelector('span'); if (span && labels[a.dataset.tab]) span.textContent = t(labels[a.dataset.tab]); });
-  const menu = document.querySelector('#menu-toggle span'); if (menu) menu.textContent = t('NAV_MENU');
+  const toggle = document.querySelector('#menu-toggle');
+  const menuOpen = toggle?.getAttribute('aria-expanded') === 'true';
+  const menuText = t(menuOpen ? 'NAV_CLOSE' : 'NAV_MENU');
+  const menu = document.querySelector('#menu-toggle span'); if (menu) menu.textContent = menuText;
+  if (toggle) toggle.setAttribute('aria-label', menuText);
   const guide = document.querySelector('.nav-guide'); if (guide) guide.innerHTML = t('NAV_GUIDE');
 }
 applyInterface(null);

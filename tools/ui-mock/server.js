@@ -1,14 +1,54 @@
+// Local mock backend for the AtlasMedia Player web UI. Serves app/src/main/assets/web with realistic fake data.
+// Usage: node tools/ui-mock/server.js app/src/main/assets/web 8099
 const http = require('http'), fs = require('fs'), path = require('path');
-const WEB = process.argv[2]; const PORT = +process.argv[3] || 8099;
+const WEB = path.resolve(process.argv[2] || 'app/src/main/assets/web');
+const PORT = +process.argv[3] || 8099;
 const hues = [12, 205, 280, 150, 35, 330, 190, 260, 95, 0];
-const names = ['Northern Lights','The Long Night','Paper Tigers','Silent Harbor','Glass Kingdom','Ember Road','Night Shift','Blue Hour','The Orchard','Static'];
+const names = ['Northern Lights', 'The Long Night', 'Paper Tigers', 'Silent Harbor', 'Glass Kingdom', 'Ember Road', 'Night Shift', 'Blue Hour', 'The Orchard', 'Static'];
 const poster = (i, w = 300, h = 450) => `/mock/img/${i}/${w}/${h}.svg`;
-const item = (i, type = i % 2 ? 'series' : 'movie') => ({ id: 'tt' + (1000000 + i), type, name: names[i % 10], year: 2015 + (i % 10), poster: poster(i), background: poster(i, 1280, 720), description: 'A quiet story about light, distance and the people who wait for each other through long winters.', rating: (6 + (i % 4) * 0.7).toFixed(1) });
-const cfg = { streamProviders: process.env.MOCK_NO_SOURCE ? [] : ['https://example/manifest.json'], signedIn: true, accountEmail: 'Living room', quality: 'auto', player: 'exo', translationLanguage: 'ell', subtitleSources: ['eng', 'fra'], showSourceFallback: true, translationLanguages: { ell: 'Greek', eng: 'English', fra: 'French', deu: 'German' }, subSize: 100, subColor: '#ffffff', subBackground: 0, subOutline: true, audioLanguage: 'eng', audioOptions: { eng: 'English', ell: 'Greek' }, audioOrder: ['eng'], uiLanguage: 'en', uiZoom: 100, catalogRegion: 'GR', catalogLanguage: 'en-US', hasSources: true, autoOnlineSubs: true, seekSeconds: 10, introSkip: 'auto', streamRules: {}, contentRules: {}, myApps: [], downloadDir: '/storage/emulated/0/Nemesis', deviceCaps: 'Android TV · 4K HDR', localModel: null };
+const item = (i, type = i % 2 ? 'series' : 'movie') => ({
+  id: 'tt' + (1000000 + i), type, name: names[i % 10], title: names[i % 10], year: 2015 + (i % 10),
+  poster: poster(i), background: poster(i, 1280, 720), description: 'A quiet story about light, distance and the people who wait for each other through long winters.',
+  rating: (6 + (i % 4) * 0.7).toFixed(1),
+});
+const libraryItem = (i) => ({
+  ...item(i), size: 2.1e9, runtime: '1h 58m', subs: [{ code: 'eng', badge: 'Synced', sync: 'ok' }],
+  episodes: i % 2 ? [{ season: 1, episode: 1, title: 'Pilot', subs: [], size: 1.2e9, watched: true }] : [],
+});
+const cfg = {
+  streamProviders: process.env.MOCK_NO_SOURCE ? [] : ['https://example/manifest.json'], signedIn: true, accountEmail: 'Living room',
+  quality: 'auto', player: 'media3', translationLanguage: 'ell', subtitleSources: ['eng', 'fra'],
+  showSourceFallback: true, translationLanguages: { ell: 'Greek', eng: 'English', fra: 'French', deu: 'German' },
+  subSize: 1, subColor: '#ffffff', subBackground: 'semi', subOutline: 'shadow', audioLanguage: 'eng',
+  audioOptions: { eng: 'English', ell: 'Greek' }, audioOrder: ['eng'], uiLanguage: 'en', uiZoom: 100,
+  catalogRegion: 'GR', catalogLanguage: 'en-US', hasSources: true, autoOnlineSubs: true, seekSeconds: 10, introSkip: 'auto',
+  streamRules: {}, contentRules: {}, myApps: [], downloadDir: '/storage/emulated/0/Nemesis',
+  deviceCaps: 'Android TV · 4K HDR', localModel: null, glassTransparency: 38, glassColor: '#232646',
+  navSounds: true, showTitles: false, blurUnwatched: false, homeReturnHome: true, homeBackStays: true,
+  myAppsShowRecent: true, myAppsShowAll: true, remoteKeysEnabled: true, remoteKeys: { netflix: 'gr.fletouris.nemesis', prime: 'default', youtube: 'com.google.android.youtube.tv', apps: 'gr.fletouris.nemesis', back: 'default', home: 'gr.fletouris.nemesis' },
+  smartDownloads: true, deleteWatched: false, preferCompatible: false, safeAutoStreams: true, passthrough: false,
+  progressiveSeek: true, autoplayNext: true, prepareBeforePlay: true, nextPopup: 15, playerFallback: true,
+  matchFrameRate: true, tunneling: true, progressSync: true, episodeAlerts: false, autoUpdate: true,
+  screenSaver: false, saverDelay: 5, saverContent: 'smart', saverDim: 30, saverSleep: 60, wifiOnly: false,
+  nightOnly: false, nightStart: 1, nightEnd: 7, storageLimitGb: 0, maxConcurrent: 1, allFiles: false,
+  launchOnBoot: false, homeAssistantUrl: 'http://192.168.1.128:8123', hasHomeAssistantToken: false, homeAssistantDevice: 'Living Room TV',
+};
+const remoteStatus = {
+  enabled: true, service: 'on', masterOn: true, listed: true, componentEnabled: true, bound: true,
+  restrictedAllowed: true, active: true, missing: [], canRestore: true, repair: { running: false, ok: true, message: '' },
+  buttons: ['netflix', 'prime', 'youtube', 'apps', 'back', 'home'].map((id) => ({ id, value: cfg.remoteKeys[id] || 'default' })),
+  apps: [
+    { pkg: 'gr.fletouris.nemesis', label: 'AtlasMedia Player', installed: true },
+    { pkg: 'com.netflix.ninja', label: 'Netflix', installed: true },
+    { pkg: 'com.google.android.youtube.tv', label: 'YouTube', installed: true },
+    { pkg: 'com.google.android.tvlauncher', label: 'Google TV', installed: true },
+  ],
+};
+const qrSvg = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21"><rect width="21" height="21" fill="#fff"/><g fill="#12131a"><rect x="1" y="1" width="6" height="6"/><rect x="2" y="2" width="4" height="4" fill="#fff"/><rect x="3" y="3" width="2" height="2"/><rect x="14" y="1" width="6" height="6"/><rect x="15" y="2" width="4" height="4" fill="#fff"/><rect x="16" y="3" width="2" height="2"/><rect x="1" y="14" width="6" height="6"/><rect x="2" y="15" width="4" height="4" fill="#fff"/><rect x="3" y="16" width="2" height="2"/><rect x="9" y="2" width="2" height="2"/><rect x="10" y="5" width="3" height="2"/><rect x="8" y="8" width="3" height="3"/><rect x="13" y="9" width="2" height="3"/><rect x="16" y="11" width="3" height="2"/><rect x="9" y="13" width="3" height="2"/><rect x="13" y="14" width="2" height="4"/><rect x="17" y="15" width="2" height="3"/></g></svg>');
 const routes = {
   '/api/screensaver': () => ({ slides: [0, 3, 4].map((i, n) => ({ ...item(i), label: ['Next: S02E04', 'S03E01', ''][n], kind: ['continue', 'upcoming', 'library'][n], release: Date.now() + 86400000, logo: null })) }),
   '/api/config': () => cfg,
-  '/api/library': () => ({ library: [item(1), item(2)].map(m => ({ ...m, title: m.name, size: 2e9 })), jobs: [], progress: {}, notices: [], disk: { free: 4e10, total: 1.2e11 }, downloadDir: cfg.downloadDir, settings: cfg }),
+  '/api/library': () => ({ library: [libraryItem(1), libraryItem(2)], jobs: [], progress: {}, notices: [], disk: { free: 4e10, total: 1.2e11 }, downloadDir: cfg.downloadDir, settings: cfg }),
   '/api/continue': () => ({ items: [0, 3, 5, 7].map(i => ({ ...item(i), poster: poster(i, 640, 360), label: i % 2 ? 'S2 · E4' : '42 min left', epTitle: i % 2 ? 'The Crossing' : '', pct: 20 + i * 9, next: 'tt' + (1000000 + i) + ':2:4' })) }),
   '/api/discover': () => ({ rows: [['Popular movies', 0], ['Popular series', 1], ['New on streaming', 2]].map(([title, k]) => ({ title, items: Array.from({ length: 12 }, (_, j) => item(j + k * 3)) })) }),
   '/api/account-library': () => ({ signedIn: true, items: Array.from({ length: 10 }, (_, j) => ({ ...item(j), status: ['watched', 'progress', 'new'][j % 3], pct: 40, lastWatched: Date.now() - j * 1e7 })) }),
@@ -32,12 +72,30 @@ const routes = {
   '/api/ai/config': () => ({ mode: 'fallback', localEnabled: false, localUrl: 'http://192.168.1.35:1234/v1', localModel: 'llama-krikri-8b-instruct@q4_k_m',
     providers: [{ id: 'p1', kind: 'deepseek', label: 'DeepSeek', model: '', enabled: true, hasKey: true, keyTail: 'a1b2', defaultModel: 'deepseek-chat' }],
     kinds: [{ id: 'deepseek', label: 'DeepSeek', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com/v1', keyUrl: 'https://platform.deepseek.com' }, { id: 'custom', label: 'Own server (OpenAI-compatible)', model: '', baseUrl: 'http://192.168.1.10:1234/v1', keyUrl: '' }] }),
-  '/api/update': () => ({ current: '6.1.0', latest: '6.1.0' }),
-  '/api/apps': () => ({ apps: [], hidden: [] }),
-  '/api/local': () => ({ libraries: [], items: [] }),
-  '/api/remote': () => ({ enabled: false }),
+  '/api/update': () => ({ current: '6.20.0', latest: '6.20.0' }),
+  '/api/apps': () => ({ apps: [{ pkg: 'com.netflix.ninja', label: 'Netflix', installed: true, hidden: false }, { pkg: 'com.google.android.youtube.tv', label: 'YouTube', installed: true, hidden: false }], hidden: [], unlocked: false, hasPin: false }),
+  '/api/apps/installed': () => ({ apps: [{ pkg: 'com.netflix.ninja', label: 'Netflix', added: true }, { pkg: 'com.google.android.youtube.tv', label: 'YouTube', added: true }, { pkg: 'com.google.android.tvlauncher', label: 'Google TV', added: false }] }),
+  '/api/local': () => ({ libraries: [], items: [], scanning: false }),
+  '/api/local/volumes': () => ({ volumes: [], allFiles: false }),
+  '/api/remote': () => ({ enabled: true, remote: false, deviceName: 'Living Room TV', url: 'http://192.168.1.80:7710', code: '482913', qr: qrSvg, expiresIn: 540, sessions: [{ id: 's1', name: 'Pixel 8 · Chrome', lastSeen: Date.now() - 300000 }] }),
+  '/api/home/status': () => ({ home: true, package: 'gr.fletouris.nemesis', label: 'AtlasMedia Player', canRequest: true }),
+  '/api/wifi/lock': () => ({ supported: true, enabled: false, configured: true, ssid: 'Fletouris5G', bssid: 'F4:2D:06:7F:E1:28', hasPassword: true, approval: 'approved', suggestionPresent: true, state: 'off', error: null }),
+  '/api/remote/status': () => remoteStatus,
+  '/api/calendar': () => ({ items: [0, 3, 5].map(i => ({ imdbId: 'tt' + (1000000 + i), type: i % 2 ? 'series' : 'movie', title: names[i % 10], poster: poster(i), season: 2, episode: 4, episodeTitle: 'The Crossing', airDate: new Date(Date.now() + (i + 1) * 864e5).toISOString().slice(0, 10) })) }),
+  '/api/rules/options': () => ({
+    streamDefaults: { cachedOnly: false, excludeCam: true, excludeTv: true, excludeDvd: false, excludeRemux: false, exclude3d: true, excludeDv: false, excludeHdr: false, excludeHevc: false, excludeAv1: false, minRes: 'any', maxRes: 'any', movieMinGb: 0, movieMaxGb: 0, episodeMinGb: 0, episodeMaxGb: 0, audioLanguages: [], audioStrict: false, preferSurround: true, preferredGroups: [], blockedGroups: ['YIFY'], excludedKeywords: ['HC'], requiredKeywords: [], emphasis: 'balanced', maxResults: 20, perResolution: 3, whenNoneMatch: 'relax' },
+    contentDefaults: { hideAnime: false, countries: [], languages: [] },
+    countries: [{ code: 'GR', name: 'Greece' }, { code: 'US', name: 'United States' }],
+    languages: [{ code: 'eng', name: 'English' }, { code: 'ell', name: 'Greek' }, { code: 'fra', name: 'French' }],
+    audioOptions: { eng: 'English', ell: 'Greek', fra: 'French' },
+  }),
+  '/api/search': (u) => ({ results: Array.from({ length: 6 }, (_, j) => item(j)) }),
   '/api/sources/aiostreams': () => ({ example: 'https://aiostreams.elfhosted.com/', url: 'https://aiostreams.elfhosted.com/', qr: process.env.MOCK_QR || null }),
+  '/api/config-replication': () => ({ configured: false, enabled: false }),
 };
+function streamList() {
+  return { streams: [0, 1, 2].map((i) => ({ ...item(i), resolution: ['4K', '1080p', '720p'][i], size: [8e9, 3e9, 1e9][i], cached: true, score: 90 - i * 10, filename: `${names[i]}.2025.2160p.WEB-DL.mkv`, audio: 'English', subtitles: ['English'] })), library: [], disk: null };
+}
 // Poster-like artwork for fictional titles: sky gradient, a glowing sun or moon, layered hills or a skyline,
 // grain, and the title set in large type on portrait posters.
 function art(i, w, h, hue) {
@@ -48,7 +106,7 @@ function art(i, w, h, hue) {
   const city = i % 3 === 1;
   let sky = '';
   if (city) { for (let k = 0; k < 18; k++) { const bw = w / 18, bh = h * (0.12 + rnd(k + 5) * 0.28); sky += `<rect x="${(k * bw).toFixed(0)}" y="${(h * 0.78 - bh).toFixed(0)}" width="${(bw * 0.86).toFixed(0)}" height="${bh.toFixed(0)}" fill="hsl(${h2},40%,8%)"/>`;
-      for (let r = 0; r < 6; r++) if (rnd(k * 7 + r) > 0.55) sky += `<rect x="${(k * bw + bw * 0.3).toFixed(0)}" y="${(h * 0.78 - bh + 8 + r * bh / 7).toFixed(0)}" width="${(bw * 0.18).toFixed(1)}" height="${(bh / 16).toFixed(1)}" fill="hsl(${hue},90%,70%)" opacity=".7"/>`; } }
+    for (let r = 0; r < 6; r++) if (rnd(k * 7 + r) > 0.55) sky += `<rect x="${(k * bw + bw * 0.3).toFixed(0)}" y="${(h * 0.78 - bh + 8 + r * bh / 7).toFixed(0)}" width="${(bw * 0.18).toFixed(1)}" height="${(bh / 16).toFixed(1)}" fill="hsl(${hue},90%,70%)" opacity=".7"/>`; } }
   const title = names[i % 10].toUpperCase();
   const fs = portrait ? Math.round(Math.min(w / 7, (w * 0.78) / (title.length * 0.78))) : 0;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
@@ -64,6 +122,13 @@ ${city ? sky : `<path d="${ridge(0.72, 0.12, 1)}" fill="hsl(${h2},45%,18%)" opac
 ${portrait ? `<text x="${w / 2}" y="${h * 0.9}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="${fs}" letter-spacing="${(fs * 0.08).toFixed(1)}" fill="#fff">${title}</text><text x="${w / 2}" y="${h * 0.9 - fs * 1.1}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="${Math.round(fs * 0.38)}" letter-spacing="3" fill="#fff" opacity=".75">A NEMESIS ORIGINAL</text>` : ''}
 </svg>`;
 }
+const MIME = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.jpg': 'image/jpeg' };
+function resolveStatic(pathname) {
+  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const file = path.resolve(WEB, rel);
+  if (file !== WEB && !file.startsWith(WEB + path.sep)) return null;
+  return file;
+}
 http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const m = u.pathname.match(/^\/mock\/img\/(\d+)\/(\d+)\/(\d+)\.svg$/);
@@ -71,11 +136,35 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'image/svg+xml' });
     return res.end(art(i, w, h, hue)); }
   if (u.pathname.startsWith('/api/')) {
-    const f = routes[u.pathname]; res.writeHead(200, { 'content-type': 'application/json' });
-    return res.end(JSON.stringify(f ? f(u) : {}));
+    const raw = [];
+    req.on('data', (c) => raw.push(c));
+    req.on('end', () => {
+      let body = {};
+      try { body = raw.length ? JSON.parse(Buffer.concat(raw).toString('utf8')) : {}; } catch (e) { body = {}; }
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.method === 'POST' && u.pathname === '/api/config') {
+        for (const [k, v] of Object.entries(body)) {
+          if (v && typeof v === 'object' && !Array.isArray(v) && cfg[k] && typeof cfg[k] === 'object' && !Array.isArray(cfg[k])) Object.assign(cfg[k], v);
+          else cfg[k] = v;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify(cfg));
+      }
+      let fn = routes[u.pathname];
+      if (!fn && u.pathname.startsWith('/api/streams/')) fn = streamList;
+      if (!fn && /^\/api\/title\/(movie|series)\/tt\d+$/.test(u.pathname)) fn = () => ({ ...item(2), type: 'movie', description: 'A title from the mock catalog.', genres: ['Drama'], online: true, download: { state: 'none' }, saved: false, watch: null });
+      if (!fn && u.pathname === '/api/jobs' ) fn = () => ({ ok: true });
+      if (!fn) fn = () => ({ ok: true, items: [], apps: [], buttons: [], streams: [] });
+      let out;
+      try { out = fn(u, body); } catch (e) { out = { error: e.message }; }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(out));
+    });
+    return;
   }
-  const file = path.join(WEB, u.pathname === '/' ? 'index.html' : u.pathname);
-  if (!file.startsWith(WEB) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
-  const ext = path.extname(file); res.writeHead(200, { 'content-type': { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png' }[ext] || 'application/octet-stream' });
+  const file = resolveStatic(u.pathname);
+  if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); return res.end('Not found'); }
+  const ext = path.extname(file).toLowerCase();
+  res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
   fs.createReadStream(file).pipe(res);
-}).listen(PORT);
+}).listen(PORT, () => console.log(`UI mock http://localhost:${PORT}`));

@@ -308,7 +308,7 @@ class VlcPlayerActivity : AppCompatActivity() {
                         Core.diagnostics.error("VLC playback")
                         val position = lastPosition.takeIf { it > 0 } ?: resume.takeIf { it > 0 }
                         if (onlineKey == null && PlaybackLauncher.fallback(this, "vlc", id, null, position)) Unit
-                        else if (onlineKey == null) AlertDialog.Builder(this).setTitle(el("VLC couldn't play this video"))
+                        else if (onlineKey == null) GlassAlertDialog.Builder(this).setTitle(el("VLC couldn't play this video"))
                             .setPositiveButton(el("Switch player")) { _, _ -> choosePlayer() }
                             .setNegativeButton(el("Close")) { _, _ -> finish() }.show()
                         else if (!renewed) onlinePlayback.recover(id, onlineKey, position, automatic = true)
@@ -423,7 +423,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             Toast.makeText(this, "No audio tracks available", Toast.LENGTH_SHORT).show()
             return
         }
-        AlertDialog.Builder(this).setTitle("Audio tracks")
+        GlassAlertDialog.Builder(this).setTitle("Audio tracks")
             .setSingleChoiceItems(elAll(choices.map { it.name }.toTypedArray()), choices.indexOfFirst { it.id == current.audioTrack }) { dialog, index ->
                 current.setAudioTrack(choices[index].id)
                 dialog.dismiss()
@@ -513,7 +513,7 @@ class VlcPlayerActivity : AppCompatActivity() {
         val options = listOf("Playback speed", "Picture fit", "Switch player") +
             (if (key != null) listOf("Choose another stream") else emptyList()) +
             (if (U.parseId(id).isEpisode) listOf(IntroController.MENU_LABEL) else emptyList())
-        AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, index ->
+        GlassAlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, index ->
             if (options[index] == IntroController.MENU_LABEL) { introCtl.showOpeningOptions(this); return@setItems }
             if (options[index] == "Choose another stream") {
                 key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }
@@ -523,7 +523,7 @@ class VlcPlayerActivity : AppCompatActivity() {
             val setting = if (index == 0) "speed" else "pictureFit"
             val options = if (index == 0) arrayOf("0.75×", "Normal", "1.25×", "1.5×", "2×") else arrayOf("Fit screen", "Zoom to fill")
             val preset = preferences.getInt(setting, if (index == 0) 1 else 0).coerceIn(options.indices)
-            AlertDialog.Builder(this).setTitle(if (index == 0) "Playback speed" else "Picture fit")
+            GlassAlertDialog.Builder(this).setTitle(if (index == 0) "Playback speed" else "Picture fit")
                 .setSingleChoiceItems(elAll(options), preset) { dialog, value ->
                     preferences.edit().putInt(setting, value).apply()
                     applyPlayback()
@@ -536,7 +536,7 @@ class VlcPlayerActivity : AppCompatActivity() {
 
     private fun subtitleTiming() {
         fun label() = "Subtitle delay: %+.1f s".format(Locale.ROOT, subDelayMs / 1000.0)
-        val dialog = AlertDialog.Builder(this).setTitle(label())
+        val dialog = GlassAlertDialog.Builder(this).setTitle(label())
             .setPositiveButton(el("Later +0.5 s"), null)
             .setNegativeButton(el("Earlier −0.5 s"), null)
             .setNeutralButton(el("Done"), null).create()

@@ -87,16 +87,13 @@ internal fun showSubtitleMenu(context: Context, items: List<Pair<String, () -> U
         text = el(title); textSize = 21f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
         setPadding(dp(24), dp(20), dp(24), dp(10))
     }
-    val dialog = AlertDialog.Builder(context).setCustomTitle(heading)
+    val dialog = GlassAlertDialog.Builder(context).setCustomTitle(heading)
         .setView(rows).setNegativeButton(el("Close"), null).create()
     rows.setOnItemClickListener { _, _, position, _ ->
         val index = position - rows.headerViewsCount
         if (index in items.indices) { dialog.dismiss(); items[index].second() }
     }
     dialog.show()
-    dialog.window?.setBackgroundDrawable(glassPanelDrawable(context, 28, soft = true))
-    dialog.window?.setDimAmount(0.42f)
-    if (android.os.Build.VERSION.SDK_INT >= 31) runCatching { dialog.window?.setBackgroundBlurRadius(dp(24)) }
     dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply { setTextColor(Color.WHITE); isAllCaps = false; textSize = 16f }
     if (selected >= 0) rows.post { rows.setSelection(selected + rows.headerViewsCount); rows.requestFocus() }
 }
@@ -109,23 +106,18 @@ internal fun showSubtitleSyncOptions(context: Context, automatic: () -> Unit, ma
 
 private fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density).toInt()
 
-/** Translucent glass panel with a bright hairline used by the players' overlays and menus. Follows the Settings glass tint and transparency. */
+/**
+ * Translucent glass panel with a bright hairline used by the players' overlays and menus. Follows the Settings
+ * glass tint and transparency through GlassMaterial, sharing the web overlay/chrome formulas (6.20).
+ * `soft = true` is the 3-stop overlay family (menus, sheets, dialogs); `false` is the 2-stop chrome family (bars).
+ */
 internal fun glassPanelDrawable(context: Context, cornerDp: Int = 24, soft: Boolean = false): GradientDrawable {
-    val hex = runCatching { Core.cfg.glassColor }.getOrNull() ?: "#232646"
-    val raw = runCatching { Color.parseColor(hex) }.getOrDefault(0xFF232646.toInt())
-    val r = Color.red(raw); val g = Color.green(raw); val b = Color.blue(raw)
-    val transparency = runCatching { Core.cfg.glassTransparency }.getOrDefault(38).coerceIn(0, 70)
-    val base = (1f - transparency / 100f).coerceIn(.40f, 1f)
-    fun blend(v: Int, target: Int, f: Float) = (v + (target - v) * f).toInt().coerceIn(0, 255)
-    fun tint(dark: Float): Int = Color.rgb(blend(r, 0, dark), blend(g, 0, dark), blend(b, 0, dark))
-    fun tinted(alpha: Float, color: Int) = Color.argb((alpha.coerceIn(0f, 1f) * 255).toInt(), Color.red(color), Color.green(color), Color.blue(color))
-    val colors = if (soft)
-        intArrayOf(tinted(base + .14f, tint(0f)), tinted(base + .08f, tint(.10f)), tinted(base + .02f, tint(.32f)))
-    else
-        intArrayOf(tinted(base * .95f, tint(0f)), tinted(base * .92f, tint(.10f)), tinted(base * .88f, tint(.32f)))
+    val hex = runCatching { Core.cfg.glassColor }.getOrNull() ?: GlassMaterial.DEFAULT_HEX
+    val transparency = runCatching { Core.cfg.glassTransparency }.getOrDefault(GlassMaterial.DEFAULT_TRANSPARENCY)
+    val colors = if (soft) GlassMaterial.overlayColors(hex, transparency) else GlassMaterial.chromeColors(hex, transparency)
     return GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
         cornerRadius = dp(context, cornerDp).toFloat()
-        setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(if (soft) 0x44 else 0x38, 255, 255, 255))
+        setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(if (soft) 0x38 else 0x1F, 255, 255, 255))
     }
 }
 

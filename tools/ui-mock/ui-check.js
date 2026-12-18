@@ -1,0 +1,500 @@
+'use strict';
+/*
+ * Automated UI regression checks for the 6.20 liquid glass + navigation redesign.
+ *
+ *   node tools/ui-mock/ui-check.js
+ *   CHROME_PATH=/path/to/chrome node tools/ui-mock/ui-check.js
+ *
+ * Starts its own mock backend (tools/ui-mock/server.js) and drives headless Chromium through:
+ *   - computed glass surfaces vs glass.js tokens at 0 / 38 / 70 transparency in dark + light,
+ *     on TV 960x540, wide 1440x900 and phone 412x915;
+ *   - real Settings sliders / colour swatches + persistence;
+ *   - rail / drawer D-pad flows, focus return, active state and reachable Settings item;
+ *   - wrapped Settings tab cloud (no clipping) on TV and phone;
+ *   - Greek labels, remote-browser variant (no Android bridge) and no horizontal page overflow.
+ *
+ * Needs Node 24+ and Playwright (or playwright-core) with Chromium/Chrome.
+ */
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+
+function loadPlaywright() {
+  for (const name of ['playwright', 'playwright-core']) {
+    try { return require(name); } catch (e) { /* try next */ }
+  }
+  throw new Error('Playwright is not installed. Install playwright (or expose playwright-core on NODE_PATH).');
+}
+const { chromium } = loadPlaywright();
+const CHROME = process.env.CHROME_PATH || (process.platform === 'win32' && fs.existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe')
+  ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : null);
+const PORT = Number(process.env.UI_CHECK_PORT || 8137);
+const BASE = `http://localhost:${PORT}`;
+const WEB = path.resolve(__dirname, '..', '..', 'app', 'src', 'main', 'assets', 'web');
+const OUT = process.env.UI_SHOTS ? path.resolve(process.env.UI_SHOTS) : null;
+if (OUT) fs.mkdirSync(OUT, { recursive: true });
+
+const TV = { name: 'tv', width: 960, height: 540, tv: true, app: true };
+const WIDE = { name: 'wide', width: 1440, height: 900, tv: false, app: true };
+const PHONE = { name: 'phone', width: 412, height: 915, tv: false, app: true };
+
+let failures = 0, passes = 0;
+function check(name, ok, info = '') {
+  if (ok) { passes++; console.log(`PASS  ${name}`); }
+  else { failures++; console.log(`FAIL  ${name}${info ? ' :: ' + info : ''}`); }
+}
+const near = (a, b, eps) => Math.abs(a - b) <= eps;
+function parseColors(css) {
+  const out = [];
+  const re = /rgba?\(([^)]+)\)/g;
+  let m;
+  while ((m = re.exec(String(css || '')))) {
+    const p = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+    if (p.length >= 3) out.push({ r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 });
+  }
+  return out;
+}
+function colorString(c) { return c ? `rgba(${c.r},${c.g},${c.b},${c.a})` : 'none'; }
+function sameColors(actual, expected, epsAlpha = 0.02) {
+  if (!actual || !expected || actual.length !== expected.length) return false;
+  return actual.every((c, i) => Math.abs(c.r - expected[i].r) <= 3 && Math.abs(c.g - expected[i].g) <= 3 &&
+    Math.abs(c.b - expected[i].b) <= 3 && near(c.a, expected[i].a, epsAlpha));
+}
+function checkColors(name, actual, expectedVars, expected) {
+  const actualColors = parseColors(actual);
+  const expectedColors = expectedVars.map((k) => parseColors(expected[k])[0]);
+  check(name, sameColors(actualColors, expectedColors), `got ${actualColors.map(colorString).join(' / ') || actual}; want ${expectedColors.map(colorString).join(' / ')}`);
+}
+
+async function postConfig(patch) {
+  const res = await fetch(BASE + '/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Nemesis': '1' }, body: JSON.stringify(patch) });
+  if (!res.ok) throw new Error('config POST failed: ' + res.status);
+  return res.json();
+}
+async function getConfig() { return (await fetch(BASE + '/api/config')).json(); }
+async function waitServer() {
+  for (let i = 0; i < 60; i++) {
+    try { const r = await fetch(BASE + '/api/config'); if (r.ok) return; } catch (e) { /* starting */ }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error('mock server did not start on ' + BASE);
+}
+
+function bridgeScript({ tv, theme, app }) {
+  if (app) {
+    window.Android = {
+      isTelevision: () => tv, version: () => '6.20.0', isScreenPinned: () => false, isHomeApp: () => true,
+      canRequestNotifications: () => true, setNavSounds: () => {}, navSound: () => {}, editableFocus: () => {},
+      screenSleep: () => {}, setChromeTheme: () => {}, requestStorage: () => {}, requestNotifications: () => {},
+      setScreenPinned: () => {}, play: () => {}, playOnline: () => {}, openTrailer: () => {}, choosePlayer: () => {},
+      exportSubtitleForClaude: () => {}, importSubtitleFromClaude: () => {}, setupAioStreams: () => {}, voiceSearch: () => {},
+    };
+  }
+  if (theme) localStorage.setItem('nemesis-theme', theme);
+}
+async function openPage(browser, profile, { theme = 'dark', app = true } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: profile.width, height: profile.height }, deviceScaleFactor: 1, colorScheme: theme === 'light' ? 'light' : 'dark' });
+  const p = await ctx.newPage();
+  p._errors = [];
+  p.on('pageerror', (e) => p._errors.push('PAGEERROR ' + e.message));
+  p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) p._errors.push('CONSOLE ' + m.text()); });
+  await p.addInitScript(bridgeScript, { tv: profile.tv, theme, app });
+  p._ctx = ctx;
+  return p;
+}
+async function goto(p, hash, wait = 650) {
+  await p.goto(`${BASE}/#/${hash}`, { waitUntil: 'domcontentloaded' });
+  await p.waitForFunction(() => document.querySelector('#app')?.children.length > 0, null, { timeout: 8000 }).catch(() => {});
+  await p.waitForTimeout(wait);
+}
+async function closePage(p) { await p._ctx.close(); }
+async function shot(p, name) { if (OUT) await p.screenshot({ path: path.join(OUT, name + '.png') }); }
+
+async function surfaceStyles(p, rail) {
+  return p.evaluate((rail) => {
+    const cs = (sel) => { const el = document.querySelector(sel); if (!el) return null; const s = getComputedStyle(el); return { bg: s.backgroundImage, color: s.backgroundColor, blur: s.backdropFilter || s.webkitBackdropFilter || '' }; };
+    return {
+      top: cs('.top'), nav: cs(rail ? '#navigation' : '#navigation.expanded'), bars: cs('.settings-tabs'),
+      tab: cs('.settings-tab:not(.on)'), set: cs('.set'),
+      vars: Object.fromEntries([...getComputedStyle(document.body)].filter((k) => k.startsWith('--lg-') || k.startsWith('--glass-')).map((k) => [k, getComputedStyle(document.body).getPropertyValue(k).trim()])),
+      theme: document.documentElement.dataset.theme, rail: document.body.classList.contains('nav-rail'),
+    };
+  }, rail);
+}
+async function openSheetStyles(p) {
+  await p.evaluate(() => {
+    sheet('<h3>Automated check</h3><button class="opt"><span>First option</span></button><button class="opt"><span>Second option</span></button>');
+    toast('Saved');
+  });
+  await p.waitForTimeout(260);
+  return p.evaluate(() => {
+    const cs = (sel) => { const el = document.querySelector(sel); if (!el) return null; const s = getComputedStyle(el); return { bg: s.backgroundImage, color: s.backgroundColor, blur: s.backdropFilter || s.webkitBackdropFilter || '' }; };
+    return { sheet: cs('#sheet'), toast: cs('#toast'), backdrop: cs('#sheet-backdrop') };
+  });
+}
+
+async function testGlass(browser) {
+  console.log('\n== Glass material across devices, themes and transparency 0 / 38 / 70 ==');
+  const matrix = {};
+  for (const profile of [TV, WIDE, PHONE]) {
+    for (const theme of ['dark', 'light']) {
+      const light = theme === 'light';
+      matrix[profile.name + '-' + theme] = {};
+      for (const t of [0, 38, 70]) {
+        await postConfig({ glassTransparency: t, glassColor: '#232646', uiLanguage: 'en', uiZoom: 100 });
+        const p = await openPage(browser, profile, { theme });
+        await goto(p, 'settings', 750);
+        const rail = profile.width >= 1000 || profile.tv;
+        let styles;
+        if (rail) {
+          styles = await surfaceStyles(p, true);
+          const expected = await p.evaluate(({ t, light }) => {
+            const exp = AtlasGlass.tokens({ glassColor: '#232646', glassTransparency: t }, { light });
+            const body = getComputedStyle(document.body);
+            return { vars: exp.vars, layers: exp.alphas, mismatched: Object.entries(exp.vars).filter(([k, v]) => body.getPropertyValue(k).trim() !== v).map(([k, v]) => [k, body.getPropertyValue(k).trim(), v]) };
+          }, { t, light });
+          const tag = `${profile.name} ${theme} ${t}%`;
+          check(`${tag}: JS tokens for all glass variables applied`, expected.mismatched.length === 0, JSON.stringify(expected.mismatched.slice(0, 3)));
+          checkColors(`${tag}: header uses chrome tokens`, styles.top?.bg, ['--lg-chrome-top', '--lg-chrome-bottom'], styles.vars);
+          checkColors(`${tag}: rail uses chrome tokens`, styles.nav?.bg, ['--lg-chrome-top', '--lg-chrome-bottom'], styles.vars);
+          checkColors(`${tag}: settings tabs bar uses chrome tokens`, styles.bars?.bg, ['--lg-chrome-top', '--lg-chrome-bottom'], styles.vars);
+          checkColors(`${tag}: inactive settings tab uses card token`, styles.tab?.color, ['--lg-card'], styles.vars);
+          checkColors(`${tag}: settings card uses card gradient`, styles.set?.bg, ['--lg-card', '--lg-card-low'], styles.vars);
+          const expectedBlur = profile.tv ? 'blur(18px)' : 'blur(22px)';
+          check(`${tag}: header/rail/settings bar blur follows ${expectedBlur}`, [styles.top, styles.nav, styles.bars].every((s) => (s?.blur || '').includes(expectedBlur)), [styles.top?.blur, styles.nav?.blur, styles.bars?.blur].join(' | '));
+          check(`${tag}: content cards never use live blur`, (styles.set?.blur || 'none') === 'none', styles.set?.blur);
+          matrix[profile.name + '-' + theme][t] = { set: styles.set?.bg, top: styles.top?.bg, layers: expected.layers };
+          await shot(p, `ui-${profile.name}-${theme}-settings-${t}`);
+        } else {
+          // Drawer mode: closed toggle = chrome; open drawer = overlay; content + bars remain the same.
+          const closed = await p.evaluate(() => { const el = document.querySelector('#navigation:not(.expanded) #menu-toggle'); const s = getComputedStyle(el); return { bg: s.backgroundImage, blur: s.backdropFilter || s.webkitBackdropFilter || '' }; });
+          const expected = await p.evaluate(({ t, light }) => {
+            const exp = AtlasGlass.tokens({ glassColor: '#232646', glassTransparency: t }, { light });
+            return { vars: exp.vars, layers: exp.alphas };
+          }, { t, light });
+          await p.click('#menu-toggle'); await p.waitForTimeout(420);
+          styles = await surfaceStyles(p, false);
+          const tag = `${profile.name} ${theme} ${t}%`;
+          checkColors(`${tag}: floating Menu toggle uses chrome tokens`, closed.bg, ['--lg-chrome-top', '--lg-chrome-bottom'], styles.vars);
+          check(`${tag}: floating Menu toggle uses chrome blur (22px)`, closed.blur.includes('blur(22px)'), closed.blur);
+          checkColors(`${tag}: drawer uses overlay gradient tokens`, styles.nav?.bg, ['--lg-overlay-top', '--lg-overlay-mid', '--lg-overlay-bottom'], styles.vars);
+          check(`${tag}: drawer blur is heavy (30px)`, (styles.nav?.blur || '').includes('blur(30px)'), styles.nav?.blur);
+          checkColors(`${tag}: settings bars use chrome tokens`, styles.bars?.bg, ['--lg-chrome-top', '--lg-chrome-bottom'], styles.vars);
+          checkColors(`${tag}: settings card uses card gradient`, styles.set?.bg, ['--lg-card', '--lg-card-low'], styles.vars);
+          check(`${tag}: content cards never use live blur`, (styles.set?.blur || 'none') === 'none', styles.set?.blur);
+          matrix[profile.name + '-' + theme][t] = { set: styles.set?.bg, top: closed.bg, layers: expected.layers };
+          await shot(p, `ui-${profile.name}-${theme}-drawer-${t}`);
+          await p.keyboard.press('Escape'); await p.waitForTimeout(250);
+        }
+        // Sheet + toast use overlay tokens; sheet blur follows device class.
+        const sheetStyles = await openSheetStyles(p);
+        const tag = `${profile.name} ${theme} ${t}%`;
+        checkColors(`${tag}: action sheet uses overlay gradient tokens`, sheetStyles.sheet?.bg, ['--lg-overlay-top', '--lg-overlay-mid', '--lg-overlay-bottom'], styles.vars);
+        checkColors(`${tag}: toast uses overlay tokens`, sheetStyles.toast?.bg, ['--lg-overlay-top', '--lg-overlay-bottom'], styles.vars);
+        check(`${tag}: action sheet blur ${profile.tv ? 'lighter TV blur (18px)' : 'heavy blur (30px)'}`, (sheetStyles.sheet?.blur || '').includes(profile.tv ? 'blur(18px)' : 'blur(30px)'), sheetStyles.sheet?.blur);
+        check(`${tag}: no page errors`, p._errors.length === 0, p._errors.slice(0, 3).join(' | '));
+        await closePage(p);
+      }
+      // 0 % must be visibly more solid than 38 %, which is more solid than 70 %.
+      const layerAlpha = (t, key) => matrix[profile.name + '-' + theme][t].layers[key];
+      const text = `${profile.name} ${theme}`;
+      check(`${text}: card, chrome and overlay opacity all fall from 0 % to 70 %`,
+        layerAlpha(0, 'card') > layerAlpha(38, 'card') && layerAlpha(38, 'card') > layerAlpha(70, 'card') &&
+        layerAlpha(0, 'chromeTop') > layerAlpha(38, 'chromeTop') && layerAlpha(38, 'chromeTop') > layerAlpha(70, 'chromeTop') &&
+        layerAlpha(0, 'overlayTop') > layerAlpha(38, 'overlayTop') && layerAlpha(38, 'overlayTop') > layerAlpha(70, 'overlayTop'));
+      check(`${text}: 0 % is fully solid for overlays/chrome and near-opaque for cards`,
+        layerAlpha(0, 'overlayTop') === 1 && layerAlpha(0, 'chromeTop') === 1 && layerAlpha(0, 'card') >= 0.84);
+      check(`${text}: 70 % cards keep a readable floor and stay translucent`,
+        layerAlpha(70, 'card') >= (light ? 0.28 : 0.09) && layerAlpha(70, 'card') <= 0.36 && layerAlpha(70, 'overlayTop') <= (light ? 0.40 : 0.30));
+      if (light) check(`${text}: light cards respond strongly (not pinned at 0.16 alpha)`,
+        layerAlpha(0, 'card') - layerAlpha(38, 'card') > 0.25 && layerAlpha(38, 'card') - layerAlpha(70, 'card') > 0.2);
+    }
+  }
+  // TV and wide use the same material recipe (only blur radius differs): identical tokens at each transparency.
+  for (const theme of ['dark', 'light']) for (const t of [0, 38, 70]) {
+    check(`tv/wide parity ${theme} ${t}%: same card & overlay alpha`, !!(matrix['tv-' + theme][t] && matrix['wide-' + theme][t]) &&
+      near(matrix['tv-' + theme][t].layers.card, matrix['wide-' + theme][t].layers.card, 1e-6) &&
+      near(matrix['tv-' + theme][t].layers.overlayTop, matrix['wide-' + theme][t].layers.overlayTop, 1e-6));
+  }
+  // Custom tint flows from Config -> tokens -> computed surfaces.
+  await postConfig({ glassTransparency: 38, glassColor: '#0c2d3e', uiLanguage: 'en', uiZoom: 100 });
+  const custom = await openPage(browser, TV, { theme: 'dark' });
+  await goto(custom, 'settings', 750);
+  const customInfo = await custom.evaluate(() => {
+    const exp = AtlasGlass.tokens({ glassColor: '#0c2d3e', glassTransparency: 38 }, { light: false });
+    const mid = getComputedStyle(document.body).getPropertyValue('--lg-overlay-mid').trim();
+    const top = getComputedStyle(document.querySelector('.top')).backgroundImage;
+    return { mid, exp: exp.vars['--lg-overlay-mid'], top, rgb: parseCssColor(mid) };
+    function parseCssColor(v) { const m = v.match(/rgba?\(([^)]+)\)/); return m ? m[1].split(',').map(Number).slice(0, 3) : null; }
+  });
+  check('custom tint #0c2d3e reaches body tokens', customInfo.mid === customInfo.exp && JSON.stringify(customInfo.rgb) === JSON.stringify([12, 45, 62]), customInfo.mid);
+  checkColors('custom tint reaches header chrome gradient', customInfo.top, ['--lg-chrome-top', '--lg-chrome-bottom'], (await surfaceStyles(custom, true)).vars);
+  await closePage(custom);
+  await postConfig({ glassTransparency: 38, glassColor: '#232646' });
+}
+
+async function testSettingsControls(browser) {
+  console.log('\n== Real Settings controls: slider + colour swatches persist and apply ==');
+  await postConfig({ glassTransparency: 38, glassColor: '#232646', uiLanguage: 'en', uiZoom: 100 });
+  const p = await openPage(browser, TV, { theme: 'light' });
+  await goto(p, 'settings', 750);
+  const alphaOf = () => p.evaluate(() => getComputedStyle(document.body).getPropertyValue('--lg-card').trim());
+  const initial = parseColors(await alphaOf())[0];
+  check('light settings load at 38 % with a visible glass card', initial && near(initial.a, 0.561, 0.02), colorString(initial));
+  await p.evaluate(() => { const r = document.querySelector('#glass-transparency'); r.value = '70'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); });
+  await p.waitForTimeout(450);
+  const cfg70 = await getConfig();
+  check('slider input updates preview immediately and POST saves 70 %', cfg70.glassTransparency === 70 && near(parseColors(await alphaOf())[0].a, 0.304, 0.02), `cfg=${cfg70.glassTransparency} alpha=${await alphaOf()}`);
+  await p.reload({ waitUntil: 'domcontentloaded' }); await p.waitForTimeout(900);
+  const persisted = parseColors(await p.evaluate(() => getComputedStyle(document.body).getPropertyValue('--lg-card').trim()))[0];
+  check('70 % light card persists after reload and renders near 0.30 alpha', persisted && near(persisted.a, 0.304, 0.03), colorString(persisted));
+  await p.click('[data-glass-color="#0c2d3e"]'); await p.waitForTimeout(450);
+  const cfgColor = await getConfig();
+  const oceanInfo = await p.evaluate(() => ({
+    actual: getComputedStyle(document.body).getPropertyValue('--lg-overlay-mid').trim(),
+    expected: AtlasGlass.tokens({ glassColor: '#0c2d3e', glassTransparency: 70 }, { light: true }).vars['--lg-overlay-mid'],
+  }));
+  const ocean = parseColors(oceanInfo.actual)[0], oceanExpected = parseColors(oceanInfo.expected)[0];
+  check('colour swatch saves Ocean tint and updates tokens (white-mixed in light theme, glass alpha kept)',
+    cfgColor.glassColor === '#0c2d3e' && sameColors([ocean], [oceanExpected]) && ocean && near(ocean.a, 0.42, 0.02), `${colorString(ocean)} vs ${colorString(oceanExpected)} cfg=${cfgColor.glassColor}`);
+  check('no page errors while changing glass settings', p._errors.length === 0, p._errors.join(' | '));
+  await closePage(p);
+  await postConfig({ glassTransparency: 38, glassColor: '#232646' });
+}
+
+async function testRail(browser) {
+  console.log('\n== TV / wide rail navigation (D-pad + visibility) ==');
+  await postConfig({ glassTransparency: 38, glassColor: '#232646', uiLanguage: 'en', uiZoom: 100 });
+  for (const profile of [TV, WIDE]) {
+    const p = await openPage(browser, profile, { theme: 'dark' });
+    await goto(p, 'home', 800);
+    const tag = `${profile.name} rail`;
+    const railInfo = await p.evaluate(() => {
+      const nav = document.querySelector('#navigation').getBoundingClientRect();
+      const links = [...document.querySelectorAll('#tabs a')].map((a) => ({ tab: a.dataset.tab, r: a.getBoundingClientRect(), active: a.classList.contains('on'), visible: a.getClientRects().length > 0 }));
+      const toggle = document.querySelector('#menu-toggle').getBoundingClientRect();
+      return { body: document.body.classList.contains('nav-rail'), toggleVisible: toggle.width > 0 && toggle.height > 0, nav, links, navClientH: document.querySelector('#navigation').clientHeight, navScrollH: document.querySelector('#navigation').scrollHeight };
+    });
+    check(`${tag}: body uses persistent rail and hides the overlay Menu button`, railInfo.body && !railInfo.toggleVisible);
+    check(`${tag}: all 8 destinations including Settings fit inside the rail`, railInfo.links.length === 8 && railInfo.links.every((l) => l.visible && l.r.top >= railInfo.nav.top - 1 && l.r.bottom <= railInfo.nav.bottom + 1 && l.r.left >= railInfo.nav.left - 1 && l.r.right <= railInfo.nav.right + 1) && railInfo.navScrollH <= railInfo.navClientH + 1,
+      railInfo.links.map((l) => `${l.tab}:${Math.round(l.r.top)}-${Math.round(l.r.bottom)}`).join(' '));
+    check(`${tag}: Home is the active item on the Home page`, railInfo.links.filter((l) => l.active).map((l) => l.tab).join(',') === 'home');
+    // Left from content enters the rail, Up/Down moves, Right returns to the exact control.
+    await p.focus('.home-feature a'); await p.waitForTimeout(60);
+    await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(120);
+    let st = await p.evaluate(() => ({ inRail: !!document.activeElement.closest('#tabs'), tab: document.activeElement.dataset?.tab, outline: getComputedStyle(document.activeElement).outlineStyle }));
+    check(`${tag}: ArrowLeft at the content edge focuses the active rail item`, st.inRail && st.tab === 'home', JSON.stringify(st));
+    check(`${tag}: focused rail item shows a visible focus ring`, st.outline === 'solid');
+    await p.keyboard.press('ArrowDown'); await p.waitForTimeout(80);
+    const down = await p.evaluate(() => document.activeElement.dataset?.tab);
+    await p.keyboard.press('ArrowUp'); await p.waitForTimeout(80);
+    const up = await p.evaluate(() => document.activeElement.dataset?.tab);
+    check(`${tag}: Down/Up move between rail destinations`, down === 'library' && up === 'home', `${down}, ${up}`);
+    await p.keyboard.press('ArrowRight'); await p.waitForTimeout(150);
+    const returned = await p.evaluate(() => document.activeElement.matches('.home-feature a'));
+    check(`${tag}: Right returns focus to the content control that opened the rail`, returned);
+    await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(100);
+    await p.keyboard.press('ArrowDown'); await p.waitForTimeout(80);
+    await p.keyboard.press('Enter'); await p.waitForTimeout(900);
+    const afterEnter = await p.evaluate(() => ({ hash: location.hash, title: document.querySelector('.top h1')?.textContent?.trim(), active: document.querySelector('#tabs a.on')?.dataset.tab, focusInRail: !!document.activeElement.closest('#tabs'), focusInApp: !!document.activeElement.closest('#app') }));
+    check(`${tag}: Enter opens Library from the rail`, afterEnter.hash === '#/library' && afterEnter.title === 'My Library' && afterEnter.active === 'library', JSON.stringify(afterEnter));
+    check(`${tag}: after navigation focus moves into the page content`, !afterEnter.focusInRail && afterEnter.focusInApp, JSON.stringify(afterEnter));
+    // Settings destination reachable via keyboard: Enter on Settings.
+    await p.keyboard.press('Tab'); // harmless; next we use direct rail flow: focus content then ArrowLeft, then Down steps / click Settings link
+    await p.focus('.top, #app'); // no-op fallback if not focusable
+    await p.evaluate(() => document.querySelector('#tabs a[data-tab="settings"]').focus());
+    await p.keyboard.press('Enter'); await p.waitForTimeout(900);
+    const onSettings = await p.evaluate(() => ({ hash: location.hash, title: document.querySelector('.top h1')?.textContent?.trim(), active: document.querySelector('#tabs a.on')?.dataset.tab }));
+    check(`${tag}: Settings destination opens the Settings page and stays highlighted`, onSettings.hash === '#/settings' && onSettings.title === 'Settings' && onSettings.active === 'settings', JSON.stringify(onSettings));
+    // Wrapped settings tabs cloud: no clipping, all 10 reachable by D-pad, rows move with Up/Down.
+    const tabsInfo = await p.evaluate(() => {
+      const bar = document.querySelector('.settings-tabs').getBoundingClientRect();
+      const barEl = document.querySelector('.settings-tabs');
+      const tabs = [...document.querySelectorAll('.settings-tab')].map((b) => ({ key: b.dataset.settingsTab, r: b.getBoundingClientRect(), top: Math.round(b.getBoundingClientRect().top), text: b.textContent.trim() }));
+      return { bar: { l: bar.left, r: bar.right, t: bar.top, b: bar.bottom, h: bar.height }, tabs, rows: [...new Set(tabs.map((t) => t.top))].length, clientW: barEl.clientWidth, scrollW: barEl.scrollWidth, overflow: getComputedStyle(barEl).overflowX };
+    });
+    check(`${tag}: all 10 settings tabs fit inside the wrapped tab cloud, none clipped`, tabsInfo.tabs.length === 10 &&
+      tabsInfo.tabs.every((t) => t.r.left >= tabsInfo.bar.l - 1 && t.r.right <= tabsInfo.bar.r + 1 && t.r.top >= tabsInfo.bar.t - 1 && t.r.bottom <= tabsInfo.bar.b + 1) &&
+      tabsInfo.scrollW <= tabsInfo.clientW + 1, `h=${tabsInfo.bar.h} rows=${tabsInfo.rows} sw=${tabsInfo.scrollW}/${tabsInfo.clientW}`);
+    if (profile.tv) check(`${tag}: 960x540 wraps the tabs into multiple rows (no hidden tabs)`, tabsInfo.rows >= 2 && tabsInfo.bar.h > 62, `rows=${tabsInfo.rows} h=${tabsInfo.bar.h}`);
+    await p.focus('[data-settings-tab="general"]'); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(100);
+    const rightTab = await p.evaluate(() => document.activeElement.dataset?.settingsTab);
+    check(`${tag}: Right moves from General to Xiaomi remote tab`, rightTab === 'remote', String(rightTab));
+    await p.focus('[data-settings-tab="general"]'); await p.keyboard.press('ArrowDown'); await p.waitForTimeout(100);
+    const downTab = await p.evaluate(() => { const el = document.activeElement; const bar = document.querySelector('.settings-tabs').getBoundingClientRect(); return { key: el.dataset?.settingsTab, text: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 30), inBar: !!el.closest('.settings-tabs'), inApp: !!el.closest('#app'), top: el.getBoundingClientRect().top, barTop: bar.top, barBottom: bar.bottom }; });
+    if (tabsInfo.rows > 1) check(`${tag}: Down from the first settings row moves to a tab in the wrapped second row`, downTab.inBar && downTab.key !== 'general' && downTab.top > downTab.barTop + 20, JSON.stringify(downTab));
+    else check(`${tag}: in a single-row tab cloud, Down moves to content below the tabs`, !downTab.inBar && downTab.inApp && downTab.top >= downTab.barBottom - 2, JSON.stringify(downTab));
+    check(`${tag}: no page errors during rail navigation`, p._errors.length === 0, p._errors.join(' | '));
+    await shot(p, `ui-${profile.name}-rail-settings`);
+    await closePage(p);
+  }
+}
+
+async function testDrawer(browser) {
+  console.log('\n== Phone / short-window drawer navigation ==');
+  await postConfig({ glassTransparency: 38, glassColor: '#232646', uiLanguage: 'en', uiZoom: 100 });
+  const profiles = [PHONE, { name: 'short', width: 900, height: 540, tv: false, app: true }];
+  for (const profile of profiles) {
+    const p = await openPage(browser, profile, { theme: 'dark' });
+    await goto(p, 'home', 800);
+    const tag = `${profile.name} drawer`;
+    const closed = await p.evaluate(() => {
+      const top = document.querySelector('.top').getBoundingClientRect();
+      const togg = document.querySelector('#menu-toggle').getBoundingClientRect();
+      const h1 = document.querySelector('.top h1').getBoundingClientRect();
+      return { rail: document.body.classList.contains('nav-rail'), top: { l: top.left, r: top.right, t: top.top, b: top.bottom }, togg: { l: togg.left, r: togg.right, t: togg.top, b: togg.bottom, w: togg.width, h: togg.height }, h1: { l: h1.left, r: h1.right }, label: document.querySelector('#menu-toggle').getAttribute('aria-label'), text: document.querySelector('#menu-toggle span').textContent, docW: document.documentElement.scrollWidth, viewW: document.documentElement.clientWidth };
+    });
+    check(`${tag}: phone/short layout is a drawer (not rail)`, !closed.rail);
+    check(`${tag}: icon-only Menu button sits inside the header bar and does not cover the title`, closed.togg.w <= 46 && closed.togg.t >= closed.top.t - 1 && closed.togg.b <= closed.top.b + 1 && closed.togg.r <= closed.h1.l, JSON.stringify(closed));
+    check(`${tag}: Menu button has accessible name and no horizontal overflow`, closed.label === 'Menu' && closed.text === 'Menu' && closed.docW <= closed.viewW + 1, `${closed.label}/${closed.text} ${closed.docW}/${closed.viewW}`);
+    // Keyboard entry from content opens the drawer, focuses the active item; Right closes and returns focus.
+    await p.focus('.home-feature a'); await p.waitForTimeout(80);
+    await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(450);
+    let open = await p.evaluate(() => {
+      const nav = document.querySelector('#navigation'); const r = nav.getBoundingClientRect();
+      const links = [...document.querySelectorAll('#tabs a')].map((a) => ({ tab: a.dataset.tab, r: a.getBoundingClientRect(), visible: a.getClientRects().length > 0 }));
+      const toggle = document.querySelector('#menu-toggle');
+      return { expanded: nav.classList.contains('expanded'), hiddenShade: document.querySelector('#menu-shade').hidden, role: nav.getAttribute('role'), modal: nav.getAttribute('aria-modal'), activeInTabs: !!document.activeElement.closest('#tabs'), activeTab: document.activeElement.dataset?.tab, label: toggle.getAttribute('aria-label'), text: toggle.querySelector('span').textContent, links, r, vh: innerHeight, vw: innerWidth, guide: getComputedStyle(document.querySelector('.nav-guide')).display, inert: document.querySelector('#app').inert, overflowY: getComputedStyle(document.querySelector('#tabs')).overflowY };
+    });
+    check(`${tag}: ArrowLeft at edge opens the drawer dialog and focuses the active link`, open.expanded && !open.hiddenShade && open.role === 'dialog' && open.modal === 'true' && open.activeInTabs && open.activeTab === 'home' && open.inert, JSON.stringify({ expanded: open.expanded, activeTab: open.activeTab, role: open.role }));
+    check(`${tag}: Close button label changes and drawer fits inside the viewport`, open.label === 'Close' && open.text === 'Close' && open.r.top >= 0 && open.r.left >= 0 && open.r.bottom <= open.vh + 1 && open.r.right <= open.vw + 1, `${open.label}/${open.text} rect=${JSON.stringify(open.r)} vh=${open.vh}`);
+    // Walk to Settings by keyboard (wrapped/scrolling list must keep it visible). Starting focus can be active link; ensure Home first.
+    await p.evaluate(() => document.querySelector('#tabs a[data-tab="home"]').focus());
+    for (let i = 0; i < 7; i++) { await p.keyboard.press('ArrowDown'); await p.waitForTimeout(50); }
+    const walked = await p.evaluate(() => { const a = document.activeElement; const r = a.getBoundingClientRect(); const n = document.querySelector('#navigation').getBoundingClientRect(); const guide = getComputedStyle(document.querySelector('.nav-guide')).display; return { tab: a.dataset?.tab, top: r.top, bottom: r.bottom, navTop: n.top, navBottom: n.bottom, guide, scrollable: document.querySelector('#tabs').scrollHeight > document.querySelector('#tabs').clientHeight + 1, navScrollable: document.querySelector('#tabs').scrollTop }; });
+    check(`${tag}: seven Down presses reach Settings and it scrolls into view`, walked.tab === 'settings' && walked.top >= walked.navTop - 1 && walked.bottom <= walked.navBottom + 1, JSON.stringify(walked));
+    if (profile.height <= 640) check(`${tag}: keyboard guide hidden on short screens to leave room for links`, walked.guide === 'none');
+    await p.keyboard.press('ArrowRight'); await p.waitForTimeout(300);
+    const closedAgain = await p.evaluate(() => ({ expanded: document.querySelector('#navigation').classList.contains('expanded'), shadeHidden: document.querySelector('#menu-shade').hidden, inert: document.querySelector('#app').inert, focusHomeLink: document.activeElement.matches('.home-feature a'), label: document.querySelector('#menu-toggle').getAttribute('aria-label') }));
+    check(`${tag}: Right closes the drawer and returns focus to the content control`, !closedAgain.expanded && closedAgain.shadeHidden && !closedAgain.inert && closedAgain.focusHomeLink && closedAgain.label === 'Menu', JSON.stringify(closedAgain));
+    // Click toggle, then Escape closes.
+    await p.click('#menu-toggle'); await p.waitForTimeout(350);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(250);
+    check(`${tag}: Escape closes the open drawer`, await p.evaluate(() => !document.querySelector('#navigation').classList.contains('expanded') && document.querySelector('#menu-shade').hidden));
+    // Title page back button must not sit under the floating Menu button.
+    await goto(p, 'title/series/tt1000003', 800);
+    const titlePos = await p.evaluate(() => { const t = document.querySelector('#menu-toggle').getBoundingClientRect(); const b = document.querySelector('.mtop .back').getBoundingClientRect(); return { tRight: t.right, bLeft: b.left, gap: b.left - t.right, visible: b.width > 0 && t.width > 0 }; });
+    check(`${tag}: title-page Back button clears the floating Menu button`, titlePos.visible && titlePos.gap >= 8, JSON.stringify(titlePos));
+    await closePage(p);
+  }
+  // Settings tabs on phone: wrapped cloud, no horizontal clipping.
+  const p = await openPage(browser, PHONE, { theme: 'dark' });
+  await goto(p, 'settings', 750);
+  const tabsInfo = await p.evaluate(() => {
+    const barEl = document.querySelector('.settings-tabs'); const bar = barEl.getBoundingClientRect();
+    const tabs = [...document.querySelectorAll('.settings-tab')].map((b) => ({ key: b.dataset.settingsTab, r: b.getBoundingClientRect() }));
+    return { bar: { l: bar.left, r: bar.right, t: bar.top, b: bar.bottom, h: bar.height }, tabs, clientW: barEl.clientWidth, scrollW: barEl.scrollWidth, docW: document.documentElement.scrollWidth, viewW: document.documentElement.clientWidth };
+  });
+  check('phone settings: all 10 tabs wrap inside the cloud with no clipping or page overflow', tabsInfo.tabs.length === 10 && tabsInfo.tabs.every((t) => t.r.left >= tabsInfo.bar.l - 1 && t.r.right <= tabsInfo.bar.r + 1 && t.r.top >= tabsInfo.bar.t - 1 && t.r.bottom <= tabsInfo.bar.b + 1) && tabsInfo.scrollW <= tabsInfo.clientW + 1 && tabsInfo.docW <= tabsInfo.viewW + 1, `h=${tabsInfo.bar.h} sw=${tabsInfo.scrollW}/${tabsInfo.clientW} doc=${tabsInfo.docW}/${tabsInfo.viewW}`);
+  await closePage(p);
+}
+
+async function testColumnsAndZoom(browser) {
+  console.log('\n== Title page column D-pad + uiZoom edge ==');
+  await postConfig({ glassTransparency: 38, glassColor: '#232646', uiLanguage: 'en', uiZoom: 100 });
+  const p = await openPage(browser, TV, { theme: 'dark' });
+  await goto(p, 'title/series/tt1000003', 850);
+  await p.focus('.mright [data-ep="tt1000003:1:1"]'); await p.waitForTimeout(60);
+  let stayedRight = true;
+  for (let i = 0; i < 5; i++) {
+    await p.keyboard.press('ArrowDown'); await p.waitForTimeout(70);
+    if (!(await p.evaluate(() => !!document.activeElement.closest('.mright')))) { stayedRight = false; break; }
+  }
+  check('side-by-side title panels: Down stays inside the episodes column', stayedRight);
+  await p.keyboard.press('ArrowUp'); await p.waitForTimeout(70);
+  check('side-by-side title panels: Up stays inside the episodes column', await p.evaluate(() => !!document.activeElement.closest('.mright')));
+  await p.focus('.mleft [data-srv], .mleft .mact'); await p.waitForTimeout(60);
+  await p.keyboard.press('ArrowDown'); await p.waitForTimeout(70);
+  check('side-by-side title panels: Down inside the details column does not jump to episodes', await p.evaluate(() => !document.activeElement.closest('.mright') && (!!document.activeElement.closest('.mleft') || document.activeElement.closest('.mleft') === null)));
+  await closePage(p);
+
+  // uiZoom 130%: everything is larger; the rail must scroll to the focused destination and pages must not overflow sideways.
+  await postConfig({ uiZoom: 130, uiLanguage: 'en' });
+  const z = await openPage(browser, TV, { theme: 'dark' });
+  await goto(z, 'home', 850);
+  check('uiZoom 130% TV: Home has no horizontal overflow', await z.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));
+  await z.focus('.home-feature a'); await z.keyboard.press('ArrowLeft'); await z.waitForTimeout(80);
+  for (let i = 0; i < 7; i++) { await z.keyboard.press('ArrowDown'); await z.waitForTimeout(45); }
+  const zInfo = await z.evaluate(() => { const a = document.activeElement, r = a.getBoundingClientRect(), n = document.querySelector('#navigation').getBoundingClientRect(), tabs = document.querySelector('#tabs'); return { tab: a.dataset?.tab, top: r.top, bottom: r.bottom, navTop: n.top, navBottom: n.bottom, scrolled: tabs.scrollTop > 0 }; });
+  check('uiZoom 130% TV: focusing Settings scrolls the rail so Settings stays visible', zInfo.tab === 'settings' && zInfo.top >= zInfo.navTop - 1 && zInfo.bottom <= zInfo.navBottom + 1 && zInfo.scrolled, JSON.stringify(zInfo));
+  await z.keyboard.press('Enter'); await z.waitForTimeout(850);
+  check('uiZoom 130% TV: Settings still opens with no horizontal overflow', await z.evaluate(() => location.hash === '#/settings' && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));
+  await closePage(z);
+  const zp = await openPage(browser, PHONE, { theme: 'dark' });
+  await goto(zp, 'settings', 850);
+  const phoneZoom = await zp.evaluate(() => { const t = document.querySelector('.settings-tabs'); return { docW: document.documentElement.scrollWidth, viewW: document.documentElement.clientWidth, tabW: t.scrollWidth, tabC: t.clientWidth }; });
+  check('uiZoom 130% phone: Settings tabs wrap with no horizontal overflow', phoneZoom.docW <= phoneZoom.viewW + 1 && phoneZoom.tabW <= phoneZoom.tabC + 1, JSON.stringify(phoneZoom));
+  await closePage(zp);
+  await postConfig({ uiZoom: 100, uiLanguage: 'en' });
+}
+
+async function testGreekAndRemote(browser) {
+  console.log('\n== Greek labels + remote-browser variant ==');
+  await postConfig({ glassTransparency: 38, glassColor: '#232646', uiLanguage: 'el', uiZoom: 100 });
+  const tv = await openPage(browser, TV, { theme: 'dark' });
+  await goto(tv, 'home', 850);
+  const greekRail = await tv.evaluate(() => ({ labels: [...document.querySelectorAll('#tabs a span')].map((s) => s.textContent.trim()), active: document.querySelector('#tabs a.on')?.dataset.tab }));
+  check('Greek rail labels are translated and all fit', greekRail.labels.includes('Αρχική') && greekRail.labels.includes('Ρυθμίσεις') && greekRail.labels.length === 8, greekRail.labels.join(','));
+  await goto(tv, 'settings', 850);
+  const greekTabs = await tv.evaluate(() => { const bar = document.querySelector('.settings-tabs').getBoundingClientRect(); const el = document.querySelector('.settings-tabs'); return { tabs: [...document.querySelectorAll('.settings-tab')].map((b) => ({ r: b.getBoundingClientRect(), text: b.textContent.trim() })), bar, clientW: el.clientWidth, scrollW: el.scrollWidth }; });
+  check('Greek settings tabs stay inside the wrapped cloud without clipping', greekTabs.tabs.every((t) => t.r.left >= greekTabs.bar.left - 1 && t.r.right <= greekTabs.bar.right + 1 && t.r.bottom <= greekTabs.bar.bottom + 1) && greekTabs.scrollW <= greekTabs.clientW + 1 && greekTabs.tabs.some((t) => t.text === 'Ρυθμίσεις' || t.text.includes('Γενικά') || t.text.includes('Γλώσσα') || t.text.length > 0), JSON.stringify(greekTabs.tabs.map((t) => t.text)));
+  check('Greek TV page has no errors', tv._errors.length === 0, tv._errors.join(' | '));
+  await closePage(tv);
+  const phone = await openPage(browser, PHONE, { theme: 'dark' });
+  await goto(phone, 'home', 850);
+  const greekPhone = await phone.evaluate(() => ({ labels: [...document.querySelectorAll('#tabs a span')].map((s) => s.textContent.trim()), label: document.querySelector('#menu-toggle').getAttribute('aria-label'), text: document.querySelector('#menu-toggle span').textContent }));
+  check('Greek phone menu keeps translated labels and accessible name', greekPhone.labels.includes('Αρχική') && greekPhone.label === greekPhone.text && greekPhone.label === 'Μενού', JSON.stringify({ label: greekPhone.label, text: greekPhone.text }));
+  await phone.click('#menu-toggle'); await phone.waitForTimeout(350);
+  const closedLabel = await phone.evaluate(() => ({ label: document.querySelector('#menu-toggle').getAttribute('aria-label'), text: document.querySelector('#menu-toggle span').textContent }));
+  check('Greek phone Close label is translated', closedLabel.label === 'Κλείσιμο' && closedLabel.text === 'Κλείσιμο', JSON.stringify(closedLabel));
+  await closePage(phone);
+  await postConfig({ uiLanguage: 'en' });
+
+  // Remote-browser variant: APP=false (no window.Android), no errors, responsive rail/drawer applies.
+  for (const entry of [{ profile: { name: 'remote-wide', width: 1440, height: 900, tv: false, app: false }, rail: true }, { profile: { name: 'remote-phone', width: 412, height: 915, tv: false, app: false }, rail: false }]) {
+    const p = await openPage(browser, entry.profile, { theme: 'dark', app: false });
+    await goto(p, 'home', 800);
+    const info = await p.evaluate(() => ({ rail: document.body.classList.contains('nav-rail'), hasAndroid: !!window.Android, top: document.querySelector('.top') ? getComputedStyle(document.querySelector('.top')).backgroundImage : '', docW: document.documentElement.scrollWidth, viewW: document.documentElement.clientWidth }));
+    check(`${entry.profile.name}: responsive ${entry.rail ? 'rail' : 'drawer'} without Android bridge, no errors`, info.rail === entry.rail && !info.hasAndroid && p._errors.length === 0 && info.docW <= info.viewW + 1 && /rgba?\(/.test(info.top), JSON.stringify(info));
+    await closePage(p);
+  }
+}
+
+async function testPageSmoke(browser) {
+  console.log('\n== Page smoke, overflow and sheets across representative routes ==');
+  await postConfig({ glassTransparency: 38, glassColor: '#232646', uiLanguage: 'en', uiZoom: 100 });
+  const routes = ['home', 'library', 'discover', 'search', 'downloads', 'local', 'apps', 'settings', 'title/movie/tt1000001', 'title/series/tt1000003', 'calendar', 'sources', 'about', 'config-master', 'categories', 'ai', 'remote-buttons'];
+  for (const profile of [TV, PHONE]) {
+    const p = await openPage(browser, profile, { theme: 'dark' });
+    let bad = [];
+    for (const hash of routes) {
+      p._errors.length = 0;
+      await goto(p, hash, 550);
+      const info = await p.evaluate(() => ({ docW: document.documentElement.scrollWidth, viewW: document.documentElement.clientWidth, bodyText: (document.querySelector('#app')?.innerText || '').trim().length, unable: (document.querySelector('#app')?.innerText || '').includes('Unable to load page') }));
+      if (info.docW > info.viewW + 1 || info.unable || info.bodyText < 20 || p._errors.length) bad.push(`${hash}:${JSON.stringify(info)}:${p._errors.join('|')}`);
+    }
+    check(`${profile.name}: representative pages render with no horizontal overflow, errors or load-failure text`, bad.length === 0, bad.slice(0, 3).join(' ; '));
+    await closePage(p);
+  }
+}
+
+(async () => {
+  const server = spawn(process.execPath, [path.join(__dirname, 'server.js'), WEB, String(PORT)], { stdio: 'ignore' });
+  const stop = () => { try { server.kill(); } catch (e) { /* gone */ } };
+  process.on('exit', stop); process.on('SIGINT', () => { stop(); process.exit(1); });
+  try {
+    await waitServer();
+    const browser = await chromium.launch({ headless: true, ...(CHROME ? { executablePath: CHROME } : {}) });
+    try {
+      await testGlass(browser);
+      await testSettingsControls(browser);
+      await testRail(browser);
+      await testDrawer(browser);
+      await testColumnsAndZoom(browser);
+      await testGreekAndRemote(browser);
+      await testPageSmoke(browser);
+    } finally { await browser.close(); }
+  } finally { stop(); }
+  console.log(`\n${failures ? 'FAILED' : 'ALL PASSED'}: ${passes} passed, ${failures} failed`);
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

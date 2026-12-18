@@ -460,7 +460,7 @@ class MpvPlayerActivity : AppCompatActivity() {
             val position = lastPosition.takeIf { it > 0 } ?: resume.takeIf { it > 0 }
             val k = onlineKey
             if (k == null && PlaybackLauncher.fallback(this, "mpv", id, null, position)) return
-            if (k == null) AlertDialog.Builder(this).setTitle(el("mpv couldn't play this video"))
+            if (k == null) GlassAlertDialog.Builder(this).setTitle(el("mpv couldn't play this video"))
                 .setPositiveButton(el("Switch player")) { _, _ -> choosePlayer() }
                 .setNegativeButton(el("Close")) { _, _ -> finish() }.show()
             else if (!renewed) onlinePlayback.recover(id, k, position, automatic = true)
@@ -554,7 +554,7 @@ class MpvPlayerActivity : AppCompatActivity() {
             Toast.makeText(this, "No audio tracks available", Toast.LENGTH_SHORT).show()
             return
         }
-        AlertDialog.Builder(this).setTitle("Audio tracks")
+        GlassAlertDialog.Builder(this).setTitle("Audio tracks")
             .setSingleChoiceItems(elAll(choices.map { it.label }.toTypedArray()), choices.indexOfFirst { it.selected }) { d, index ->
                 m.setPropertyInt("aid", choices[index].id)
                 d.dismiss()
@@ -643,7 +643,7 @@ class MpvPlayerActivity : AppCompatActivity() {
         val options = listOf("Playback speed", "Picture fit", "Switch player") +
             (if (key != null) listOf("Choose another stream") else emptyList()) +
             (if (U.parseId(id).isEpisode) listOf(IntroController.MENU_LABEL) else emptyList())
-        AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, picked ->
+        GlassAlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, picked ->
             when (options[picked]) {
                 IntroController.MENU_LABEL -> { introCtl.showOpeningOptions(this); return@setItems }
                 "Choose another stream" -> { key?.let { onlinePlayback.recover(id, it, lastPosition, automatic = false) }; return@setItems }
@@ -653,7 +653,7 @@ class MpvPlayerActivity : AppCompatActivity() {
             val setting = if (index == 0) "speed" else "pictureFit"
             val choices = if (index == 0) arrayOf("0.75×", "Normal", "1.25×", "1.5×", "2×") else arrayOf("Fit screen", "Zoom to fill")
             val preset = preferences.getInt(setting, if (index == 0) 1 else 0).coerceIn(choices.indices)
-            AlertDialog.Builder(this).setTitle(if (index == 0) "Playback speed" else "Picture fit")
+            GlassAlertDialog.Builder(this).setTitle(if (index == 0) "Playback speed" else "Picture fit")
                 .setSingleChoiceItems(elAll(choices), preset) { d, value ->
                     preferences.edit().putInt(setting, value).apply()
                     applyPlayback()
@@ -664,7 +664,7 @@ class MpvPlayerActivity : AppCompatActivity() {
 
     private fun subtitleTiming() {
         fun label() = "Subtitle delay: %+.1f s".format(Locale.ROOT, subDelayMs / 1000.0)
-        val dialog = AlertDialog.Builder(this).setTitle(label())
+        val dialog = GlassAlertDialog.Builder(this).setTitle(label())
             .setPositiveButton(el("Later +0.5 s"), null)
             .setNegativeButton(el("Earlier −0.5 s"), null)
             .setNeutralButton(el("Done"), null).create()

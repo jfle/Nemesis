@@ -80,7 +80,7 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
                             it.str("title")?.lineSequence()?.firstOrNull()?.take(100))
                             .joinToString(" · ")
                     }
-                    dialog = AlertDialog.Builder(activity).setTitle(el("Choose a stream"))
+                    dialog = GlassAlertDialog.Builder(activity).setTitle(el("Choose a stream"))
                         .setItems(elAll(labels.toTypedArray())) { _, index ->
                             switch(id, options[index].getString("cid"), position, false)
                         }.setNegativeButton(el("Cancel"), null).show()
@@ -94,7 +94,7 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
         // A playback failure that isn't about the audio language may be the player, not the stream.
         if (!wrongAudio && PlaybackLauncher.fallback(activity, mode, id, key, position)) return
         if (!wrongAudio) PlaybackLauncher.candidate(id, key)?.let { StreamStats.failed(it) }
-        dialog = AlertDialog.Builder(activity).setTitle(title)
+        dialog = GlassAlertDialog.Builder(activity).setTitle(title)
             .setPositiveButton(el("Choose another stream")) { d, _ ->
                 d.dismiss()
                 recover(id, key, position, automatic = false, wrongAudio = wrongAudio)
@@ -112,7 +112,7 @@ internal class OnlinePlayback(private val activity: AppCompatActivity, private v
 
     private fun <T> resolve(title: String, work: () -> T, done: (T) -> Unit) {
         if (activity.isFinishing || activity.isDestroyed) return
-        val pending = AlertDialog.Builder(activity).setTitle(title)
+        val pending = GlassAlertDialog.Builder(activity).setTitle(title)
             .setMessage(el("Contacting your configured sources."))
             .setNegativeButton(el("Cancel"), null).show()
         dialog = pending

@@ -35,7 +35,9 @@ import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
-    private val surfaceColor = Color.rgb(17, 16, 28)
+    private lateinit var root: FrameLayout
+    private val surfaceColor = Color.rgb(6, 7, 17)          // matches the web canvas (#060711) in dark theme
+    private val surfaceLight = Color.rgb(238, 240, 250)     // matches the light canvas (#EEF0FA)
     @Volatile private var foreground = false
     // On a TV the soft keyboard never opens just because a text field gained focus: the field is reached with the
     // remote like any other control, and OK/Enter opens the keyboard when the user actually wants to type.
@@ -61,6 +63,19 @@ class MainActivity : AppCompatActivity() {
     private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         if (!text.isNullOrEmpty()) web.evaluateJavascript("window.voiceSearchResult && window.voiceSearchResult(${JSONObject.quote(text)})", null)
+    }
+
+    /** 6.20: keep the Android system bars and WebView canvas in step with the interface light/dark theme. */
+    private fun applySystemTheme(light: Boolean) {
+        val color = if (light) surfaceLight else surfaceColor
+        window.statusBarColor = color
+        window.navigationBarColor = color
+        root.setBackgroundColor(color)
+        web.setBackgroundColor(color)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
     }
 
     /** Voice search with the remote's microphone or the tablet's, in the interface language. */
@@ -133,7 +148,7 @@ class MainActivity : AppCompatActivity() {
         window.statusBarColor = surfaceColor
         window.navigationBarColor = surfaceColor
 
-        val root = FrameLayout(this).apply { setBackgroundColor(surfaceColor) }
+        root = FrameLayout(this).apply { setBackgroundColor(surfaceColor) }
         web = WebView(this).apply {
             setBackgroundColor(surfaceColor)
             settings.javaScriptEnabled = true
@@ -367,7 +382,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showClaudeExport(uri: Uri) {
-        AlertDialog.Builder(this)
+        GlassAlertDialog.Builder(this)
             .setTitle(tr("Subtitle saved in Downloads", "Ο υπότιτλος αποθηκεύτηκε στις Λήψεις"))
             .setMessage(tr("Attach the text file in Claude and ask it to follow the instructions in the file.",
                 "Επισυνάψτε το αρχείο κειμένου στο Claude και ζητήστε του να ακολουθήσει τις οδηγίες του αρχείου."))
@@ -410,7 +425,7 @@ class MainActivity : AppCompatActivity() {
             minLines = 4
             maxLines = 10
         }
-        AlertDialog.Builder(this)
+        GlassAlertDialog.Builder(this)
             .setTitle(tr("Import Greek subtitle", "Εισαγωγή ελληνικού υποτίτλου"))
             .setView(field)
             .setPositiveButton(tr("Import", "Εισαγωγή")) { _, _ ->
@@ -429,6 +444,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface fun setNavSounds(enabled: Boolean) = runOnUiThread { navSoundsOn = enabled }
+
+        /** 6.20: match Android system bars to the web interface theme. */
+        @JavascriptInterface fun setChromeTheme(light: Boolean) = runOnUiThread { applySystemTheme(light) }
 
         /** Short interface tones: "move" when focus changes item, "enter" when OK opens it. */
         @JavascriptInterface fun navSound(kind: String) = runOnUiThread { if (navSoundsOn) NavSounds.play(kind) }

@@ -31,7 +31,7 @@ internal object PlaybackLauncher {
 
     fun choose(activity: AppCompatActivity, id: String, key: String? = null, current: String? = null) {
         val modes = players.filterKeys { it != current }
-        AlertDialog.Builder(activity).setTitle(el("Open with"))
+        GlassAlertDialog.Builder(activity).setTitle(el("Open with"))
             .setItems(elAll(modes.values.toTypedArray())) { _, which ->
                 if (launch(activity, modes.keys.elementAt(which), id, key) && current != null) activity.finish()
             }.setNegativeButton(el("Cancel"), null).show()
@@ -78,7 +78,7 @@ internal object PlaybackLauncher {
         }
         if (mode == "external") {
             if (headers(online).isNotEmpty()) {
-                AlertDialog.Builder(activity).setTitle(el("This stream needs the built-in player"))
+                GlassAlertDialog.Builder(activity).setTitle(el("This stream needs the built-in player"))
                     .setMessage(el("The source requires request headers that external players may not support."))
                     .setPositiveButton(el("Use Media3")) { _, _ ->
                         if (launch(activity, "media3", id, key) && secondary(activity)) activity.finish()
@@ -88,7 +88,7 @@ internal object PlaybackLauncher {
             if (online != null) {
                 val stream = Uri.parse(online.getString("url"))
                 val picker = OnlineSubtitlePicker(activity, online)
-                AlertDialog.Builder(activity).setTitle(el("External player"))
+                GlassAlertDialog.Builder(activity).setTitle(el("External player"))
                     .setItems(elAll(arrayOf("Choose online subtitles", "Play without online subtitles"))) { _, choice ->
                         if (choice == 0) picker.show { file, _ ->
                             if (launchExternal(activity, stream, file, false)) {

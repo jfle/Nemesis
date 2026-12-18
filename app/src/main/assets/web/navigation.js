@@ -49,6 +49,7 @@ const navTones = (() => {
 })();
 
 const navigation = (() => {
+  const body = document.body;
   const app = document.querySelector('#app');
   const shell = document.querySelector('#navigation');
   const drawer = document.querySelector('#tabs');
@@ -57,9 +58,12 @@ const navigation = (() => {
   const sheet = document.querySelector('#sheet');
   const links = [...drawer.querySelectorAll('a')];
   const selector = 'a[href],button,input,select,textarea,summary,video[controls],[tabindex]';
-  let returnTo = null;
+  // 6.20: TV & wide screens use a persistent glass rail; phones and tablets keep the overlay drawer.
+  const RAIL_MIN_WIDTH = 1000;
+  let returnTo = null;      // element to return to when leaving the drawer or the rail
   let verticalFocus = null;
   let column = null;
+  let railMode = null;
 
   function controls(scope) {
     return [...scope.querySelectorAll(selector)].filter(el =>
@@ -70,6 +74,44 @@ const navigation = (() => {
     if (!el) return;
     el.focus({ preventScroll: true });
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  const isRail = () => body.classList.contains('nav-rail');
+  const isTelevision = () => { try { return window.Android?.isTelevision?.() === true; } catch (e) { return false; } };
+  const wantsRail = () => window.innerWidth >= RAIL_MIN_WIDTH || body.classList.contains('tv') || isTelevision();
+
+  function menuLabel(open) {
+    const fallback = open ? 'Close' : 'Menu';
+    const key = open ? 'NAV_CLOSE' : 'NAV_MENU';
+    const text = typeof t === 'function' ? t(key) : fallback;
+    return !text || text === key ? fallback : text;
+  }
+  function setToggleLabel(open) {
+    const text = menuLabel(open);
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', text);
+    const label = toggle.querySelector('span');
+    if (label) label.textContent = text;
+  }
+
+  /** Switches between rail and drawer mode. Rail mode closes any open overlay and restores page interactivity. */
+  function syncMode() {
+    const wanted = wantsRail();
+    if (wanted === railMode) return;
+    railMode = wanted;
+    if (wanted) {
+      body.classList.remove('menu-open');
+      shell.classList.remove('expanded');
+      shell.removeAttribute('role');
+      shell.removeAttribute('aria-modal');
+      shade.hidden = true;
+      app.inert = false;
+      returnTo = null;
+      setToggleLabel(false);
+    } else if (!shade.hidden) {
+      close(null);
+    }
+    body.classList.toggle('nav-rail', wanted);
   }
 
   // Visible box of a control; items scrolled out of a horizontal strip do not count as the next row's first item.
@@ -156,7 +198,8 @@ const navigation = (() => {
     if (!col) return null;
     if (col.matches('.mleft,.mright')) {
       const other = document.querySelector(col.classList.contains('mleft') ? '.mright' : '.mleft');
-      if (!other || besides(other, col)) return null;
+      // Side-by-side panels navigate as columns; stacked panels on a narrow screen are ordinary rows.
+      if (!other || !besides(other, col)) return null;
     }
     return col;
   }
@@ -176,12 +219,11 @@ const navigation = (() => {
   }
 
   function open() {
-    if (!shade.hidden || !sheet.hidden || document.body.classList.contains('playing')) return;
+    if (isRail() || !shade.hidden || !sheet.hidden || body.classList.contains('playing')) return;
     returnTo = app.contains(document.activeElement) ? document.activeElement : null;
-    document.body.classList.add('menu-open');
+    body.classList.add('menu-open');
     shell.classList.add('expanded');
-    toggle.setAttribute('aria-expanded', 'true');
-    toggle.querySelector('span').textContent = 'Close';
+    setToggleLabel(true);
     shell.setAttribute('role', 'dialog');
     shell.setAttribute('aria-modal', 'true');
     shade.hidden = false;
@@ -190,11 +232,12 @@ const navigation = (() => {
   }
 
   function close(target = returnTo?.isConnected ? returnTo : toggle) {
+    // Rail mode has no overlay to close; a null target from navigation also clears the remembered page control.
+    if (isRail()) { returnTo = null; return false; }
     if (shade.hidden) return false;
-    document.body.classList.remove('menu-open');
+    body.classList.remove('menu-open');
     shell.classList.remove('expanded');
-    toggle.setAttribute('aria-expanded', 'false');
-    toggle.querySelector('span').textContent = 'Menu';
+    setToggleLabel(false);
     shell.removeAttribute('role');
     shell.removeAttribute('aria-modal');
     shade.hidden = true;
@@ -204,13 +247,30 @@ const navigation = (() => {
     return true;
   }
 
-  toggle.onclick = () => shade.hidden ? open() : close();
-  shade.onclick = () => close();
+  /** Moves focus from the page into the persistent rail, remembering the page control for Right/back. */
+  function enterRail() {
+    if (!isRail()) return false;
+    const current = document.activeElement;
+    if (app.contains(current) && current.matches(selector)) returnTo = current;
+    const target = drawer.querySelector('[aria-current]') || links[0];
+    focus(target);
+    return true;
+  }
+
+  /** Returns from the persistent rail to the page control that opened it, or the first page control. */
+  function leaveRail() {
+    const target = returnTo?.isConnected ? returnTo : (controls(app)[0] || toggle);
+    returnTo = null;
+    if (target) focus(target);
+  }
+
+  toggle.onclick = () => { if (!isRail()) (shade.hidden ? open() : close()); };
+  shade.onclick = () => { if (!isRail()) close(); };
   drawer.addEventListener('click', event => {
     const link = event.target.closest('a');
     if (!link) return;
     close(null);
-    if (location.hash === link.hash) focus(controls(app)[0] || toggle);
+    if (location.hash === link.hash) focus(controls(app)[0] || (isRail() ? links[0] : toggle));
   });
 
   // A refresh can replace every node in a page. Match the same action and item,
@@ -282,6 +342,7 @@ const navigation = (() => {
   document.addEventListener('keydown', event => {
     const key = event.key, current = document.activeElement;
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+    if (isRail() && !shade.hidden) close(null);
     if (key === 'Escape' && !shade.hidden) { event.preventDefault(); close(); return; }
     if (key === 'Tab' && !shade.hidden) {
       const items = controls(shell);
@@ -292,6 +353,15 @@ const navigation = (() => {
     if (!['ArrowLeft','ArrowUp','ArrowRight','ArrowDown'].includes(key) || event.shiftKey || keepsArrow(current, key)) return;
     event.preventDefault();
     if (!shade.hidden || shell.contains(current)) {
+      if (isRail()) {
+        if (key === 'ArrowRight') { leaveRail(); return; }
+        if (key === 'ArrowLeft') return;
+        const items = controls(drawer);
+        const index = items.indexOf(current);
+        if (key === 'ArrowUp') focus(items[Math.max(0, (index < 0 ? 0 : index) - 1)]);
+        else if (key === 'ArrowDown') focus(items[Math.min(items.length - 1, index < 0 ? 0 : index + 1)]);
+        return;
+      }
       if (key === 'ArrowRight') {
         const target = returnTo?.isConnected ? returnTo : null;
         close(null);
@@ -322,7 +392,7 @@ const navigation = (() => {
       if (key === 'ArrowUp') {
         if (rowIndex > 0) { verticalFocus = null; focus(cells[(rowIndex - 1) * columns]); return; }
       } else if (key === 'ArrowLeft') {
-        if (i % columns === 0) { open(); return; }
+        if (i % columns === 0) { if (isRail()) enterRail(); else open(); return; }
         verticalFocus = null; focus(cells[i - 1]); return;
       } else if (key === 'ArrowRight') {
         if (i === cells.length - 1 || (i + 1) % columns === 0) return;
@@ -330,25 +400,33 @@ const navigation = (() => {
       }
     }
     const list = controls(sheet.hidden ? app : sheet);
-    if (!list.includes(current)) { focus(list[0] || toggle); return; }
+    if (!list.includes(current)) { focus(list[0] || (isRail() ? drawer.querySelector('[aria-current]') || links[0] : toggle)); return; }
     const vertical = key === 'ArrowUp' || key === 'ArrowDown';
     const next = vertical ? moveInColumn(current, list, key) : moveSideways(current, list, key);
     verticalFocus = vertical ? next : null;
     if (next) focus(next);
-    else if (key === 'ArrowLeft' && sheet.hidden && !document.body.classList.contains('playing')) open();
-    else if (key === 'ArrowUp' && sheet.hidden && !document.body.classList.contains('playing')) focus(toggle);
+    else if (key === 'ArrowLeft' && sheet.hidden && !body.classList.contains('playing')) {
+      if (isRail()) enterRail(); else open();
+    } else if (key === 'ArrowUp' && sheet.hidden && !body.classList.contains('playing') && !isRail()) focus(toggle);
   });
 
   // The collapsed menu button hides while the page scrolls down and comes back on the way up or at the top.
+  // (Rail mode has no floating button; the rail itself never hides.)
   let lastY = window.scrollY;
   window.addEventListener('scroll', () => {
     const y = window.scrollY;
-    if (y < 60) document.body.classList.remove('nav-away');
-    else if (y > lastY + 4) document.body.classList.add('nav-away');
-    else if (y < lastY - 24) document.body.classList.remove('nav-away');
+    if (y < 60) body.classList.remove('nav-away');
+    else if (y > lastY + 4) body.classList.add('nav-away');
+    else if (y < lastY - 24) body.classList.remove('nav-away');
     lastY = y;
   }, { passive: true });
-  window.addEventListener('hashchange', () => document.body.classList.remove('nav-away'));
+  window.addEventListener('hashchange', () => body.classList.remove('nav-away'));
 
-  return { close, remember, restore, controls, focus };
+  window.addEventListener('resize', syncMode);
+  // app.js adds the `tv` class after this script; observe it so TV mode always gets the rail.
+  new MutationObserver(() => { if (wantsRail() !== railMode) syncMode(); }).observe(body, { attributes: true, attributeFilter: ['class'] });
+  syncMode();
+  setToggleLabel(false);
+
+  return { close, remember, restore, controls, focus, isRail, enterRail, leaveRail, syncMode };
 })();

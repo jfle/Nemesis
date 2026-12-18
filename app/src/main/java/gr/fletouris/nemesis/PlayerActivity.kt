@@ -228,7 +228,7 @@ class PlayerActivity : AppCompatActivity() {
         playerPrefs.getInt(key, fallback).coerceIn(0, count - 1)
 
     private fun choose(title: String, labels: Array<String>, selected: Int, change: (Int) -> Unit) {
-        AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(elAll(labels), selected) { dialog, index ->
+        GlassAlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(elAll(labels), selected) { dialog, index ->
             change(index)
             dialog.dismiss()
         }.setNegativeButton(el("Cancel"), null).show()
@@ -254,7 +254,7 @@ class PlayerActivity : AppCompatActivity() {
         val options = listOf("Playback speed", "Picture fit", "Switch player") +
             (if (streamKey != null) listOf("Choose another stream") else emptyList()) +
             (if (U.parseId(id).isEpisode) listOf(IntroController.MENU_LABEL) else emptyList())
-        AlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, which ->
+        GlassAlertDialog.Builder(this).setTitle(el("Playback")).setItems(elAll(options.toTypedArray())) { _, which ->
             if (options[which] == IntroController.MENU_LABEL) {
                 introCtl.showOpeningOptions(this); return@setItems
             }
@@ -958,7 +958,7 @@ class PlayerActivity : AppCompatActivity() {
         group.setOnCheckedChangeListener { _, checked -> ids[checked]?.let { applyChoice(it) } }
         val picker = onlineSubtitles
         val scroll = ScrollView(this).apply { addView(box) }
-        val dialog = AlertDialog.Builder(this).setTitle(el("Subtitles")).setView(scroll)
+        val dialog = GlassAlertDialog.Builder(this).setTitle(el("Subtitles")).setView(scroll)
             .setNeutralButton(el("Appearance")) { _, _ -> showSubtitleAppearance(this, ::applyCaptionStyle) }
             .setPositiveButton(el("Done"), null).create()
         box.addView(playerButton(el(StreamSubSync.MENU_LABEL)) { dialog.dismiss(); listenAndSync() }, 0)
