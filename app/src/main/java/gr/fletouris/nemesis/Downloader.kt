@@ -497,43 +497,101 @@ class Downloader(
     }
     class RetrySoon(msg: String) : Exception(msg)
 
+    /**
+     * Subtitles for a finished download, using the same automatic flow as online playback: built-in subtitles of
+     * the video first, then the best release-matched OpenSubtitles track with the same timing checks, then an
+     * AI translation (through the same translation cache) when needed, and finally a source-language fallback.
+     */
     private fun runSubs(job: Job, video: File) {
         val s = job.j.optJSONObject("subs") ?: JSONObject().also { job.j.put("subs", it) }
         if (job.status != "done" || s.optString("status") != "pending") return
         s.put("status", "fetching")
         save()
+        val cacheDir = File(Core.app.cacheDir, "download-subtitles/${job.id}").apply { mkdirs() }
         try {
-            val hash = runCatching { OsHash.of(video) }.getOrNull()
-            val r = subs.fetchFor(job.j.getString("type"), job.mediaId, video.parentFile!!, video.nameWithoutExtension,
-                job.j.str("filename") ?: video.name, hash, video.length(),
-                attached = job.j.optJSONArray("streamSubtitles"))
+            val type = job.j.getString("type")
+            val filename = job.j.str("filename") ?: video.name
+            val stream = JSONObject().put("type", type).put("mediaId", job.mediaId).put("filename", filename)
+                .put("subtitles", job.j.optJSONArray("streamSubtitles") ?: JSONArray())
+            val found = subs.onlineTracks(stream, video)
+            val translator = ai
+            val translate = translator?.autoFallback() == true
+            val target = Core.ai.targetLang()
+            val preferred = listOf(target) + if (cfg.showSourceFallback) cfg.subtitleSources.filter { it != target } else emptyList()
+            val others = if (cfg.showSourceFallback && found.tracks.none { !it.ai && it.lang == target })
+                found.tracks.filter { !it.ai && it.lang !in preferred && it.lang != "und" }.map { it.lang }.distinct()
+            else emptyList()
+            val attempts = Subtitles.automaticAttempts(found, (preferred + others).distinct(), translate)
+            val durationMs = runCatching { Mkv.read(video, withCues = false)?.durationMs ?: 0L }.getOrDefault(0L)
             val files = (s.optJSONArray("files") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) } }.toMutableSet()
-            files += r.saved; files += r.existing
+            val errors = mutableListOf<String>()
+            var savedFile: File? = null
+            var savedTrack: Subtitles.OnlineTrack? = null
+            for ((track, verifiedOnly) in attempts) {
+                if (savedFile != null) break
+                try {
+                    val temp = if (track.ai) {
+                        if (translator == null) continue
+                        s.put("message", "Translating subtitles…"); save()
+                        val source = subs.onlineTranslationSource(track, durationMs)
+                        val cues = translator.translateOnline(source, track.lang) { done, total ->
+                            val pct = if (total > 0) done * 100 / total else 0
+                            s.put("message", "Translating subtitles… $pct%")
+                        }
+                        subs.writeOnlineTrack(cues, track.lang, cacheDir)
+                    } else {
+                        subs.saveOnlineTrack(track, cacheDir, verifiedOnly = verifiedOnly, durationMs = durationMs)
+                    }
+                    val saved = try { Core.subs.saveTrackForDownload(video, track, temp) } finally { temp.delete() }
+                    savedFile = saved
+                    savedTrack = track
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    errors += "${U.LANG_NAMES[track.lang] ?: track.lang}: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+            // No online subtitle was suitable: translate the video's own text subtitle track (same AI flow and
+            // cache as the built-in streaming translation).
+            if (savedFile == null && translate && translator != null) {
+                val local = library.find(job.mediaId)
+                val source = local?.let { subs.localTranslationSource(it, target) }
+                if (source != null) {
+                    try {
+                        s.put("message", "Translating subtitles…"); save()
+                        val cues = translator.translateOnline(source.cues, target) { done, total ->
+                            val pct = if (total > 0) done * 100 / total else 0
+                            s.put("message", "Translating subtitles… $pct%")
+                        }
+                        val temp = subs.writeOnlineTrack(cues, target, cacheDir)
+                        val saved = try {
+                            Core.library.saveSubtitle(video, target, temp.readText(), "ai", source.label)
+                        } finally { temp.delete() }
+                        savedFile = saved
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        errors += e.message ?: e.javaClass.simpleName
+                    }
+                }
+            }
+            savedFile?.let { files += it.name }
             s.put("files", JSONArray(files.toList()))
             library.invalidate()
             val langs = cfg.subtitleLangs.joinToString("/") { U.LANG_NAMES[it] ?: it }
-            val translator = ai?.takeIf { fallback ->
-                val target = fallback.targetLang()
-                val base = job.j.getString("baseName")
-                fallback.autoFallback() &&
-                    files.none { U.normLang(it.removePrefix("$base.").substringBefore('.')) == target }
-            }
             when {
-                translator != null -> {
-                    s.put("status", "waiting").put("message", "Translating subtitles…"); save()
-                    val o = translator.generate(job.j.getString("type"), job.mediaId, File(job.j.getString("dir")), job.j.getString("baseName"), job.j.str("filename")) { pct ->
-                        s.put("message", "Translating subtitles… $pct%")
-                    }
-                    if (o.file != null) {
-                        files += o.file; s.put("files", JSONArray(files.toList())).put("status", "done").put("message", o.message)
-                        library.invalidate()
-                    } else s.put("status", if (files.isEmpty()) "none" else "done").put("message", o.message)
-                }
+                savedFile != null && savedTrack?.ai == true -> s.put("status", "done").put("message", "AI subtitles created (${savedFile.name})")
+                savedFile != null -> s.put("status", "done").put("message", "Subtitles: ${savedFile.name}")
                 files.isNotEmpty() -> s.put("status", "done").put("message", "${files.size} subtitle file(s)")
-                else -> s.put("status", "none").put("message", if (r.errors.isNotEmpty()) "No $langs subtitles (${r.errors[0]})" else "No $langs subtitles found")
+                else -> s.put("status", "none").put("message",
+                    if (errors.isNotEmpty()) "No $langs subtitles (${errors.first()})"
+                    else if (found.failed) "No $langs subtitles (subtitle search failed)" else "No $langs subtitles found")
             }
-        } catch (e: Exception) { s.put("status", "none").put("message", e.message ?: "error") }
-        save()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            s.put("status", "none").put("message", e.message ?: "error")
+        } finally {
+            cacheDir.deleteRecursively()
+            save()
+        }
     }
 
     /** Hash-matched fetch + timing check for a finished download (runs in the background). */
@@ -544,7 +602,8 @@ class Downloader(
             val sy = syncer ?: return@launch
             val s = job.j.optJSONObject("subs") ?: JSONObject().also { job.j.put("subs", it) }
             s.put("sync", "checking"); save()
-            val rec = runCatching { sy.process(job.j.getString("type"), job.mediaId, video, job.j.str("filename")) }.getOrNull()
+            // runSubs already picked subtitles with the online flow; do not re-fetch different ones here.
+            val rec = runCatching { sy.process(job.j.getString("type"), job.mediaId, video, job.j.str("filename"), fetch = false) }.getOrNull()
             if (rec != null) {
                 val f = rec.optJSONObject("files") ?: JSONObject()
                 s.put("sync", "done").put("files", JSONArray(f.keys().asSequence().toList()))

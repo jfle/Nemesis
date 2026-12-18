@@ -20,11 +20,23 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
     private val scheduled = java.util.concurrent.atomic.AtomicBoolean()
     @Volatile var onRefresh: (() -> Unit)? = null
     @Volatile private var syncing = false
+    @Volatile private var revision = 0L
+
+    /** Increments only when the cached library documents actually change. */
+    fun revision(): Long = revision
+
+    /** Stable content fingerprint of the cached library documents, for derived card caches. */
+    fun fingerprint(): Int = items.values.sortedBy { it.optString("_id") }
+        .joinToString("\u0000") { it.toString() }.hashCode()
+
+    private fun sameItems(a: Map<String, JSONObject>, b: Map<String, JSONObject>): Boolean =
+        a.size == b.size && a.all { (k, v) -> b[k]?.toString() == v.toString() }
 
     fun health() = JSONObject().put("items", items.size).put("lastSync", fetchedAt)
         .put("sync", when {
             syncing -> "Syncing"
             refreshFailed -> "Offline cache"
+            runCatching { Core.nemesis.offline() }.getOrDefault(false) -> "Offline cache"
             fetchedAt == 0L -> "Initial sync"
             System.currentTimeMillis() - fetchedAt > 360_000 -> "Delayed"
             else -> "Current"
@@ -34,9 +46,9 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
         if (account.accountId == null || (!force && !due()) || !scheduled.compareAndSet(false, true)) return
         Thread {
             try {
-                val before = fetchedAt
+                val before = revision
                 all(force, background = true)
-                if (before != fetchedAt) {
+                if (revision != before) {
                     Core.browse.invalidateHistory()
                     onRefresh?.invoke()
                 }
@@ -77,11 +89,16 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
                         if (account.accountId == key) preview = byId(rows)
                     } else account.libraryItems()
                     if (account.accountId == key) {
-                        items = byId(a)
+                        val next = byId(a)
+                        val changed = !sameItems(items, next)
+                        items = next
                         preview = emptyMap()
                         refreshFailed = false
                         fetchedAt = System.currentTimeMillis()
-                        U.writeAtomic(file, JSONArray(items.values).toString())
+                        if (changed) {
+                            revision++
+                            U.writeAtomic(file, JSONArray(items.values).toString())
+                        }
                     }
                 }.onFailure { refreshFailed = true }
                 syncing = false
@@ -90,7 +107,7 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
         return items
     }
 
-    @Synchronized fun clear() { preview = emptyMap(); refreshFailed = false; items = emptyMap(); fetchedAt = 0; attemptedAt = 0; file.delete() }
+    @Synchronized fun clear() { preview = emptyMap(); refreshFailed = false; items = emptyMap(); fetchedAt = 0; attemptedAt = 0; file.delete(); revision++ }
 
     @Synchronized fun cleanAdultHistory(): JSONObject {
         val authKey = account.accountId
@@ -138,6 +155,7 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
         if (changes.isNotEmpty()) {
             account.putLibraryItems(changes, authKey)
             items = items + changes.filter { it.optString("_id").startsWith("tt") }.associateBy { it.getString("_id") }
+            revision++
             U.writeAtomic(file, JSONArray(items.values).toString())
         }
         val cleared = progress().clearPlayback { titleId(it) in matched }
@@ -201,6 +219,7 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
         if (changes.isNotEmpty()) {
             account.putLibraryItems(changes, key)
             items = items + changes.associateBy { it.optString("_id") }
+            revision++
             U.writeAtomic(file, JSONArray(items.values).toString())
         }
         return JSONObject().put("local", local).put("account", changes.size).put("signedIn", true)
@@ -296,6 +315,7 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
         item.put("_mtime", iso(now))
         account.putLibraryItems(listOf(item))
         items = items + (item.optString("_id") to item)
+        revision++
         U.writeAtomic(file, JSONArray(items.values).toString())
     }
 

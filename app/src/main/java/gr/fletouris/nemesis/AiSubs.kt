@@ -51,9 +51,10 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, private val a
 
     fun targetLang(): String = cfg.subtitleLanguage
 
-    fun translateOnline(cues: List<Cue>, code: String, fresh: Boolean = false): List<Cue> {
+    fun translateOnline(cues: List<Cue>, code: String, fresh: Boolean = false,
+                        progress: (Int, Int) -> Unit = { _, _ -> }): List<Cue> {
         android.util.Log.i("NemesisSubtitles", "Online translation started (language=$code, cues=${cues.size})")
-        val result = translateCached(cues, code, fresh)
+        val result = translateCached(cues, code, fresh, progress)
         android.util.Log.i("NemesisSubtitles", "Online translation finished (language=$code, cues=${result.cues.size}, provider=${result.provider})")
         return result.cues
     }

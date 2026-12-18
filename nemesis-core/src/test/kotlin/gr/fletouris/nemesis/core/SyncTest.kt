@@ -123,6 +123,56 @@ class DiffTest {
     }
 }
 
+class DeltaSyncTest {
+    private val key = SessionKey("inst", "p1")
+    private fun sync(http: FakeHttp, kv: MemKv = MemKv(), clock: FakeClock = FakeClock()): NemesisSync {
+        val store = MemStore().apply { save(StoredSession(key, "A", "R", clock.now, 900_000, null)) }
+        val client = NemesisClient(http, store, clock, "http://h:8787").also { it.key = key }
+        return NemesisSync(client, kv, { emptyMap() }, { _, _ -> null }, clock)
+    }
+
+    @Test fun pullsDeltaAndFallsBackToCacheOffline() {
+        val clock = FakeClock()
+        var online = true
+        var sinceSeen: String? = "none"
+        val http = FakeHttp { r ->
+            if (!online) throw IOException("offline")
+            assertTrue(r.url.contains("/api/sync/library"))
+            val since = Regex("[?&]since=([^&]+)").find(r.url)?.groupValues?.get(1)
+                ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+            sinceSeen = since
+            when (since) {
+                null -> ok("""{"libraryId":"lib","cursor":"2024-01-01T00:00:01Z","full":true,
+                    "items":[{"id":"i1","mediaType":"movie","tmdbId":"603","title":"Matrix","externalIds":{"imdb":"tt1"},"state":{}}],
+                    "removed":[],"history":[],"continueWatching":[]}""")
+                else -> ok("""{"libraryId":"lib","cursor":"2024-01-01T00:00:02Z","full":false,
+                    "items":[],"removed":[],"history":[],"continueWatching":[]}""")
+            }
+        }
+        val kv = MemKv()
+        val s = sync(http, kv, clock)
+        val first = s.pull()
+        assertEquals(null, sinceSeen)
+        assertEquals("Matrix", first.single().str("name"))
+        val second = s.pull()
+        assertEquals("2024-01-01T00:00:01Z", sinceSeen)
+        assertEquals("Matrix", second.single().str("name"))
+
+        // Offline now: the saved library is returned instead of throwing.
+        online = false
+        val offline = s.pull()
+        assertEquals("Matrix", offline.single().str("name"))
+        assertTrue(s.status().offline)
+        // A fresh instance (app restart) also serves the cache offline.
+        val again = sync(http, kv, clock)
+        online = true
+        val third = again.pull()
+        assertEquals("Matrix", third.single().str("name"))
+        assertEquals("2024-01-01T00:00:02Z", sinceSeen)
+        assertFalse(again.status().offline)
+    }
+}
+
 class MemKv : KeyValueStore {
     val map = mutableMapOf<String, String>()
     override fun read(name: String) = map[name]

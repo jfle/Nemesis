@@ -291,13 +291,14 @@ internal class OnlineSubtitlePicker(
         quiet: Boolean = false, started: CompletableDeferred<Boolean>? = null,
         opener: (Bytes) -> Mkv.Stream? = { Mkv.Stream.open(it, language) },
     ) {
-        val reader = withContext(Dispatchers.IO) { runCatching { opener(streamBytes()) }.getOrNull() }
-        if (reader == null) {
+        val opened = withContext(Dispatchers.IO) { runCatching { opener(streamBytes()) }.getOrNull() }
+        if (opened == null) {
             started?.complete(false)
             if (!quiet) android.widget.Toast.makeText(activity, tr("These built-in subtitles can't be translated (only text subtitles in MKV videos can).",
                 "Αυτοί οι ενσωματωμένοι υπότιτλοι δεν μπορούν να μεταφραστούν (μόνο υπότιτλοι κειμένου σε βίντεο MKV)."), android.widget.Toast.LENGTH_LONG).show()
             return
         }
+        var reader: Mkv.Stream = opened
         val position = { playbackPosition?.invoke() ?: 0L }
         val reference = Subtitles.Match("builtin:${reader.track.number}", language, reader.track.name ?: "Built-in", null, false, 0, "Built-in subtitles")
         val track = Subtitles.OnlineTrack(reference.copy(lang = target), "AI translation", 4, reference, ai = true)
@@ -305,6 +306,7 @@ internal class OnlineSubtitlePicker(
         val previews = ArrayDeque<File>()
         val pending = mutableListOf<Cue>()
         var published = false
+        var translateBackoff = 2_000L
         try {
             var windowStart = position()
             var scanned = windowStart
@@ -328,7 +330,21 @@ internal class OnlineSubtitlePicker(
                         list.mapIndexed { i, c -> if (c.end > c.start) c else c.copy(end = minOf(list.getOrNull(i + 1)?.start ?: (c.start + 3_000), c.start + 5_000).coerceAtLeast(c.start + 700)) }
                     }
                     pending.clear()
-                    val translated = runInterruptible(Dispatchers.IO) { Core.ai.translateOnline(batch, target) }
+                    val translated = try {
+                        runInterruptible(Dispatchers.IO) { Core.ai.translateOnline(batch, target) }
+                    } catch (error: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        if (error is CancellationException) throw error
+                        val permanent = error is ApiError && error.status in 400..499 && error.status !in setOf(408, 429)
+                        if (permanent) throw error
+                        // Keep the cues for the next attempt instead of ending the translation.
+                        pending += batch
+                        android.util.Log.w("NemesisSubtitles", "Built-in subtitle translation batch failed, retrying (${error.javaClass.simpleName}: ${error.message})")
+                        delay(translateBackoff)
+                        translateBackoff = (translateBackoff * 2).coerceAtMost(30_000L)
+                        continue
+                    }
+                    translateBackoff = 2_000L
                     translated.forEach { done[it.start] = it }
                     val file = withContext(Dispatchers.IO) { Core.subs.writeOnlineTrack(done.values.toList(), target, cache) }
                     select(file, track.copy(translationUpdate = published))
@@ -342,7 +358,26 @@ internal class OnlineSubtitlePicker(
                 }
                 if (ended) break
                 if (scanned > now + BUILT_IN_LOOKAHEAD_MS) { delay(2_000); continue }
-                val next = withContext(Dispatchers.IO) { reader.next() }
+                val next = try {
+                    withContext(Dispatchers.IO) { reader.next() }
+                } catch (error: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (error is CancellationException) throw error
+                    // The stream read dropped: reopen from the current position and keep translating.
+                    android.util.Log.w("NemesisSubtitles", "Built-in subtitle reader interrupted, reconnecting (${error.javaClass.simpleName}: ${error.message})")
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { reader.close() } }
+                    delay(1_500L)
+                    val reopened = withContext(Dispatchers.IO) { runCatching { opener(streamBytes()) }.getOrNull() }
+                    if (reopened != null) {
+                        reader = reopened
+                        val resumeAt = maxOf(position(), windowStart)
+                        pending.clear(); windowStart = resumeAt; scanned = resumeAt; ended = false
+                        withContext(Dispatchers.IO) { reader.seek(resumeAt) }
+                    } else {
+                        delay(4_000L)
+                    }
+                    continue
+                }
                 if (next == null) { ended = true; continue }
                 scanned = next.second
                 pending += next.first.filter { it.start >= windowStart - 10_000 && it.start !in done }
@@ -527,9 +562,25 @@ internal class OnlineSubtitlePicker(
         val previews = ArrayDeque<File>()
         for ((pass, indices) in passes.withIndex()) {
             try {
-                val cues = runInterruptible(Dispatchers.IO) {
-                    Core.ai.translateOnline(indices.map(source::get), track.lang, fresh)
+                var backoff = 2_000L
+                var translatedPass: List<Cue>? = null
+                while (translatedPass == null) {
+                    currentCoroutineContext().ensureActive()
+                    try {
+                        translatedPass = runInterruptible(Dispatchers.IO) {
+                            Core.ai.translateOnline(indices.map(source::get), track.lang, fresh)
+                        }
+                    } catch (error: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        if (error is CancellationException) throw error
+                        val permanent = error is ApiError && error.status in 400..499 && error.status !in setOf(408, 429)
+                        if (permanent) throw error
+                        android.util.Log.w("NemesisSubtitles", "Subtitle translation pass failed, retrying (${error.javaClass.simpleName}: ${error.message})")
+                        delay(backoff)
+                        backoff = (backoff * 2).coerceAtMost(30_000L)
+                    }
                 }
+                val cues = translatedPass
                 indices.zip(cues).forEach { (index, cue) -> translated[index] = cue }
                 val finished = pass == passes.lastIndex
                 val visible = translated.filterNotNull()

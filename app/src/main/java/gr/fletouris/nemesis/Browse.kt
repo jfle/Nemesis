@@ -394,14 +394,65 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     // A live event needs the new history, not every series' episode list.
     private val libraryLock = Any()
     fun refreshHistory() {
-        history?.all(force = true)
-        invalidateHistory()
+        val h = history ?: return
+        val before = h.revision()
+        h.all(force = true)
+        if (h.revision() != before) invalidateHistory()
     }
 
     fun invalidateHistory() {
         val account = Core.account.accountId ?: return
         synchronized(libraryLock) {
             client.invalidate("account-library:${OnlinePlayback.sourceKey(account)}")
+        }
+    }
+
+    private val accountCardsFile by lazy { java.io.File(Core.app.filesDir, "data/account-library.json") }
+    private data class CachedCards(val fingerprint: Int, val items: List<JSONObject>, val byId: Map<String, JSONObject>)
+
+    private fun loadAccountCards(account: String): CachedCards? = synchronized(libraryLock) {
+        val j = U.readJson(accountCardsFile) ?: return null
+        if (j.optString("account") != account) return null
+        val a = j.optJSONArray("items") ?: return null
+        val list = (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+        CachedCards(j.optInt("fingerprint", -1), list, list.associateBy { it.optString("id") })
+    }
+
+    private fun saveAccountCards(account: String, fingerprint: Int, items: JSONArray) = synchronized(libraryLock) {
+        runCatching { U.writeAtomic(accountCardsFile, JSONObject().put("account", account).put("fingerprint", fingerprint)
+            .put("at", System.currentTimeMillis()).put("items", items).toString()) }
+    }
+
+    private fun mergeCachedCard(card: JSONObject, cached: JSONObject?) {
+        if (cached == null) return
+        for (key in listOf("total", "watched", "unwatched", "downloaded", "status")) {
+            if (cached.has(key)) card.put(key, cached.opt(key))
+        }
+        cached.optJSONObject("next")?.let { n ->
+            val copy = JSONObject(n.toString())
+            if (copy.has("id")) copy.put("download", stateFor(copy.optString("id")))
+            if (!card.has("next")) card.put("next", copy)
+        }
+    }
+
+    /** Adds the series' episode counts and next episode from live metadata. Throws when metadata is unavailable. */
+    private fun enrichSeriesCard(card: JSONObject, id: String) {
+        val t = title("series", id, summary = true)
+        val seasons = t.getJSONArray("seasons")
+        val eps = (0 until seasons.length()).map { seasons.getJSONObject(it) }.filter { it.getInt("season") > 0 }
+            .flatMap { s -> val a = s.getJSONArray("episodes"); (0 until a.length()).map { a.getJSONObject(it) } }
+            .filter { !it.optBoolean("upcoming") }
+        val watched = eps.count { it.optBoolean("watched") }
+        val dlCount = eps.count { it.getJSONObject("download").getString("state") == "downloaded" }
+        val next = (t.opt("upNext") as? String)?.let { n -> eps.firstOrNull { it.getString("id") == n } }
+            ?: eps.firstOrNull { !it.optBoolean("watched") }
+        val unwatchedAfter = eps.size - watched
+        card.put("total", eps.size).put("watched", watched).put("unwatched", unwatchedAfter).put("downloaded", dlCount)
+            .put("status", when { watched == 0 -> "new"; watched == eps.size -> "watched"; else -> "progress" })
+        next?.let { n ->
+            val p = U.parseId(n.getString("id"))
+            card.put("next", JSONObject().put("id", n.getString("id")).put("code", U.epCode(p.season!!, p.episode!!))
+                .put("title", n.optString("title")).put("pct", n.opt("pct") ?: JSONObject.NULL).put("download", n.getJSONObject("download")))
         }
     }
 
@@ -416,6 +467,21 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             client.invalidate(key)
             throw ApiError(503, "Unable to sync your library. Check the server connection and retry.")
         }
+        val cached = loadAccountCards(account)
+        val fingerprint = h.fingerprint()
+        if (!force && cached != null && cached.fingerprint == fingerprint && cached.byId.isNotEmpty()) {
+            // Nothing changed in the library documents: reuse the saved cards (instant and offline-safe),
+            // only refreshing the local download state.
+            val items = cached.items.map { card ->
+                JSONObject(card.toString()).apply {
+                    if (optString("type") == "movie") put("download", stateFor(optString("id")))
+                    optJSONObject("next")?.let { n -> put("next", JSONObject(n.toString()).put("download", stateFor(n.optString("id")))) }
+                }
+            }
+            return@cached JSONArray(items)
+        }
+        val cachedCards = cached?.byId.orEmpty()
+        val offline = Core.nemesis.offline()
         val items = synced.values
             .filter { !it.optBoolean("removed") || h.lastWatched(it) > 0 }
             .filter { it.optString("type") in setOf("movie", "series") }
@@ -424,40 +490,29 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         }
         val futures = items.map { it ->
             pool.submit<JSONObject?> {
+                val id = it.optString("_id"); val type = it.optString("type")
+                val cached = cachedCards[id]
                 runCatching {
-                    val id = it.optString("_id"); val type = it.optString("type")
                     val card = libraryCard(it, h)
                     if (type == "series") {
-                        val t = title("series", id, summary = true)
-                        val seasons = t.getJSONArray("seasons")
-                        val eps = (0 until seasons.length()).map { seasons.getJSONObject(it) }.filter { it.getInt("season") > 0 }
-                            .flatMap { s -> val a = s.getJSONArray("episodes"); (0 until a.length()).map { a.getJSONObject(it) } }
-                            .filter { !it.optBoolean("upcoming") }
-                        val watched = eps.count { it.optBoolean("watched") }
-                        val dlCount = eps.count { it.getJSONObject("download").getString("state") == "downloaded" }
-                        val next = (t.opt("upNext") as? String)?.let { n -> eps.firstOrNull { it.getString("id") == n } }
-                            ?: eps.firstOrNull { !it.optBoolean("watched") }
-                        val unwatchedAfter = eps.size - watched
-                        card.put("total", eps.size).put("watched", watched).put("unwatched", unwatchedAfter).put("downloaded", dlCount)
-                            .put("status", when { watched == 0 -> "new"; watched == eps.size -> "watched"; else -> "progress" })
-                        next?.let { n ->
-                            val p = U.parseId(n.getString("id"))
-                            card.put("next", JSONObject().put("id", n.getString("id")).put("code", U.epCode(p.season!!, p.episode!!))
-                                .put("title", n.optString("title")).put("pct", n.opt("pct") ?: JSONObject.NULL).put("download", n.getJSONObject("download")))
-                        }
+                        if (!offline) {
+                            runCatching { enrichSeriesCard(card, id) }.onFailure { mergeCachedCard(card, cached) }
+                        } else mergeCachedCard(card, cached)
                     }
                     card
-                }.getOrNull()
+                }.getOrNull() ?: libraryCard(it, h, fetchGenres = false).also { mergeCachedCard(it, cached) }
             }
         }
         pool.shutdown()
         pool.awaitTermination(15, java.util.concurrent.TimeUnit.SECONDS)
         val out = futures.mapIndexed { index, future ->
-            if (future.isDone) runCatching { future.get() }.getOrNull() ?: libraryCard(items[index], h, fetchGenres = false)
-            else libraryCard(items[index], h, fetchGenres = false)
+            if (future.isDone) runCatching { future.get() }.getOrNull() ?: libraryCard(items[index], h, fetchGenres = false).also { mergeCachedCard(it, cachedCards[items[index].optString("_id")]) }
+            else libraryCard(items[index], h, fetchGenres = false).also { mergeCachedCard(it, cachedCards[items[index].optString("_id")]) }
         }
         pool.shutdownNow()
-        JSONArray(out.sortedByDescending { it.optLong("lastWatched") })
+        val sorted = JSONArray(out.sortedByDescending { it.optLong("lastWatched") })
+        if (!offline) saveAccountCards(account, fingerprint, sorted)
+        sorted
         }
     }
 

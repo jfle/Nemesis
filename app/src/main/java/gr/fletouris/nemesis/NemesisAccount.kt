@@ -335,10 +335,13 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     /** Forgets the server entirely. */
     @Synchronized fun forgetServer() { signOut(); saveProfile(null); lastProbes = emptyList() }
 
+    /** True when the last library sync had to fall back to the device cache. */
+    fun offline(): Boolean = sync.status().offline
+
     fun status(): JSONObject {
         val p = profile
         val s = sync.status()
-        return JSONObject().put("configured", p != null).put("signedIn", signedIn)
+        return JSONObject().put("configured", p != null).put("signedIn", signedIn).put("offline", s.offline)
             .put("server", p?.name ?: JSONObject.NULL).put("instanceId", p?.instanceId ?: JSONObject.NULL)
             .put("profile", p?.profileName ?: JSONObject.NULL)
             // Addresses can hold an ingress capability token: only their kind and host are shown.
@@ -369,7 +372,8 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     fun libraryItems(onLibrary: ((JSONArray) -> Unit)? = null): JSONArray {
         if (!signedIn) throw ApiError(400, "Pair this player with your AtlasMedia Server first.")
         try {
-            connect()
+            // Offline: keep going so sync.pull can return the saved library cache.
+            runCatching { connect() }
             val items = withFailover {
                 if (onLibrary == null) sync.pull()
                 else sync.pull { rows -> onLibrary(JSONArray(rows.joinToString(",", "[", "]"))) }

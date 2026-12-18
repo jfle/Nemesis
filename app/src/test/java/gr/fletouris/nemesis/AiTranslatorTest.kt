@@ -67,6 +67,29 @@ class AiTranslatorTest {
         assertTrue(error is ApiError)
     }
 
+    @Test fun splitsABatchWhenTheServerKeepsReturningIncompleteReplies() {
+        val calls = mutableListOf<Int>()
+        val translator = AiTranslator({ lines, _ ->
+            calls += lines.size
+            if (lines.size > 1) lines.dropLast(1).map { "GR $it" } else lines.map { "GR $it" }
+        }, retryDelays = emptyList())
+        val translated = translator.translate(cues.take(4), "Greek") { _, _ -> }
+        assertEquals(listOf("GR Line 1", "GR Line 2", "GR Line 3", "GR Line 4"), translated.map { it.text })
+        assertEquals(listOf(4, 2, 1, 1, 2, 1, 1), calls)
+    }
+
+    @Test fun splitsABatchAfterRetryableServerFailures() {
+        val calls = mutableListOf<Int>()
+        val translator = AiTranslator({ lines, _ ->
+            calls += lines.size
+            if (lines.size > 1) throw ApiError(502, "Server translation failed.")
+            lines.map { "GR $it" }
+        }, retryDelays = listOf(0L))
+        val translated = translator.translate(cues.take(2), "Greek") { _, _ -> }
+        assertEquals(listOf("GR Line 1", "GR Line 2"), translated.map { it.text })
+        assertEquals(listOf(2, 2, 1, 1), calls)
+    }
+
     @Test fun stopsWhenCancelledBetweenBatches() {
         var calls = 0
         val translator = AiTranslator({ lines, _ ->
