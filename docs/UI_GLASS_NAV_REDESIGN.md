@@ -73,20 +73,24 @@
 4. Mock backend completion + automated browser checks + screenshots; iterate on visual findings.
 5. Full Gradle verification and signed dev APK; update changelog/memory.
 
-## 5. Verification record (6.20.0 UI branch)
+## 5. Verification record (6.20.0)
 
 - **Unit / build checks**
   - `node --test tools/ui-mock/glass.test.js`: 9 passed (includes dark-theme light-tint normalization for solid glass).
   - `GlassMaterialTest` (JUnit): 9 passed, 0 failures (verified in `testDebugUnitTest` XML).
   - `./gradlew testDebugUnitTest compileDebugKotlin --quiet --console=plain`: exit 0.
-  - `./gradlew assembleRelease` with the existing release keystore: signed dev APK produced (see workspace outputs).
+  - `./gradlew assembleRelease --quiet --console=plain` with the existing release keystore: signed **AtlasMedia Player 6.20.0 / versionCode 140** APK, certificate `CN=Nemesis Player` (SHA-256 `52befc475df8c08bc19c3166502a15de4695b4ac8ec808a5351afd3075906b8c`); release artifact `outputs\AtlasMediaPlayer-6.20.0.apk` (174,290,914 bytes, sha256 `09389272c8fee0750c68b52b6456af1cbdf81b687407b45b7603e75d9b99ad99`), byte-identical to the `AtlasMediaPlayer-6.20.0-ui-dev.apk` build installed on the TV.
   - `node --check` on `glass.js`, `navigation.js`, `app.js`, `i18n.js`, `saver.js`, `tools/ui-mock/server.js`: clean.
   - `AlertDialog.Builder.show()` bytecode verified to call the virtual `create()`, so `GlassAlertDialog.Builder` styles every dialog created through `.show()` as well as explicit `.create()`.
-- **Browser regression (`tools/ui-mock/ui-check.js`)**: 309 passed, 0 failed, covering:
+- **Follow-up commit `99a24d1` (code 139 -> 140)**
+  - `navigation.js` `keepsArrow`: only Left/Right stay on `input[type=range]`; Up/Down leave the Liquid glass transparency slider for the adjacent row, so the remote is no longer trapped there (Left/Right still adjust the percentage).
+  - `AiTranslator.kt`: final automatic retry delay extended to 15 s (`1, 3, 8, 15 s`), paired with Server 1.18.3 batch splitting for embedded subtitle translation. Changelog updated (`6.20.0`), versionCode bumped to 140, APK rebuilt (same visual assets/UI code as code 139 plus these fixes).
+- **Browser regression (`tools/ui-mock/ui-check.js`)**: **315 passed, 0 failed**, covering:
   - computed glass surfaces vs `AtlasGlass` tokens at 0/38/70 % in dark + light on TV 960×540, wide 1440×900 and phone 412×915;
   - TV/wide parity, TV lighter blur vs wide heavy blur, no live blur on content cards;
   - real Settings slider and colour swatch save/persist/apply;
   - rail D-pad flows (Left/Right focus return, Up/Down, Enter navigation, Settings pinned and reachable, active state);
+  - **transparency slider D-pad checks**: Right/Left change the value and keep slider focus; Down leaves the slider for the row below; Up returns to it (added in `99a24d1`, 6 checks across TV/wide);
   - phone/short-window drawer flows (keyboard entry, Settings reachable and scrolled into view, Right/Escape close and focus return, short-screen guide hidden);
   - settings tab cloud wrapping at 960×540 and phone, all 10 tabs unclipped; keyboard to wrapped row on TV and content below on single-row wide;
   - title-page column navigation + pinned column fix, Greek rail/drawer labels and aria labels, uiZoom 130 %, remote-browser (no Android bridge) variant, representative routes for errors/overflow/sheets.
@@ -99,9 +103,11 @@
   - Removed the stale `/sw.js` service-worker registration that logged a 404 in the browser-remote variant.
   - TV rail fits all 8 destinations including Settings at 960×540; rail scrolls to the focused destination at uiZoom 130 %.
   - Physical-TV check with custom tint `#AD99A8` at 0 % showed white/muted text on a pale solid surface; added a luminance guard in `glass.js` and `GlassMaterial.kt` (light custom tints are darkened toward a deeper shade of the same hue as transparency approaches 0 %, unchanged for default dark tints and at 70 %). Covered by unit + JUnit tests and re-checked on the device.
+  - Only 0.1 px rounding differences between `glass.js` tokens and computed styles; TV/wide use identical tokens, only blur radius differs (TV 18 px, wide 22/30 px).
 - **Physical living TV (`192.168.1.80:5555`, MiTV-AFMU0, 1920×1080, Greek, uiZoom 70, custom glass `#AD99A8`):**
-  - Signed dev artifact: `outputs\AtlasMediaPlayer-6.20.0-ui-dev.apk` (6.20.0 / code 139, 174,290,858 bytes, sha256 `60f9497ed66f55dead0eb71cf24a9f3d76bc38542757f6c7009500c7af3677c4`), installed over 6.19.1. After install: `RemoteWatcher` accessibility still enabled, `ACCESS_RESTRICTED_SETTINGS=allow`, `WRITE_SECURE_SETTINGS` granted, `/api/remote/status` service `on` with mappings intact, HOME role still held.
+  - Release build `outputs\AtlasMediaPlayer-6.20.0.apk` (6.20.0 / code 140, 174,290,914 bytes, sha256 `09389272c8fee0750c68b52b6456af1cbdf81b687407b45b7603e75d9b99ad99`) first installed as `AtlasMediaPlayer-6.20.0-ui-dev.apk` over 6.19.1 at 12:28 on 2026-12-18. After install: `RemoteWatcher` accessibility still enabled, `ACCESS_RESTRICTED_SETTINGS=allow`, `WRITE_SECURE_SETTINGS` granted, `/api/remote/status` service `on`/`bound` with `canRestore=true`, `missing=[]`, mappings intact, HOME role still held.
   - Home screen rendered the persistent rail with Greek labels (Αρχική, Βιβλιοθήκη, Ανακάλυψη, Αναζήτηση, Λήψεις, Τοπικά, Εφαρμογές, Ρυθμίσεις pinned at the bottom).
-  - D-pad verified on device: Down focused Ημερολόγιο, Down moved to Προβολή σειράς (hero CTA), Left entered the rail on Αρχική with a visible focus ring, Down×2 + OK opened Ανακάλυψη (Categories focused on arrival), and `nemesis://open/settings` opened Ρυθμίσεις with all ten Greek tabs visible and the ΄Εκδοση 6.20.0 header.
-  - Glass slider endpoints verified through real Config (with the final tint-guard build): transparency 0 showed solid dark rose-grey header/rail/cards with readable white and muted text; restoring 70 returned the lighter translucent look; original `glassTransparency=70, glassColor=#AD99A8, uiLanguage=el, uiZoom=70` restored afterwards.
+  - D-pad verified on device: Down focused Ημερολόγιο, Down moved to Προβολή σειράς (hero CTA), Left entered the rail on Αρχική with a visible focus ring, Down×2 + OK opened Ανακάλυψη (Categories focused on arrival), and `nemesis://open/settings` opened Ρυθμίσεις with all ten Greek tabs visible and the Έκδοση 6.20.0 header.
+  - Glass slider endpoints verified through real Config (with the final tint-guard build): transparency 0 showed solid dark rose-grey header/rail/cards with readable white and muted text; restoring 70 returned the lighter translucent look; original `glassTransparency=70, glassColor=#AD99A8, uiLanguage=el, uiZoom=70` restored afterwards. After the 12:28 code-140 install, `/api/config` was observed at `glassTransparency=0`, `glassColor=#AD99A8`, `uiLanguage=el`, `uiZoom=70`, `remoteKeysEnabled=true`; remote service stayed on/bound and opening Settings produced no logcat crashes. (At the final release/merge pass later on 2026-12-18 the TV's ADB endpoint was not responding; the code-140 build had already been installed and checked before that.)
   - No `AndroidRuntime` crashes or WebView console interface errors in logcat during the device pass.
+- **Release completion:** branch merged fast-forward into `main`, pushed to `origin/main`, tagged `v6.20.0`, GitHub release `AtlasMedia Player 6.20.0` published with `AtlasMediaPlayer-6.20.0.apk` (see workspace memory / release page).
