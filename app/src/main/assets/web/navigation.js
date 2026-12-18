@@ -307,7 +307,9 @@ const navigation = (() => {
   }, true);
 
   function keepsArrow(el, key) {
-    if (el.matches('video,input[type=range]')) return true;
+    if (el.matches('video')) return true;
+    // A range slider keeps Left/Right to change its value; Up/Down leave it for the next/previous row.
+    if (el.matches('input[type=range]')) return key === 'ArrowLeft' || key === 'ArrowRight';
     if (el.matches('select')) return CSS.supports('selector(:open)') && el.matches(':open');
     if (!el.matches('textarea,input') || el.type === 'checkbox' || el.type === 'radio') return false;
     if (el.selectionStart === null) return key === 'ArrowLeft' || key === 'ArrowRight';

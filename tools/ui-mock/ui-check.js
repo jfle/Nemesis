@@ -324,6 +324,18 @@ async function testRail(browser) {
     const downTab = await p.evaluate(() => { const el = document.activeElement; const bar = document.querySelector('.settings-tabs').getBoundingClientRect(); return { key: el.dataset?.settingsTab, text: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 30), inBar: !!el.closest('.settings-tabs'), inApp: !!el.closest('#app'), top: el.getBoundingClientRect().top, barTop: bar.top, barBottom: bar.bottom }; });
     if (tabsInfo.rows > 1) check(`${tag}: Down from the first settings row moves to a tab in the wrapped second row`, downTab.inBar && downTab.key !== 'general' && downTab.top > downTab.barTop + 20, JSON.stringify(downTab));
     else check(`${tag}: in a single-row tab cloud, Down moves to content below the tabs`, !downTab.inBar && downTab.inApp && downTab.top >= downTab.barBottom - 2, JSON.stringify(downTab));
+    // Glass transparency slider: Left/Right change its value; Down/Up leave the row instead of trapping the remote.
+    await p.focus('#glass-transparency'); await p.waitForTimeout(80);
+    const sliderBefore = Number(await p.evaluate(() => document.querySelector('#glass-transparency').value));
+    await p.keyboard.press('ArrowRight'); await p.waitForTimeout(250);
+    const sliderAfter = await p.evaluate(() => ({ value: Number(document.querySelector('#glass-transparency').value), focused: document.activeElement?.id }));
+    check(`${tag}: Right on the transparency slider changes its value and keeps focus`, sliderAfter.value > sliderBefore && sliderAfter.focused === 'glass-transparency', `${sliderBefore} -> ${sliderAfter.value}, focus=${sliderAfter.focused}`);
+    await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(300);
+    await p.keyboard.press('ArrowDown'); await p.waitForTimeout(150);
+    const belowSlider = await p.evaluate(() => { const el = document.activeElement; const s = document.querySelector('#glass-transparency').getBoundingClientRect(); const r = el.getBoundingClientRect(); return { id: el.id, same: el.id === 'glass-transparency', below: r.top > s.top, label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40) }; });
+    check(`${tag}: Down leaves the transparency slider for the next row`, !belowSlider.same && belowSlider.below, JSON.stringify(belowSlider));
+    await p.keyboard.press('ArrowUp'); await p.waitForTimeout(120);
+    check(`${tag}: Up returns from the next row to the transparency slider`, await p.evaluate(() => document.activeElement?.id === 'glass-transparency'));
     check(`${tag}: no page errors during rail navigation`, p._errors.length === 0, p._errors.join(' | '));
     await shot(p, `ui-${profile.name}-rail-settings`);
     await closePage(p);

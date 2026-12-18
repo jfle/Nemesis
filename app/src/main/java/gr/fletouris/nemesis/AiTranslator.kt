@@ -5,7 +5,7 @@ import java.io.InterruptedIOException
 /** Send bounded requests to AtlasMedia Server and preserve the original cue timestamps. */
 internal class AiTranslator(
     private val translateBatch: (List<String>, String) -> List<String>,
-    private val retryDelays: List<Long> = listOf(1_000L, 3_000L, 8_000L),
+    private val retryDelays: List<Long> = listOf(1_000L, 3_000L, 8_000L, 15_000L),
 ) {
     fun translate(cues: List<Cue>, language: String, progress: (Int, Int) -> Unit): List<Cue> {
         val translated = ArrayList<Cue>(cues.size)
