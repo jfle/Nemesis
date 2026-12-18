@@ -38,6 +38,8 @@ internal object ConfigReplication {
     @Volatile private var listener: NanoHTTPD? = null
     private var lastApplied: String? = null
     private var lastStatus = ""
+    /** Called after replicated settings change, so the foreground UI can apply them at once. */
+    @Volatile var onApplied: (() -> Unit)? = null
 
     fun start() {
         scheduler.execute { runCatching { updateListener() } }
@@ -264,11 +266,21 @@ internal object ConfigReplication {
         val config = snapshot.getJSONObject("settings")
         val digest = SettingsBackups.digest(raw)
         if (force || digest != lastApplied) {
+            val remoteKeysBefore = Core.cfg.remoteKeys
+            val remoteEnabledBefore = Core.cfg.remoteKeysEnabled
             Core.cfg.applySharedSnapshot(config)
             Core.library.invalidate()
             EpisodeAlerts.schedule(Core.app, Core.cfg.episodeAlerts)
             HomeAssistant.refreshDiscovery()
+            if (!Core.cfg.remoteKeysEnabled) {
+                if (remoteEnabledBefore) RemoteWatcher.disableSelfForUser()
+            } else if (!remoteEnabledBefore) {
+                RemoteKeys.startupCheck(Core.app)
+            } else if (remoteKeysBefore != Core.cfg.remoteKeys) {
+                RemoteKeys.onForeground(Core.app)
+            }
             lastApplied = digest
+            onApplied?.invoke()
         }
     }
 }

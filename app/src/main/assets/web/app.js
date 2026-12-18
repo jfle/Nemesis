@@ -3494,6 +3494,12 @@ window.launcherHome = () => {
   else location.hash = '#/home';
 };
 window.appResume = () => { if (/^#\/(downloads|settings|sources|remote-buttons)$|^#\/title\//.test(location.hash)) render(); };
+// Replicated settings from a Config Master arrived: apply interface/glass values and refresh open settings pages.
+window.settingsChanged = async () => {
+  try { await loadLibrary(); } catch (_) { /* keep the current view */ }
+  if (location.hash === '#/settings') drawSettings();
+  else if (location.hash === '#/remote-buttons') drawRemoteButtons();
+};
 
 // ---------------------------------------------------------------- boot
 if (APP) document.body.classList.add('app');

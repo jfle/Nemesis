@@ -2,6 +2,10 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.21.1
+
+- **Config Master now also replicates Xiaomi remote mappings, glass transparency/colour, screen saver settings, Home Assistant device name, Home button/Back behaviour and My Apps page visibility switches.** These were previously device-only and are now included in the shared settings snapshot; followers apply them immediately on the next sync (`window.settingsChanged` refreshes the open Settings/Remote page and interface/glass styling) and remote-service changes re-audit or disable the accessibility service. Follower TVs still need the one-time accessibility permission (`RemoteWatcher` enabled / `ACCESS_RESTRICTED_SETTINGS` allowed) before remote mappings work. Download folder, Wi-Fi access point lock and static language metadata remain device-only.
+
 ## 6.21.0
 
 - **The library is cached on the player and updates incrementally.** AtlasMedia Server 1.19.0 adds `GET /api/sync/library`: the first sync stores the full library, watch history and continue-watching on the device; later online syncs send only changed items, removals and changed history with a `since` cursor. The player keeps its translated library snapshot, raw server state, episode lists and metadata on disk, so reopening the app does not redownload the whole library.

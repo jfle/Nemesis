@@ -470,7 +470,8 @@ class Config(private val ctx: Context) {
     }
 
     companion object {
-        private val DEVICE_SETTINGS = setOf("screenSaver", "homeAssistantDevice", "downloadDir", "translationLanguages", "remoteKeys", "remoteKeysEnabled", "glassTransparency", "glassColor", "myAppsShowRecent", "myAppsShowAll", "homeReturnHome", "homeBackStays", "wifiLockEnabled", "wifiLockSsid", "wifiLockBssid", "wifiLockPassword")
+        private val DEVICE_SETTINGS = setOf("downloadDir", "translationLanguages",
+            "wifiLockEnabled", "wifiLockSsid", "wifiLockBssid", "wifiLockPassword")
         private val WIFI_BSSID = Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
         private val REGION = Regex("[A-Z]{2}")
         private val GLASS_COLOR = Regex("^#[0-9A-Fa-f]{6}$")

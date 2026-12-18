@@ -285,6 +285,9 @@ class MainActivity : AppCompatActivity() {
         Core.history.onRefresh = {
             runOnUiThread { if (foreground) web.evaluateJavascript("window.serverChanged && window.serverChanged()", null) }
         }
+        ConfigReplication.onApplied = {
+            runOnUiThread { if (foreground) web.evaluateJavascript("window.settingsChanged && window.settingsChanged()", null) }
+        }
         Core.history.schedule()
         Core.startServer()
         RemoteKeys.onForeground(this)
@@ -317,6 +320,7 @@ class MainActivity : AppCompatActivity() {
         foreground = false
         Updater.foreground = false
         Core.history.onRefresh = null
+        ConfigReplication.onApplied = null
         Core.nemesis.stopLive()
         // 4.1: hidden apps lock again as soon as AtlasMedia Player leaves the screen (including after opening one of them)
         MyApps.lockAll()
