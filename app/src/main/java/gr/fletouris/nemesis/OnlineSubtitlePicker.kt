@@ -7,6 +7,19 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.coroutines.resume
 
+// The provider status is a synchronous HTTP request. Playback callbacks run on Main.
+internal suspend fun playbackTranslationEnabled(check: () -> Boolean): Boolean =
+    withContext(Dispatchers.IO) { check() }
+
+internal fun shouldTryBuiltInFirst(translate: Boolean, track: Subtitles.OnlineTrack, target: String) =
+    translate && (track.lang != target || track.ai)
+
+internal fun embeddedSources(languages: List<String>, target: String, preferred: List<String>): List<String> =
+    languages.map(AudioLanguages::code).distinct().filter { it != target }
+        .sortedBy { lang ->
+            if (lang == "und") Int.MAX_VALUE else preferred.indexOf(lang).takeIf { it >= 0 } ?: preferred.size
+        }
+
 internal suspend fun awaitSubtitleDuration(duration: () -> Long, timeoutMs: Long = 5_000): Long =
     withTimeoutOrNull(timeoutMs) {
         var length = duration()
@@ -66,20 +79,15 @@ internal class OnlineSubtitlePicker(
         const val BUILT_IN_START_MS = 30_000L
     }
 
-    /** Find a playable match in the user's language order. Manual choices always take precedence. */
     /**
      * Find a playable match in the user's language order. Manual choices always take precedence.
      *
-     * 6.11 order: subtitles in your language built in, then OpenSubtitles ones made for this exact release (file hash
-     * or release name), then a translation of the subtitles built into the video (their timing is the video's own),
-     * then other OpenSubtitles ones in your language, then a translation of an OpenSubtitles subtitle, and only then
-     * an untranslated subtitle in a source language. [builtInLanguages] are
-     * the video's own text subtitle languages as the player sees them.
+     * Try every available target-language candidate before translating the video's own text
+     * or an online subtitle. Untranslated source languages are the last resort.
      */
     fun selectPreferred(duration: () -> Long, embeddedLanguage: String? = null, builtInLanguages: List<String> = emptyList(),
                         select: (File, Subtitles.OnlineTrack) -> Unit) {
         cancelAutomatic()
-        val translate = Core.ai.autoFallback()
         val target = Core.ai.targetLang()
         // Your subtitle language, then (as a last resort, untranslated) your translation source languages.
         val preferred = listOf(target) + if (Core.cfg.showSourceFallback) Core.cfg.subtitleSources.filter { it != target } else emptyList()
@@ -88,6 +96,7 @@ internal class OnlineSubtitlePicker(
         if (languages.isEmpty()) return
         progress(Progress.Searching)
         automatic = scope.launch {
+            val translate = playbackTranslationEnabled { Core.ai.autoFallback() }
             val found = runCatching { withContext(Dispatchers.IO) { Core.subs.onlineTracks(stream, downloaded) } }.getOrNull()
             if (found == null) {
                 if (translate && tryBuiltInTranslation(builtInLanguages, target, select)) return@launch
@@ -107,9 +116,8 @@ internal class OnlineSubtitlePicker(
             var triedBuiltIn = false
             for ((track, verifiedOnly) in attempts) {
                 if (!isActive) return@launch
-                // Translating the video's own subtitles comes before translating a downloaded one, and before a
-                // human subtitle that is not made for this exact release (6.11, Yannis's order)
-                if (!triedBuiltIn && track.lang == target && (track.ai || !track.match.verified)) {
+                // Start translating only after exhausting the target-language originals.
+                if (!triedBuiltIn && shouldTryBuiltInFirst(translate, track, target)) {
                     triedBuiltIn = true
                     if (tryBuiltInTranslation(builtInLanguages, target, select)) return@launch
                 }
@@ -119,7 +127,7 @@ internal class OnlineSubtitlePicker(
                         waitedForDuration = true
                         durationMs = awaitSubtitleDuration(duration)
                     }
-                    if (durationMs <= 0) continue
+                    if (durationMs <= 0 && (track.ai || track.lang != target)) continue
                 }
                 android.util.Log.i("NemesisSubtitles", "Automatic subtitle attempt (language=${track.lang}, rank=${track.rank}, durationMs=$durationMs)")
                 if (track.ai && !announcedTranslation) {
@@ -174,18 +182,23 @@ internal class OnlineSubtitlePicker(
         }
     }
 
-    /**
-     * Streams only: translates the video's own text subtitles automatically (English first, then your source
-     * languages, then any other), without the "read the video again" prompt, because you asked for this order.
-     * Returns false when the video has none that can be read (not an MKV, or picture subtitles), so the next
-     * source is tried. The translation then keeps running in the background for the rest of the playback.
-     */
+    // Share the startup budget across languages. A missing or unreadable preferred track
+    // must not prevent a different embedded text track from supplying the translation.
     private suspend fun tryBuiltInTranslation(languages: List<String>, target: String, select: (File, Subtitles.OnlineTrack) -> Unit): Boolean {
         if (!canTranslateBuiltIn()) return false
-        val usable = languages.map { U.normLang(it) }.filter { it != target && it != "und" && it.isNotBlank() }.distinct()
-        if (usable.isEmpty()) return false
-        val order = (listOf("eng") + Core.cfg.subtitleSources).distinct()
-        val language = usable.sortedBy { order.indexOf(it).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }.first()
+        val sources = embeddedSources(languages, target, Core.cfg.subtitleSources)
+        val deadline = android.os.SystemClock.elapsedRealtime() + BUILT_IN_START_MS
+        for ((index, language) in sources.withIndex()) {
+            val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+            if (remaining <= 0) break
+            val budget = if (index == sources.lastIndex) remaining else maxOf(remaining / 2, 1L)
+            if (startEmbedded(language, target, select, budget)) return true
+        }
+        return false
+    }
+
+    private suspend fun startEmbedded(language: String, target: String, select: (File, Subtitles.OnlineTrack) -> Unit,
+                                      budget: Long): Boolean {
         progress(Progress.Translating(sourceDescription(language, tr("built into the video", "ενσωματωμένοι"))))
         android.util.Log.i("NemesisSubtitles", "Automatic built-in subtitle translation (language=$language)")
         val started = CompletableDeferred<Boolean>()
@@ -194,11 +207,9 @@ internal class OnlineSubtitlePicker(
             if (!started.isCompleted) started.complete(false)
             ok.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         }
-        // 6.11.1: a video whose built-in subtitles can't be read in time (no lines near the start, a slow or
-        // unseekable stream) must not hold the search up: after 30 s the online subtitles are tried instead.
-        val ok = try { withTimeoutOrNull(BUILT_IN_START_MS) { started.await() } ?: false }
+        val ok = try { withTimeoutOrNull(budget) { started.await() } ?: false }
             catch (e: CancellationException) { job.cancel(); throw e }
-        if (!ok) android.util.Log.i("NemesisSubtitles", "Built-in subtitle translation did not start; trying online subtitles")
+        if (!ok) android.util.Log.i("NemesisSubtitles", "Built-in subtitle translation did not start; trying the next source")
         if (ok) automatic = job else job.cancel()
         return ok
     }
@@ -272,7 +283,7 @@ internal class OnlineSubtitlePicker(
             dialog = GlassAlertDialog.Builder(activity).setTitle(tr("Translate to ${subtitleLanguage(target)} from", "Μετάφραση σε ${subtitleLanguage(target)} από"))
                 .setItems(ordered.map(::trackLabel).toTypedArray()) { _, index ->
                     val chosen = ordered[index]
-                    val language = U.normLang(chosen.lang.substringBefore('-'))
+                    val language = AudioLanguages.code(chosen.lang)
                     android.util.Log.i("NemesisSubtitles", "Built-in subtitle translation chosen manually (language=$language, track=${chosen.number})")
                     android.widget.Toast.makeText(activity, tr("Translating subtitles…", "Μετάφραση υποτίτλων…"), android.widget.Toast.LENGTH_SHORT).show()
                     automatic = scope.launch {

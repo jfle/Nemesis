@@ -508,7 +508,7 @@ object Mkv {
             /** Opens [bytes] and picks the first full (not forced) text track in [language]; null when there is none. */
             fun open(bytes: Bytes, language: String): Stream? = open(bytes) { tracks ->
                 tracks.firstOrNull {
-                    !it.forced && U.normLang(it.lang.substringBefore('-')) == language &&
+                    !it.forced && AudioLanguages.code(it.lang) == language &&
                         !Regex("(?i)forced|signs|songs").containsMatchIn(it.name.orEmpty())
                 }
             }

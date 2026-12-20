@@ -2,6 +2,18 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.21.5
+
+- When Greek is unavailable, try other embedded text languages if the preferred track fails. Keep online alternatives in other languages even when many releases share one language.
+
+## 6.21.4
+
+- Try available Greek subtitles, including other releases that pass playback checks, before translating English. Downloads also check for saved and embedded subtitles first.
+
+## 6.21.3
+
+- Check translation availability off the UI thread. Try translating built-in subtitles before falling back to English, including when a download has only a saved source subtitle. Keep explicit subtitle choices.
+
 ## 6.21.2
 
 - **Config Master now applies shared settings on every automatic follower sync, not only when pressing “Download latest server settings”.** While the follower also keeps its own device-backup sync, each pull now fetches and applies the master's shared snapshot (skipped when unchanged). This makes replicated Xiaomi mappings, glass transparency/colour, screen saver, Home Assistant device name, Home button/Back behaviour and My Apps visibility switches update automatically.

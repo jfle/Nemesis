@@ -437,9 +437,12 @@ class MpvPlayerActivity : AppCompatActivity() {
         }
         if (Core.cfg.autoOnlineSubs && pendingSubtitle == null) {
             val embeddedTracks = trackList().filter { it.type == "sub" && it.file == null && !it.forced }
-            val saved = local?.subs?.firstOrNull()
             val embedded = Core.cfg.subtitleLangs.firstNotNullOfOrNull { language ->
                 embeddedTracks.firstOrNull { AudioLanguages.code(it.lang) == language }
+            }
+            val target = Core.ai.targetLang()
+            val saved = local?.subs?.firstOrNull()?.takeUnless {
+                it.lang != target && embedded != null && AudioLanguages.code(embedded.lang) == target
             }
             if (saved == null) {
                 if (embedded != null) m.setPropertyInt("sid", embedded.id) else if (onl != null) m.setPropertyString("sid", "no")

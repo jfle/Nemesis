@@ -513,16 +513,27 @@ class Downloader(
             val filename = job.j.str("filename") ?: video.name
             val stream = JSONObject().put("type", type).put("mediaId", job.mediaId).put("filename", filename)
                 .put("subtitles", job.j.optJSONArray("streamSubtitles") ?: JSONArray())
+            val target = Core.ai.targetLang()
+            val info = runCatching { Mkv.read(video, withCues = false) }.getOrNull()
+            val savedTarget = library.find(job.mediaId)?.takeIf { it.video == video }?.subs
+                ?.firstOrNull { it.lang == target && it.file.length() > 0 }
+            val embeddedTarget = info?.textTracks.orEmpty().any {
+                !it.forced && AudioLanguages.code(it.lang) == target
+            }
+            if (savedTarget != null || embeddedTarget) {
+                s.put("status", "done").put("message", savedTarget?.let { "Subtitles: ${it.file.name}" }
+                    ?: "Built-in subtitles: ${U.LANG_NAMES[target] ?: target}")
+                return
+            }
             val found = subs.onlineTracks(stream, video)
             val translator = ai
             val translate = translator?.autoFallback() == true
-            val target = Core.ai.targetLang()
             val preferred = listOf(target) + if (cfg.showSourceFallback) cfg.subtitleSources.filter { it != target } else emptyList()
             val others = if (cfg.showSourceFallback && found.tracks.none { !it.ai && it.lang == target })
                 found.tracks.filter { !it.ai && it.lang !in preferred && it.lang != "und" }.map { it.lang }.distinct()
             else emptyList()
             val attempts = Subtitles.automaticAttempts(found, (preferred + others).distinct(), translate)
-            val durationMs = runCatching { Mkv.read(video, withCues = false)?.durationMs ?: 0L }.getOrDefault(0L)
+            val durationMs = info?.durationMs ?: 0L
             val files = (s.optJSONArray("files") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) } }.toMutableSet()
             val errors = mutableListOf<String>()
             var savedFile: File? = null

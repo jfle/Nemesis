@@ -401,11 +401,8 @@ class PlayerActivity : AppCompatActivity() {
         val pref = Core.progress.get(id)
         subOffset = pref?.optLong("subOffset", 0) ?: 0
         val want = pref?.str("sub")
-        subChoice = when {
-            want == "off" || want == "builtin" -> want
-            want != null && local?.subs?.any { it.file.name == want } == true -> want
-            else -> local?.subs?.firstOrNull()?.file?.name ?: "builtin"
-        }
+        val initial = initialSubtitle(want, local?.subs.orEmpty(), Core.ai.targetLang(), Core.cfg.autoOnlineSubs)
+        subChoice = initial.choice
         onlineSubtitles?.onProgress = { p -> prepSubtitles(p) }
         prepTranslatingAt = 0L
         if (Core.cfg.prepareBeforePlay && !renewed) prep = PrepScreen(this,
@@ -418,7 +415,7 @@ class PlayerActivity : AppCompatActivity() {
             step("subs", tr("${subtitleLanguage(Core.ai.targetLang())} subtitles", "Υπότιτλοι: ${subtitleLanguage(Core.ai.targetLang())}"))
             step("timing", tr("Subtitle timing", "Συγχρονισμός υποτίτλων"))
             if (p.isEpisode && Core.cfg.introSkip != "off") step("intro", tr("Recap and intro", "Περίληψη και εισαγωγή"))
-            local?.subs?.firstOrNull { it.file.name == subChoice }?.let { done("subs", tr("Saved with the download", "Αποθηκευμένοι με τη λήψη") + " · " + subLabel(it, 0, 1)) }
+            if (initial.fallbackLanguage == null) local?.subs?.firstOrNull { it.file.name == subChoice }?.let { done("subs", tr("Saved with the download", "Αποθηκευμένοι με τη λήψη") + " · " + subLabel(it, 0, 1)) }
             if (subChoice == "off") skipped("subs", tr("Turned off for this video", "Απενεργοποιημένοι για αυτό το βίντεο"))
             if (subChoice == "builtin" && !Core.cfg.autoOnlineSubs) running("subs", tr("Looking inside the video", "Αναζήτηση μέσα στο βίντεο"))
         }
@@ -509,7 +506,8 @@ class PlayerActivity : AppCompatActivity() {
                     if (!checkedSubtitles && Core.cfg.autoOnlineSubs &&
                         tracks.containsType(C.TRACK_TYPE_VIDEO)) {
                         checkedSubtitles = true
-                        if (subChoice == "builtin") {
+                        val savedFallback = initial.fallbackLanguage.takeIf { subChoice == initial.choice }
+                        if (subChoice == "builtin" || savedFallback != null) {
                             val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
                             val target = Core.ai.targetLang()
                             fun pick(languages: List<String>): Pair<String, TrackSelectionOverride>? =
@@ -524,7 +522,8 @@ class PlayerActivity : AppCompatActivity() {
                             val builtInLanguages = textGroups.flatMap { g -> (0 until g.length).filter { usableBuiltInTrack(g, it) }
                                 .map { AudioLanguages.code(g.getTrackFormat(it).language) } }.distinct()
                             val targetPick = pick(listOf(target))
-                            val sourcePick = if (targetPick == null) pick(Core.cfg.subtitleSources.filter { it != target }) else null
+                            val sourcePick = if (targetPick == null && savedFallback == null) pick(Core.cfg.subtitleSources.filter { it != target }) else null
+                            if (targetPick != null && savedFallback != null) applyChoice("builtin", remember = false)
                             val embedded = targetPick ?: sourcePick
                             val selection = pl.trackSelectionParameters.buildUpon()
                                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -554,7 +553,7 @@ class PlayerActivity : AppCompatActivity() {
                                 builtInCheck = check
                                 handler.postDelayed(check, 400)
                             } else {
-                                onlineSubtitles?.selectPreferred({ pl.duration }, embedded?.first, builtInLanguages, ::selectAddonSubtitle)
+                                onlineSubtitles?.selectPreferred({ pl.duration }, savedFallback ?: embedded?.first, builtInLanguages, ::selectAddonSubtitle)
                             }
                         }
                     }
@@ -786,7 +785,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     /** [update]: the same add-on subtitle grew (an AI translation filling in) — keep its timing and any running check. */
-    private fun applyChoice(choice: String?, update: Boolean = false) {
+    private fun applyChoice(choice: String?, update: Boolean = false, remember: Boolean = true) {
         builtInCheck?.let(handler::removeCallbacks); builtInCheck = null; pendingBuiltInTarget = null
         if (choice != "addon") onlineSubtitles?.cancelAutomatic()
         if (choice == null || choice == "off" || choice == "builtin") {
@@ -797,9 +796,13 @@ class PlayerActivity : AppCompatActivity() {
         val builtin = choice == "builtin"
         subChoice = choice
         if (choice == "builtin" || choice == "off") prep?.let { if (it.state("timing") == PrepScreen.State.WAITING) it.skipped("timing") }
-        player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !builtin).build() }
+        player?.let {
+            val selection = it.trackSelectionParameters.buildUpon()
+            if (!builtin) selection.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            it.trackSelectionParameters = selection.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !builtin).build()
+        }
         if (!builtin) view.subtitleView?.setCues(emptyList())
-        loadCues(); renderCues(); savePref()
+        loadCues(); renderCues(); if (remember) savePref()
         // a translation that started with too few lines to weigh is weighed once it has enough
         if (!update || !soundWatched && cues.size >= 20) watchSubtitleSound()
     }
@@ -1114,7 +1117,10 @@ class PlayerActivity : AppCompatActivity() {
             }
             is OnlineSubtitlePicker.Progress.NotFound -> {
                 val inside = embeddedSubtitle
-                if (inside != null) {
+                val saved = local?.subs?.firstOrNull { it.file.name == subChoice }
+                if (saved != null) {
+                    screen.failed("subs", tr("Showing saved subtitles", "Εμφανίζονται οι αποθηκευμένοι υπότιτλοι") + " · " + subtitleLanguage(saved.lang))
+                } else if (inside != null) {
                     screen.failed("subs", tr("None in ${subtitleLanguage(Core.ai.targetLang())}. Showing the built-in ", "Δεν βρέθηκαν. Εμφανίζονται οι ενσωματωμένοι: ") + subtitleLanguage(inside))
                     screen.done("timing", tr("Built into the video", "Ενσωματωμένοι στο βίντεο"))
                 } else {
@@ -1275,4 +1281,15 @@ class PlayerActivity : AppCompatActivity() {
         Thread { runCatching { Core.history.reportPosition(cur, pos, dur) } }.start()
     }
     override fun onDestroy() { PlayerRemote.detach(this); Playing.stopped(); handler.removeCallbacks(uiTick); handler.removeCallbacks(hideChrome); save(); release(); super.onDestroy() }
+}
+
+internal data class InitialSubtitle(val choice: String, val fallbackLanguage: String? = null)
+
+internal fun initialSubtitle(want: String?, saved: List<Library.Sub>, target: String, automatic: Boolean): InitialSubtitle {
+    if (want != null && (want == "off" || want == "builtin" || saved.any { it.file.name == want }))
+        return InitialSubtitle(want)
+    val preferred = if (automatic) saved.firstOrNull { it.lang == target } else null
+    val selected = preferred ?: saved.firstOrNull() ?: return InitialSubtitle("builtin")
+    // Keep an automatically chosen source visible while looking for the target language.
+    return InitialSubtitle(selected.file.name, selected.lang.takeIf { automatic && it != target })
 }

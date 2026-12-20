@@ -7,6 +7,41 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackSubtitleOptionsTest {
+    @Test fun providerLookupRunsOffPlaybackThread() = runBlocking {
+        val playback = Thread.currentThread()
+        assertTrue(playbackTranslationEnabled { Thread.currentThread() !== playback })
+        assertFalse(playbackTranslationEnabled { false })
+    }
+
+    @Test fun translationPrecedesVerifiedEnglishFallback() {
+        fun track(lang: String) = Subtitles.OnlineTrack(
+            Subtitles.Match("url", lang, "", null, true, 40), "OpenSubtitles", 0)
+        assertTrue(shouldTryBuiltInFirst(true, track("eng"), "ell"))
+        assertFalse(shouldTryBuiltInFirst(true, track("ell"), "ell"))
+        assertFalse(shouldTryBuiltInFirst(false, track("eng"), "ell"))
+    }
+
+    @Test fun everyGreekCandidatePrecedesTranslationEvenWithoutAnExactMatch() {
+        val greek = (1..5).map {
+            Subtitles.OnlineTrack(Subtitles.Match("url/$it", "ell", "", null, false, 0), "OpenSubtitles", 3)
+        }
+        val ai = greek.first().copy(ai = true, rank = 2)
+        val attempts = Subtitles.automaticAttempts(Subtitles.OnlineResult(greek, listOf(ai), false), listOf("ell"), true)
+        assertEquals(greek + ai, attempts.map { it.first })
+        assertTrue(greek.none { shouldTryBuiltInFirst(true, it, "ell") })
+        assertTrue(shouldTryBuiltInFirst(true, ai, "ell"))
+    }
+
+    @Test fun savedEnglishIsOnlyAFallbackUnlessExplicitlySelected() {
+        val en = Library.Sub(java.io.File("movie.eng.srt"), "eng", 1)
+        val el = Library.Sub(java.io.File("movie.ell.srt"), "ell", 1)
+        assertEquals(InitialSubtitle(en.file.name, "eng"), initialSubtitle(null, listOf(en), "ell", true))
+        assertEquals(InitialSubtitle(el.file.name), initialSubtitle(null, listOf(en, el), "ell", true))
+        assertEquals(InitialSubtitle(en.file.name), initialSubtitle(en.file.name, listOf(en, el), "ell", true))
+        assertEquals(InitialSubtitle(en.file.name), initialSubtitle(null, listOf(en), "ell", false))
+        assertEquals(InitialSubtitle("off"), initialSubtitle("off", listOf(el), "ell", true))
+    }
+
     @Test fun automaticFallbackWaitsForPlaybackToReportDuration() = runBlocking {
         var reads = 0
         val duration = awaitSubtitleDuration({ if (++reads == 1) 0L else 120_000L }, timeoutMs = 1_000)
@@ -75,6 +110,22 @@ class PlaybackSubtitleOptionsTest {
         assertFalse(IntroController.inSegment(opening, 35_000, 45_000))
         assertFalse(IntroController.inSegment(opening, 5_000, 20_000))
         assertFalse(IntroController.inSegment(opening, 5_000, 0))
+    }
+
+    @Test fun embeddedLanguagesIncludeRegionalAndUnlistedSourcesButNeverGreek() {
+        assertEquals(listOf("jpn", "tur", "kor", "und"),
+            embeddedSources(listOf("und", "tr-TR", "el-GR", "ja", "kor", "gre", "jpn"), "ell", listOf("jpn")))
+        assertEquals(listOf("tha"), embeddedSources(listOf("th-TH"), "ell", listOf("eng")))
+    }
+
+    @Test fun repeatedEnglishReleasesDoNotExcludeAnotherLanguage() {
+        val sources = (1..15).map { Subtitles.Match("url/$it", "eng", "", null, false, 5) } +
+            Subtitles.Match("url/ja", "jpn", "", null, false, 5)
+        val options = Subtitles.translationOptions(sources, "ell", limit = sources.size)
+        val result = Subtitles.OnlineResult(emptyList(), options, false)
+        val attempts = Subtitles.automaticAttempts(result, listOf("ell"), true)
+        assertEquals("jpn", attempts.last().first.reference?.lang)
+        assertTrue(attempts.all { it.first.lang == "ell" })
     }
 
     @Test fun translationMayUseAnyLanguageInTheRightOrder() {

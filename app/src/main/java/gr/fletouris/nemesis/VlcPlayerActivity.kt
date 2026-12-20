@@ -264,7 +264,7 @@ class VlcPlayerActivity : AppCompatActivity() {
                         ui.setPlaying(play, true)
                         val firstStart = !playbackReady
                         playbackReady = true
-                        val saved = local?.subs?.firstOrNull()
+                        var saved = local?.subs?.firstOrNull()
                         if (firstStart && Core.cfg.autoOnlineSubs && pendingSubtitle == null) {
                             val media = controller.media
                             val embeddedTracks = try {
@@ -273,6 +273,9 @@ class VlcPlayerActivity : AppCompatActivity() {
                             val embedded = Core.cfg.subtitleLangs.firstNotNullOfOrNull { language ->
                                 embeddedTracks.firstOrNull { AudioLanguages.code(it.language) == language }
                             }
+                            val target = Core.ai.targetLang()
+                            if (saved?.lang != target && embedded != null && AudioLanguages.code(embedded.language) == target)
+                                saved = null
                             if (saved == null && (embedded != null || online != null)) controller.setSpuTrack(embedded?.id ?: -1)
                             onlineSubtitles?.selectPreferred({ duration.takeIf { it > 0 } ?: controller.length },
                                 saved?.lang ?: embedded?.let { AudioLanguages.code(it.language) },

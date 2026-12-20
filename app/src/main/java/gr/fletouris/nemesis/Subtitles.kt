@@ -120,7 +120,7 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         val translations = if (ai.canTranslate()) {
             val local = downloaded?.let { Core.library.find(id) }?.takeIf { it.video == downloaded }
             val saved = local?.let { savedTranslationOptions(it, target) }.orEmpty()
-            saved + translationOptions(sources, target)
+            saved + translationOptions(sources, target, limit = sources.size)
         } else emptyList()
         val manual = if (ai.canTranslate()) {
             val local = downloaded?.let { Core.library.find(id) }?.takeIf { it.video == downloaded }
@@ -155,8 +155,8 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         val sidecars = local.subs.filter { it.lang != target && it.lang != "und" && it.file.isFile && U.isInside(local.video.parentFile!!, it.file) }
             .map { track(it.file, it.lang, it.file.name) }
         val embedded = runCatching { if (Mkv.isMkv(local.video)) Mkv.read(local.video, withCues = false)?.textTracks else null }.getOrNull()
-            .orEmpty().filter { (anyLanguage || !it.forced) && U.normLang(it.lang.substringBefore('-')).let { l -> l != target && l != "und" } }
-            .map { track(local.video, U.normLang(it.lang.substringBefore('-')), it.name ?: "Embedded track ${it.number}", it.number) }
+            .orEmpty().filter { (anyLanguage || !it.forced) && AudioLanguages.code(it.lang) != target }
+            .map { track(local.video, AudioLanguages.code(it.lang), it.name ?: "Embedded track ${it.number}", it.number) }
         return (embedded + sidecars).sortedBy { sourceLanguageRank(it.reference?.lang.orEmpty()) }
     }
 
@@ -231,11 +231,11 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
         val embedded = runCatching {
             if (!Mkv.isMkv(local.video)) return@runCatching null
             Mkv.read(local.video)?.textTracks.orEmpty().filter {
-                !it.forced && it.cues.size >= 5 && U.normLang(it.lang.substringBefore('-')).let { l -> l != target && l != "und" } &&
+                !it.forced && it.cues.size >= 5 && AudioLanguages.code(it.lang) != target &&
                     SubText.translationProgress(it.cues) == null
-            }.minWithOrNull(compareBy<MkvTextTrack> { sourceLanguageRank(U.normLang(it.lang.substringBefore('-'))) }
+            }.minWithOrNull(compareBy<MkvTextTrack> { sourceLanguageRank(AudioLanguages.code(it.lang)) }
                 .thenByDescending { it.cues.size })?.let {
-                Source(it.cues, translationSourceLabel(U.normLang(it.lang.substringBefore('-')), it.name ?: "Embedded track ${it.number}", it.number))
+                Source(it.cues, translationSourceLabel(AudioLanguages.code(it.lang), it.name ?: "Embedded track ${it.number}", it.number))
             }
         }.getOrNull()
         if (embedded != null) return embedded
@@ -417,8 +417,12 @@ class Subtitles(private val cfg: Config, private val client: AddonClient) {
                 val translations = if (translate) result.translations.filter { it.lang == language } else emptyList()
                 val verified = originals.filter { it.rank < 2 }
                 verified.map { it to true } +
-                    originals.filter { it.rank > 0 }.take(3).map { it to false } +
-                    translations.sortedBy { it.rank }.take(4).map { it to false }
+                    originals.filter { it.rank > 0 }.map { it to false } +
+                    translations.sortedBy { it.rank }.let { ranked ->
+                        // Keep the best alternatives plus a candidate for each remaining source language.
+                        val seen = mutableSetOf<String?>()
+                        ranked.filterIndexed { i, t -> seen.add(t.reference?.lang) || i < 4 }
+                    }.map { it to false }
             }
 
         fun translationSourceLabel(language: String, release: String, embedded: Int? = null): String =
