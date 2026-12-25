@@ -6,7 +6,7 @@
  *   CHROME_PATH=/path/to/chrome node tools/ui-mock/ui-check.js
  *
  * Starts its own mock backend (tools/ui-mock/server.js) and drives headless Chromium through:
- *   - computed glass surfaces vs glass.js tokens at 0 / 38 / 70 transparency in dark + light,
+ *   - computed glass surfaces vs glass.js tokens at 0 / 38 / 70 / 100 transparency in dark + light,
  *     on TV 960x540, wide 1440x900 and phone 412x915;
  *   - real Settings sliders / colour swatches + persistence;
  *   - rail / drawer D-pad flows, focus return, active state and reachable Settings item;
@@ -134,13 +134,13 @@ async function openSheetStyles(p) {
 }
 
 async function testGlass(browser) {
-  console.log('\n== Glass material across devices, themes and transparency 0 / 38 / 70 ==');
+  console.log('\n== Glass material across devices, themes and transparency 0 / 38 / 70 / 100 ==');
   const matrix = {};
   for (const profile of [TV, WIDE, PHONE]) {
     for (const theme of ['dark', 'light']) {
       const light = theme === 'light';
       matrix[profile.name + '-' + theme] = {};
-      for (const t of [0, 38, 70]) {
+      for (const t of [0, 38, 70, 100]) {
         await postConfig({ glassTransparency: t, glassColor: '#232646', uiLanguage: 'en', uiZoom: 100 });
         const p = await openPage(browser, profile, { theme });
         await goto(p, 'settings', 750);
@@ -206,12 +206,15 @@ async function testGlass(browser) {
         layerAlpha(0, 'overlayTop') === 1 && layerAlpha(0, 'chromeTop') === 1 && layerAlpha(0, 'card') >= 0.84);
       check(`${text}: 70 % cards keep a readable floor and stay translucent`,
         layerAlpha(70, 'card') >= (light ? 0.28 : 0.09) && layerAlpha(70, 'card') <= 0.36 && layerAlpha(70, 'overlayTop') <= (light ? 0.40 : 0.30));
+      check(`${text}: 100 % clears menus and bars but keeps cards and buttons visible`,
+        ['overlayTop', 'overlayMid', 'overlayBottom', 'chromeTop', 'chromeBottom'].every((k) => layerAlpha(100, k) === 0) &&
+        layerAlpha(100, 'card') > 0.04 && layerAlpha(100, 'control') > 0.1);
       if (light) check(`${text}: light cards respond strongly (not pinned at 0.16 alpha)`,
         layerAlpha(0, 'card') - layerAlpha(38, 'card') > 0.25 && layerAlpha(38, 'card') - layerAlpha(70, 'card') > 0.2);
     }
   }
   // TV and wide use the same material recipe (only blur radius differs): identical tokens at each transparency.
-  for (const theme of ['dark', 'light']) for (const t of [0, 38, 70]) {
+  for (const theme of ['dark', 'light']) for (const t of [0, 38, 70, 100]) {
     check(`tv/wide parity ${theme} ${t}%: same card & overlay alpha`, !!(matrix['tv-' + theme][t] && matrix['wide-' + theme][t]) &&
       near(matrix['tv-' + theme][t].layers.card, matrix['wide-' + theme][t].layers.card, 1e-6) &&
       near(matrix['tv-' + theme][t].layers.overlayTop, matrix['wide-' + theme][t].layers.overlayTop, 1e-6));
@@ -248,6 +251,7 @@ async function testSettingsControls(browser) {
   await p.reload({ waitUntil: 'domcontentloaded' }); await p.waitForTimeout(900);
   const persisted = parseColors(await p.evaluate(() => getComputedStyle(document.body).getPropertyValue('--lg-card').trim()))[0];
   check('70 % light card persists after reload and renders near 0.30 alpha', persisted && near(persisted.a, 0.304, 0.03), colorString(persisted));
+  check('slider goes up to 100 %', await p.evaluate(() => document.querySelector('#glass-transparency').max) === '100');
   await p.click('[data-glass-color="#0c2d3e"]'); await p.waitForTimeout(450);
   const cfgColor = await getConfig();
   const oceanInfo = await p.evaluate(() => ({

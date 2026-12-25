@@ -253,6 +253,8 @@ internal class PlayerOverlay(private val activity: Activity, onBack: () -> Unit)
     }
 
     init {
+        // Keeps the text readable over bright video when the panels are set to be very transparent.
+        listOf(title, subtitle, playerName, clock, elapsed, total).forEach { it.setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), 0xCC000000.toInt()) }
         StreamStats.launchedAt = android.os.SystemClock.elapsedRealtime()
         header.addView(icon(R.drawable.ic_player_back, tr("Back", "Πίσω")) { onBack() })
         val titles = LinearLayout(activity).apply {

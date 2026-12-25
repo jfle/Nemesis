@@ -32,7 +32,7 @@ class Config(private val ctx: Context) {
     // 4.0 — settings
     @Volatile var uiLanguage = deviceUiLanguage()   // interface language: "en" or "el"
     @Volatile var uiZoom = 100               // interface zoom, percent
-    @Volatile var glassTransparency = 38     // 6.16: liquid glass transparency, percent (0 solid .. 70 very clear)
+    @Volatile var glassTransparency = 38     // 6.16: liquid glass transparency, percent (0 solid .. 100 fully clear)
     @Volatile var glassColor = "#232646"     // 6.16: liquid glass tint, #RRGGBB
     @Volatile var myAppsShowRecent = true    // 6.18: show the Recent apps section on My Apps
     @Volatile var myAppsShowAll = true       // 6.18: show every installed launchable app on My Apps
@@ -154,7 +154,7 @@ class Config(private val ctx: Context) {
         updateToken = j.str("updateToken")
         uiLanguage = j.optString("uiLanguage", deviceUiLanguage()).takeIf { it in UI_LANGUAGES } ?: deviceUiLanguage()
         uiZoom = j.optInt("uiZoom", 100).takeIf { it in UI_ZOOMS } ?: 100
-        glassTransparency = j.optInt("glassTransparency", 38).coerceIn(0, 70)
+        glassTransparency = GlassMaterial.clampTransparency(j.optInt("glassTransparency", 38))
         glassColor = j.optString("glassColor", "#232646").takeIf { GLASS_COLOR.matches(it) }?.uppercase() ?: "#232646"
         myAppsShowRecent = j.optBoolean("myAppsShowRecent", true)
         myAppsShowAll = j.optBoolean("myAppsShowAll", true)
@@ -396,7 +396,7 @@ class Config(private val ctx: Context) {
         if (p.has("introSkip") && p.optString("introSkip") in setOf("auto", "button", "off")) introSkip = p.optString("introSkip")
         if (p.has("uiLanguage") && p.optString("uiLanguage") in UI_LANGUAGES) uiLanguage = p.optString("uiLanguage")
         if (p.has("uiZoom") && p.optInt("uiZoom") in UI_ZOOMS) uiZoom = p.optInt("uiZoom")
-        if (p.has("glassTransparency")) glassTransparency = p.optInt("glassTransparency", glassTransparency).coerceIn(0, 70)
+        if (p.has("glassTransparency")) glassTransparency = GlassMaterial.clampTransparency(p.optInt("glassTransparency", glassTransparency))
         if (p.has("glassColor")) {
             val color = p.optString("glassColor").trim()
             if (color.isEmpty()) glassColor = "#232646"

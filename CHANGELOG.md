@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.22.0
+
+- **The player controls hide by themselves after playback resumes.** In Media3 they stayed on screen when something other than a button on them resumed the video, such as Home Assistant after a speaker announcement. They now hide 6 seconds after playback resumes, however it was resumed.
+- **Liquid glass transparency goes up to 100%.** Above 70% the menus, bars and player controls fade out completely at 100%. Cards, fields and buttons keep a faint background, and the text on the player controls has a soft shadow so it stays readable over bright video. Settings up to 70% look the same as before.
+- **New automatic subtitle order**, shown here for Greek: Greek subtitles inside the video, Greek subtitles found online, online subtitles in any language translated to Greek, and only then the subtitles inside the video translated to Greek. Downloads follow the same order. If the first part of an online translation fails three times, the next source is tried.
+
 ## 6.21.6
 
 - **Config Master no longer copies the Home Assistant address and access token.** A master with an old token could replace the working token on its followers during a sync. Both now stay on the device where they were entered, and followers ignore them if an older Config Master still sends them. The Home Assistant device name is still shared, and each device's own encrypted backup still contains its credentials.

@@ -23,7 +23,7 @@ class GlassMaterialTest {
         assertEquals(0x232646, GlassMaterial.parseRgb("#232646"))
         assertEquals(0x232646, GlassMaterial.parseRgb(null))
         assertEquals(0, GlassMaterial.clampTransparency(-4))
-        assertEquals(70, GlassMaterial.clampTransparency(120))
+        assertEquals(100, GlassMaterial.clampTransparency(120))
         assertEquals(38, GlassMaterial.clampTransparency(38))
     }
 
@@ -64,7 +64,20 @@ class GlassMaterialTest {
         assertAlpha(0.6048, chrome[0]); assertAlpha(0.6238, chrome[1])
     }
 
-    @Test fun maxTransparencyMatchesWebTokens() {
+    @Test fun fullTransparencyLeavesNoPanelBehind() {
+        for (hex in listOf("#232646", "#AD99A8")) {
+            assertTrue(GlassMaterial.overlayColors(hex, 100).all { alpha(it) == 0 })
+            assertTrue(GlassMaterial.chromeColors(hex, 100).all { alpha(it) == 0 })
+        }
+        assertClose(0.0, GlassMaterial.layers(100, light = true).overlayMid)
+        assertClose(0.15, GlassMaterial.layers(85).overlayMid, 1e-4)
+        // Cards and buttons stay findable.
+        assertClose(0.045, GlassMaterial.layers(100).card, 1e-4)
+        assertTrue(GlassMaterial.layers(100).control > 0.1f)
+        assertEquals(0xAD99A8, rgb(GlassMaterial.overlayColors("#AD99A8", 100)[1]))
+    }
+
+    @Test fun highTransparencyMatchesWebTokens() {
         val layers = GlassMaterial.layers(70)
         assertClose(0.30, layers.base, 1e-4)
         assertClose(0.258, layers.overlayTop, 1e-4)
@@ -84,7 +97,7 @@ class GlassMaterialTest {
             { it.overlayTop }, { it.overlayMid }, { it.overlayBottom }, { it.chromeTop }, { it.chromeBottom },
             { it.card }, { it.cardLow }, { it.field }, { it.control }, { it.controlHover }, { it.strong },
         )
-        val steps = (0..70 step 5).map { GlassMaterial.layers(it) }
+        val steps = (0..100 step 5).map { GlassMaterial.layers(it) }
         for (key in keys) for (i in 1 until steps.size) assertTrue(key(steps[i]) <= key(steps[i - 1]))
         val a0 = GlassMaterial.layers(0); val a38 = GlassMaterial.layers(38); val a70 = GlassMaterial.layers(70)
         for (key in keys) assertTrue(key(a0) > key(a38) && key(a38) > key(a70))

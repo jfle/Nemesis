@@ -16,9 +16,9 @@ class PlaybackSubtitleOptionsTest {
     @Test fun translationPrecedesVerifiedEnglishFallback() {
         fun track(lang: String) = Subtitles.OnlineTrack(
             Subtitles.Match("url", lang, "", null, true, 40), "OpenSubtitles", 0)
-        assertTrue(shouldTryBuiltInFirst(true, track("eng"), "ell"))
-        assertFalse(shouldTryBuiltInFirst(true, track("ell"), "ell"))
-        assertFalse(shouldTryBuiltInFirst(false, track("eng"), "ell"))
+        assertTrue(builtInTranslationDue(true, track("eng"), "ell"))
+        assertFalse(builtInTranslationDue(true, track("ell"), "ell"))
+        assertFalse(builtInTranslationDue(false, track("eng"), "ell"))
     }
 
     @Test fun everyGreekCandidatePrecedesTranslationEvenWithoutAnExactMatch() {
@@ -28,8 +28,24 @@ class PlaybackSubtitleOptionsTest {
         val ai = greek.first().copy(ai = true, rank = 2)
         val attempts = Subtitles.automaticAttempts(Subtitles.OnlineResult(greek, listOf(ai), false), listOf("ell"), true)
         assertEquals(greek + ai, attempts.map { it.first })
-        assertTrue(greek.none { shouldTryBuiltInFirst(true, it, "ell") })
-        assertTrue(shouldTryBuiltInFirst(true, ai, "ell"))
+        // Neither a Greek subtitle nor an online translation into Greek waits for the video's own subtitles.
+        assertTrue(attempts.none { builtInTranslationDue(true, it.first, "ell") })
+    }
+
+    @Test fun subtitlesInsideTheVideoAreTranslatedOnlyAfterEveryOnlineSource() {
+        fun source(lang: String, n: Int) = Subtitles.Match("https://example.test/$lang/$n", lang, "", null, false, 5)
+        val embedded = listOf("eng", "fra").mapIndexed { i, lang ->
+            val inside = Subtitles.Match("file:/movie.mkv", lang, "", null, false, 40)
+            Subtitles.OnlineTrack(inside.copy(lang = "ell"), "AI translation", 5, inside, true, java.io.File("movie.mkv"), i + 3)
+        }
+        val online = Subtitles.translationOptions((1..6).map { source("eng", it) } + source("jpn", 1), "ell")
+        val greek = Subtitles.OnlineTrack(source("ell", 1), "OpenSubtitles", 3)
+        val english = Subtitles.OnlineTrack(source("eng", 1), "OpenSubtitles", 3)
+        val attempts = Subtitles.automaticAttempts(
+            Subtitles.OnlineResult(listOf(greek, english), embedded + online, false), listOf("ell", "eng"), true).map { it.first }
+        assertEquals(listOf(greek) + online.take(4) + online.last() + embedded + english, attempts)
+        // While streaming, the built-in translation starts right before the untranslated fallback.
+        assertEquals(english, attempts.first { builtInTranslationDue(true, it, "ell") })
     }
 
     @Test fun savedEnglishIsOnlyAFallbackUnlessExplicitlySelected() {
