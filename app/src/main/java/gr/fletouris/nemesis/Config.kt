@@ -470,7 +470,13 @@ class Config(private val ctx: Context) {
     }
 
     companion object {
+        /**
+         * Never sent by a Config Master and ignored when an older one still sends them. The Home Assistant address and
+         * access token belong together on one device: a master with an old token must not replace a working one, and
+         * clearing them on a follower must last.
+         */
         private val DEVICE_SETTINGS = setOf("downloadDir", "translationLanguages",
+            "homeAssistantUrl", "homeAssistantToken",
             "wifiLockEnabled", "wifiLockSsid", "wifiLockBssid", "wifiLockPassword")
         private val WIFI_BSSID = Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
         private val REGION = Regex("[A-Z]{2}")

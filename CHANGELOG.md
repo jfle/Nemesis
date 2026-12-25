@@ -2,6 +2,10 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## Unreleased
+
+- **Config Master no longer copies the Home Assistant address and access token.** A master with an old token could replace the working token on its followers during a sync. Both now stay on the device where they were entered, and followers ignore them if an older Config Master still sends them. The Home Assistant device name is still shared, and each device's own encrypted backup still contains its credentials.
+
 ## 6.21.5
 
 - When Greek is unavailable, try other embedded text languages if the preferred track fails. Keep online alternatives in other languages even when many releases share one language.
