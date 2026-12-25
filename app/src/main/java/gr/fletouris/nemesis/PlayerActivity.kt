@@ -599,6 +599,9 @@ class PlayerActivity : AppCompatActivity() {
 
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     ui.setPlaying(play, playWhenReady)
+                    // The controls stay up while paused, so whatever resumes playback (the remote, Home Assistant after
+                    // a speaker announcement, the screen saver) has to start their countdown again.
+                    if (playWhenReady && ui.visible) scheduleHideChrome()
                     if (playWhenReady) onlinePlayback.resume(id, streamKey, pl.currentPosition)
                     else onlinePlayback.paused()
                 }
@@ -730,7 +733,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (::ui.isInitialized && ui.saver.intercept(event)) return true
         if (::ui.isInitialized && ui.handleKey(event, player?.isCurrentMediaItemSeekable == true, remoteSeek, ::togglePause, ::showChrome) {
-                handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000)
+                scheduleHideChrome()
             }) return true
         return super.dispatchKeyEvent(event)
     }
@@ -760,8 +763,10 @@ class PlayerActivity : AppCompatActivity() {
         ui.visible = true
         refreshChrome()
         play.requestFocus()
-        handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000)
+        scheduleHideChrome()
     }
+
+    private fun scheduleHideChrome() { handler.removeCallbacks(hideChrome); handler.postDelayed(hideChrome, 6000) }
 
     private fun refreshChrome() {
         val p = player ?: return

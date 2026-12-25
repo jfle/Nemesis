@@ -3,15 +3,15 @@
  *
  * One pure source of truth for the web interface; GlassMaterial.kt mirrors the same formulas for native
  * player surfaces and dialogs. Every translucent layer is derived from the user's two Settings values:
- *   transparency: 0 (solid) .. 70 (very clear)
+ *   transparency: 0 (solid) .. 100 (fully clear)
  *   color:        #RRGGBB tint
  *
  * Surfaces are split into three families so they stay recognisably related at every setting:
  *   overlay  menus, sheets, drawer, toast, native player dialogs     (3 stops: top / middle / bottom)
  *   chrome   header, navigation rail, tabs bar, floating pills       (2 stops: top / bottom)
  *   content  settings cards, fields, controls, tiles                 (single tint + code-derived alpha)
- * 0 % is fully solid for overlays and chrome; content is near-opaque. 70 % is clear for overlays and
- * chrome; content keeps a readable floor. Light theme uses a white-mixed tint and higher content opacity.
+ * 0 % is fully solid for overlays and chrome; content is near-opaque. 100 % is fully clear for overlays and
+ * chrome (they fade to nothing above 70 %); content keeps a readable floor. Light theme uses a white-mixed tint and higher content opacity.
  * Content layers are lifted from card alpha toward 1 (card + extra * (1 - card)) so they never plateau.
  */
 (function (root, factory) {
@@ -23,7 +23,9 @@
   const COLOR_DEFAULT = '#232646';
   const TRANSPARENCY_DEFAULT = 38;
   const TRANSPARENCY_MIN = 0;
-  const TRANSPARENCY_MAX = 70;
+  const TRANSPARENCY_MAX = 100;
+  // Above this, overlays and chrome fade on to nothing; the tint stops changing.
+  const CLEAR_FROM = 70;
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const clamp01 = (v) => clamp(v, 0, 1);
@@ -72,7 +74,7 @@
    * solid the surface is (fully normalized at 0 %, untouched at 70 % when already reasonable). Hue is preserved.
    */
   function darkGlassTint(raw, transparency) {
-    const t = normalizeTransparency(transparency);
+    const t = Math.min(normalizeTransparency(transparency), CLEAR_FROM);
     const base = 1 - t / 100;
     const target = 0.06 + 0.075 * (t / 70);
     const maxTintLum = Math.max(0.02, (target - (1 - base) * CANVAS_LUMINANCE) / base);
@@ -93,16 +95,20 @@
     // Light surfaces need a little more body against a bright canvas.
     const base = light ? Math.min(1, solid + 0.12) : solid;
     const card = (light ? 0.20 : 0.045) + (light ? 0.70 : 0.80) * Math.pow(base, 2.2);
+    // Menus and bars reach 0 at 100 %; cards, fields and buttons below keep a faint body so they can be found.
+    const clear = 1 - Math.min(t, CLEAR_FROM) / 100;
+    const panel = light ? Math.min(1, clear + 0.12) : clear;
+    const fade = t <= CLEAR_FROM ? 1 : (TRANSPARENCY_MAX - t) / (TRANSPARENCY_MAX - CLEAR_FROM);
     // Offsets shrink to zero at 0 % transparency, so every stop is fully opaque there.
-    const spread = (extra) => extra * (1 - base);
+    const pane = (offset) => clamp01((panel + offset * (1 - panel)) * fade);
     const lift = (extra) => card + extra * (1 - card);
     return {
       base,
-      overlayTop: clamp01(base - spread(0.06)),
-      overlayMid: clamp01(base),
-      overlayBottom: clamp01(base + spread(0.08)),
-      chromeTop: clamp01(base - spread(0.04)),
-      chromeBottom: clamp01(base + spread(0.01)),
+      overlayTop: pane(-0.06),
+      overlayMid: pane(0),
+      overlayBottom: pane(0.08),
+      chromeTop: pane(-0.04),
+      chromeBottom: pane(0.01),
       card: clamp01(card),
       cardLow: clamp01(card * 0.55),
       field: clamp01(lift(0.06)),

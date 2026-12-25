@@ -12,7 +12,7 @@ test('defaults and normalisation', () => {
   assert.equal(G.normalizeColor('bad'), G.COLOR_DEFAULT);
   assert.equal(G.normalizeColor('#0c2d3e'), '#0C2D3E');
   assert.equal(G.normalizeTransparency(-10), 0);
-  assert.equal(G.normalizeTransparency(99), 70);
+  assert.equal(G.normalizeTransparency(120), 100);
   assert.equal(G.normalizeTransparency('38'), 38);
   assert.equal(G.normalizeTransparency('nope'), 38);
   assert.deepEqual(G.hexToRgb('#232646'), [35, 38, 70]);
@@ -36,7 +36,7 @@ test('each family scales monotonically with transparency', () => {
   const keys = ['overlayTop', 'overlayMid', 'overlayBottom', 'chromeTop', 'chromeBottom', 'card', 'cardLow', 'field', 'control', 'controlHover', 'strong'];
   for (const light of [false, true]) {
     let previous = G.alphaLayers(0, light);
-    for (let t = 5; t <= 70; t += 5) {
+    for (let t = 5; t <= 100; t += 5) {
       const next = G.alphaLayers(t, light);
       for (const k of keys) {
         assert.ok(next[k] <= previous[k], `${light ? 'light' : 'dark'} ${k} at ${t}% must not increase over ${t - 5}%`);
@@ -71,6 +71,17 @@ test('dark endpoint layers at 0 / 38 / 70 match the design contract', () => {
   close(at70.chromeBottom, 0.30 + 0.01 * 0.70);  // 0.307
   close(at70.card, 0.045 + 0.80 * Math.pow(0.30, 2.2)); // 0.101...
   close(at38.control, at38.card + 0.10 * (1 - at38.card));
+});
+
+test('100 % leaves no menu or bar surface, while content keeps a faint body', () => {
+  for (const light of [false, true]) {
+    const a = G.alphaLayers(100, light);
+    for (const k of ['overlayTop', 'overlayMid', 'overlayBottom', 'chromeTop', 'chromeBottom']) assert.equal(a[k], 0, k);
+    assert.ok(a.card >= 0.045 && a.control > 0.1);
+  }
+  close(G.alphaLayers(85, false).overlayMid, 0.15);
+  assert.deepEqual(G.darkGlassTint([173, 153, 168], 100), [173, 153, 168]);
+  assert.match(G.tokens({ glassTransparency: 100 }, {}).vars['--lg-overlay-mid'], /,0\.000\)$/);
 });
 
 test('light theme cards respond to transparency (regression for fixed 0.16 alpha)', () => {

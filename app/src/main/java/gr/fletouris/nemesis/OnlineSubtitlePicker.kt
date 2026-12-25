@@ -11,8 +11,9 @@ import kotlin.coroutines.resume
 internal suspend fun playbackTranslationEnabled(check: () -> Boolean): Boolean =
     withContext(Dispatchers.IO) { check() }
 
-internal fun shouldTryBuiltInFirst(translate: Boolean, track: Subtitles.OnlineTrack, target: String) =
-    translate && (track.lang != target || track.ai)
+/** The video's own subtitles are translated once every online subtitle and online translation into [target] is used up. */
+internal fun builtInTranslationDue(translate: Boolean, track: Subtitles.OnlineTrack, target: String) =
+    translate && track.lang != target
 
 internal fun embeddedSources(languages: List<String>, target: String, preferred: List<String>): List<String> =
     languages.map(AudioLanguages::code).distinct().filter { it != target }
@@ -77,13 +78,16 @@ internal class OnlineSubtitlePicker(
         const val BUILT_IN_LOOKAHEAD_MS = 150_000L
         /** How long the automatic order waits for the first translated part of the built-in subtitles. */
         const val BUILT_IN_START_MS = 30_000L
+        /** Tries for the first part of an online translation before the automatic order moves to the next source. */
+        const val ONLINE_START_TRIES = 3
     }
 
     /**
      * Find a playable match in the user's language order. Manual choices always take precedence.
      *
-     * Try every available target-language candidate before translating the video's own text
-     * or an online subtitle. Untranslated source languages are the last resort.
+     * The player has already used a built-in track in the target language if there is one. Then: target-language
+     * subtitles found online, translations of online subtitles from any language, and only when none of those
+     * worked a translation of the video's own subtitles. Untranslated source languages are the last resort.
      */
     fun selectPreferred(duration: () -> Long, embeddedLanguage: String? = null, builtInLanguages: List<String> = emptyList(),
                         select: (File, Subtitles.OnlineTrack) -> Unit) {
@@ -116,8 +120,8 @@ internal class OnlineSubtitlePicker(
             var triedBuiltIn = false
             for ((track, verifiedOnly) in attempts) {
                 if (!isActive) return@launch
-                // Start translating only after exhausting the target-language originals.
-                if (!triedBuiltIn && shouldTryBuiltInFirst(translate, track, target)) {
+                // Before settling for another language untranslated, try the video's own subtitles.
+                if (!triedBuiltIn && builtInTranslationDue(translate, track, target)) {
                     triedBuiltIn = true
                     if (tryBuiltInTranslation(builtInLanguages, target, select)) return@launch
                 }
@@ -138,7 +142,7 @@ internal class OnlineSubtitlePicker(
                 if (track.ai) progress(Progress.Translating(track.reference?.let { sourceDescription(it.lang, it.source) } ?: ""))
                 val loaded = runCatching {
                     if (track.ai && playbackPosition != null) {
-                        translateDuringPlayback(track, durationMs = durationMs, select = reporting(select))
+                        translateDuringPlayback(track, durationMs = durationMs, startTries = ONLINE_START_TRIES, select = reporting(select))
                     } else {
                         val file = downloadTrack(track, verifiedOnly = verifiedOnly, durationMs = durationMs)
                         if (!isActive) return@launch
@@ -550,7 +554,7 @@ internal class OnlineSubtitlePicker(
     }
 
     private suspend fun translateDuringPlayback(
-        track: Subtitles.OnlineTrack, fresh: Boolean = false, durationMs: Long = 0,
+        track: Subtitles.OnlineTrack, fresh: Boolean = false, durationMs: Long = 0, startTries: Int = Int.MAX_VALUE,
         select: (File, Subtitles.OnlineTrack) -> Unit,
     ) {
         val source = runInterruptible(Dispatchers.IO) { Core.subs.onlineTranslationSource(track, durationMs) }
@@ -574,6 +578,7 @@ internal class OnlineSubtitlePicker(
         for ((pass, indices) in passes.withIndex()) {
             try {
                 var backoff = 2_000L
+                var tries = 0
                 var translatedPass: List<Cue>? = null
                 while (translatedPass == null) {
                     currentCoroutineContext().ensureActive()
@@ -585,7 +590,7 @@ internal class OnlineSubtitlePicker(
                         currentCoroutineContext().ensureActive()
                         if (error is CancellationException) throw error
                         val permanent = error is ApiError && error.status in 400..499 && error.status !in setOf(408, 429)
-                        if (permanent) throw error
+                        if (permanent || pass == 0 && ++tries >= startTries) throw error
                         android.util.Log.w("NemesisSubtitles", "Subtitle translation pass failed, retrying (${error.javaClass.simpleName}: ${error.message})")
                         delay(backoff)
                         backoff = (backoff * 2).coerceAtMost(30_000L)
