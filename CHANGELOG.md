@@ -2,9 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
-## Unreleased
+## 6.21.6
 
 - **Config Master no longer copies the Home Assistant address and access token.** A master with an old token could replace the working token on its followers during a sync. Both now stay on the device where they were entered, and followers ignore them if an older Config Master still sends them. The Home Assistant device name is still shared, and each device's own encrypted backup still contains its credentials.
+- **A Home Assistant token that stopped working is no longer sent over and over.** After Home Assistant rejects it once, the player stops using it, and a player connected through AtlasMedia Server removes it together with the address. Sensors and controls keep working through the server without a token.
+- Clearing the Home Assistant server address in Settings now also removes the saved access token.
 
 ## 6.21.5
 

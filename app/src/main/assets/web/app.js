@@ -2736,7 +2736,7 @@ function drawSettings() {
       s.signedIn ? '<div class="r"><span class="grow"><b>' + (s.nativeControl ? 'Connected through AtlasMedia Server' : 'Waiting for AtlasMedia Server') + '</b><small>Library, Discover and playback controls use the paired connection.</small></span></div>' : '',
       `<div class="r"><span class="grow"><b>Home Assistant</b><small>Sends play, pause and stop events (event type nemesis_playback) so automations can dim the lights. To control playback from Home Assistant, add the player in Home Assistant when it appears under Discovered (AtlasMedia integration, installed by the AtlasMedia Server add-on): play, pause, stop, seek, next episode, volume and play a title.</small></span></div>`,
       `<label class="r setting-select"><span class="grow"><b>Server address</b><small>For example http://192.168.1.10:8123</small></span><input id="ha-url" type="url" autocomplete="off" aria-label="Server address" value="${esc(s.homeAssistantUrl || '')}" placeholder="http://homeassistant.local:8123"></label>`,
-      `<label class="r setting-select"><span class="grow"><b>Access token</b><small>A long-lived access token from your Home Assistant profile. Stored on this device only; leave empty to remove.</small></span><input id="ha-token" type="password" autocomplete="off" aria-label="Access token" placeholder="${s.hasHomeAssistantToken ? 'Saved' : 'eyJ…'}"></label>`,
+      `<label class="r setting-select"><span class="grow"><b>Access token</b><small>Only needed without AtlasMedia Server. A long-lived access token from your Home Assistant profile, stored on this device only. Clear the server address to remove it.</small></span><input id="ha-token" type="password" autocomplete="off" aria-label="Access token" placeholder="${s.hasHomeAssistantToken ? 'Saved' : 'eyJ…'}"></label>`,
       `<label class="r setting-select"><span class="grow"><b>Device name</b><small>Shown in the events, e.g. Living Room TV</small></span><input id="ha-device" type="text" autocomplete="off" aria-label="Device name" value="${esc(s.homeAssistantDevice || '')}"></label>`,
       s.homeAssistantUrl && s.hasHomeAssistantToken ? `<button class="r setting-action" id="ha-test"><span class="grow"><b>Send a test event</b></span>${ICON.chev}</button>` : '',
     ]),
@@ -2881,7 +2881,16 @@ function drawSettings() {
   };
   for (const [id, key] of [['#ha-url', 'homeAssistantUrl'], ['#ha-device', 'homeAssistantDevice']]) {
     const input = $(id);
-    if (input) input.onchange = async () => { try { Object.assign(s, await api('/api/config', { [key]: input.value.trim() })); toast('Saved'); } catch (e) { toast(e.message); } };
+    if (input) input.onchange = async () => {
+      const value = input.value.trim();
+      // Without an address the token is useless, so clearing the address removes both.
+      const forget = key === 'homeAssistantUrl' && !value;
+      try {
+        Object.assign(s, await api('/api/config', { [key]: value, ...(forget && { homeAssistantToken: '' }) }));
+        toast('Saved');
+        if (forget) drawSettings();
+      } catch (e) { toast(e.message); }
+    };
   }
   const haToken = $('#ha-token');
 

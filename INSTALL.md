@@ -138,7 +138,9 @@ To share a folder from Windows: right-click the folder › **Properties › Shar
 
 ## 8. Home Assistant sensors and control (optional)
 
-Separate from AtlasMedia Server: AtlasMedia Player can publish sensors for every device and send events that your automations can use.
+**Paired with AtlasMedia Server?** You can skip this section. The sensors and controls reach Home Assistant through the paired connection, so no access token is needed.
+
+Without the server, AtlasMedia Player can publish sensors for every device and send events that your automations can use. These need an access token on each device; Config Master does not copy it.
 
 1. In Home Assistant, open your **profile › Security** and create a **long-lived access token**.
 2. In AtlasMedia, open **Settings › Integrations › Home Assistant** and enter:

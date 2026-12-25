@@ -15,11 +15,16 @@ import java.util.concurrent.TimeUnit
  *
  * The server keeps an authenticated WebSocket to this app, so no broker is
  * involved. See [HomeAssistantDiscovery] and [PlayerRemote].
+ *
+ * The REST events need a Home Assistant access token on this device. The server
+ * connection does not, so a paired player works without one.
  */
 object HomeAssistant {
     private val exec = Executors.newSingleThreadScheduledExecutor()
     private val http = OkHttpClient.Builder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build()
     @Volatile private var last = ""
+    /** A token Home Assistant answered 401 to. It is not sent again, so a dead token cannot flood Home Assistant's log. */
+    @Volatile private var rejectedToken: String? = null
     private var artworkId = ""
     private var mediaInfo: JSONObject? = null
 
@@ -32,8 +37,7 @@ object HomeAssistant {
     }
 
     private fun report(event: String, data: JSONObject) {
-        if (configured()) runCatching { fire(event, data) }
-            .onFailure { android.util.Log.w("HomeAssistant", "Could not report $event", it) }
+        direct(event, data)
         if (event != "nemesis_media") runCatching { HomeAssistantDiscovery.report(event, data) }
             .onFailure { android.util.Log.w("HomeAssistant", "State reporting failed", it) }
     }
@@ -84,18 +88,40 @@ object HomeAssistant {
         if (!runCatching { configured() }.getOrDefault(false)) return
         data.put("device", Core.cfg.homeAssistantDevice.ifBlank { android.os.Build.MODEL })
             .put("app_version", BuildConfig.VERSION_NAME)
-        exec.execute { runCatching { fire("nemesis_media", data) }.onFailure { android.util.Log.w("HomeAssistant", "media event failed: ${it.message}") } }
+        exec.execute { direct("nemesis_media", data) }
+    }
+
+    /**
+     * Sends an event with this device's own access token, if it has one. Home Assistant answers 401 only when the
+     * token no longer exists, so it is not used again; a player connected through AtlasMedia Server then forgets it.
+     */
+    private fun direct(event: String, data: JSONObject) {
+        val url = Core.cfg.homeAssistantUrl ?: return
+        val token = Core.cfg.homeAssistantToken ?: return
+        if (token == rejectedToken) return
+        runCatching {
+            if (post(url, token, event, data) != 401) return
+            rejectedToken = token
+            android.util.Log.w("HomeAssistant", "Home Assistant no longer accepts the access token")
+            if (NativeControl.connected && Core.cfg.homeAssistantToken == token) {
+                Core.cfg.update(JSONObject().put("homeAssistantUrl", "").put("homeAssistantToken", ""))
+            }
+        }.onFailure { android.util.Log.w("HomeAssistant", "Could not report $event", it) }
     }
 
     /** Sends one event and returns null on success or the reason it failed. */
-    fun fire(event: String, data: JSONObject): String? = post("events/$event", data)
-
-    private fun post(path: String, data: JSONObject): String? {
+    fun fire(event: String, data: JSONObject): String? {
         val url = Core.cfg.homeAssistantUrl ?: return "No server address"
         val token = Core.cfg.homeAssistantToken ?: return "No access token"
-        val req = Request.Builder().url("$url/api/$path").header("Authorization", "Bearer $token")
+        val code = post(url, token, event, data)
+        return if (code in 200..299) null else "Home Assistant answered $code"
+    }
+
+    /** Posts one event and returns the HTTP status. */
+    private fun post(url: String, token: String, event: String, data: JSONObject): Int {
+        val req = Request.Builder().url("$url/api/events/$event").header("Authorization", "Bearer $token")
             .post(data.toString().toRequestBody("application/json".toMediaType())).build()
-        http.newCall(req).execute().use { r -> return if (r.isSuccessful) null else "Home Assistant answered ${r.code}" }
+        return http.newCall(req).execute().use { it.code }
     }
 
     fun test(): JSONObject {

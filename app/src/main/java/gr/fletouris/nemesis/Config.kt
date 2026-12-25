@@ -209,14 +209,10 @@ class Config(private val ctx: Context) {
         deleteWatched = j.optBoolean("deleteWatched", deleteWatched)
     }
 
-    @Synchronized fun sharedSnapshot(): JSONObject = toJson().apply {
-        DEVICE_SETTINGS.forEach(::remove)
-    }
+    @Synchronized fun sharedSnapshot(): JSONObject = withoutDeviceSettings(toJson())
 
     @Synchronized fun applySharedSnapshot(shared: JSONObject) {
-        val merged = toJson()
-        shared.keys().forEach { key -> if (key !in DEVICE_SETTINGS && merged.has(key)) merged.put(key, shared.get(key)) }
-        read(merged)
+        read(mergeShared(toJson(), shared))
         save()
     }
 
@@ -478,6 +474,16 @@ class Config(private val ctx: Context) {
         private val DEVICE_SETTINGS = setOf("downloadDir", "translationLanguages",
             "homeAssistantUrl", "homeAssistantToken",
             "wifiLockEnabled", "wifiLockSsid", "wifiLockBssid", "wifiLockPassword")
+
+        /** What a Config Master sends: every setting except the ones that belong to one device. */
+        internal fun withoutDeviceSettings(settings: JSONObject): JSONObject =
+            settings.apply { DEVICE_SETTINGS.forEach(::remove) }
+
+        /** [own] with the Config Master's [shared] values, leaving this device's own settings alone. */
+        internal fun mergeShared(own: JSONObject, shared: JSONObject): JSONObject = own.apply {
+            shared.keys().forEach { key -> if (key !in DEVICE_SETTINGS && has(key)) put(key, shared.get(key)) }
+        }
+
         private val WIFI_BSSID = Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
         private val REGION = Regex("[A-Z]{2}")
         private val GLASS_COLOR = Regex("^#[0-9A-Fa-f]{6}$")
