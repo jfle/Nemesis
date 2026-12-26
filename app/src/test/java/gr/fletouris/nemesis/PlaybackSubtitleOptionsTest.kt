@@ -7,6 +7,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackSubtitleOptionsTest {
+    @Test fun streamDoesNotSwitchTheDisplayAfterTheFirstFrame() {
+        assertTrue(FrameRate.allowMatch(streaming = true, pictureShown = false))
+        assertFalse(FrameRate.allowMatch(streaming = true, pictureShown = true))
+        assertTrue(FrameRate.allowMatch(streaming = false, pictureShown = true))
+    }
+
+    @Test fun networkStartupCanSurviveAnInitialFourSecondDeliveryGap() {
+        assertTrue(FrameRate.startupBufferMs(streaming = true) > 4000)
+        assertEquals(1500, FrameRate.startupBufferMs(streaming = false))
+    }
+
     @Test fun providerLookupRunsOffPlaybackThread() = runBlocking {
         val playback = Thread.currentThread()
         assertTrue(playbackTranslationEnabled { Thread.currentThread() !== playback })

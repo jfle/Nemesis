@@ -74,8 +74,6 @@ internal class OnlineSubtitlePicker(
     private fun progress(p: Progress) { onProgress?.invoke(p) }
 
     private companion object {
-        /** Built-in subtitles are read this far ahead of the viewer, no further. */
-        const val BUILT_IN_LOOKAHEAD_MS = 150_000L
         /** How long the automatic order waits for the first translated part of the built-in subtitles. */
         const val BUILT_IN_START_MS = 30_000L
         /** Tries for the first part of an online translation before the automatic order moves to the next source. */
@@ -242,11 +240,6 @@ internal class OnlineSubtitlePicker(
         if (agreed) translateBuiltIn(language, target, select)
     }
 
-    /**
-     * Reads the built-in [language] track ahead of playback from the stream itself (only the next few minutes, so the
-     * extra traffic stays close to the video's own rate) and translates it in batches, replacing the subtitle as each
-     * batch is ready. A seek restarts reading at the new position.
-     */
     private fun streamBytes(): HttpBytes {
         val headers = stream.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } }.orEmpty()
         return HttpBytes(stream.optString("url"), headers)
@@ -313,38 +306,21 @@ internal class OnlineSubtitlePicker(
                 "Αυτοί οι ενσωματωμένοι υπότιτλοι δεν μπορούν να μεταφραστούν (μόνο υπότιτλοι κειμένου σε βίντεο MKV)."), android.widget.Toast.LENGTH_LONG).show()
             return
         }
-        var reader: Mkv.Stream = opened
+        val reader = opened
         val position = { playbackPosition?.invoke() ?: 0L }
         val reference = Subtitles.Match("builtin:${reader.track.number}", language, reader.track.name ?: "Built-in", null, false, 0, "Built-in subtitles")
         val track = Subtitles.OnlineTrack(reference.copy(lang = target), "AI translation", 4, reference, ai = true)
-        val done = java.util.TreeMap<Long, Cue>()
+        val done = mutableListOf<Cue>()
         val previews = ArrayDeque<File>()
-        val pending = mutableListOf<Cue>()
         var published = false
-        var translateBackoff = 2_000L
         try {
-            var windowStart = position()
-            var scanned = windowStart
-            var ended = false
-            withContext(Dispatchers.IO) { reader.seek(windowStart) }
-            while (currentCoroutineContext().isActive) {
-                val now = position()
-                if (now < windowStart - 5_000 || now > scanned + 60_000) {
-                    // The viewer jumped: read from the new position.
-                    pending.clear(); windowStart = now; scanned = now; ended = false
-                    withContext(Dispatchers.IO) { reader.seek(now) }
+            reader.embeddedBatches(position()).collect { lines ->
+                val batch = lines.mapIndexed { i, c ->
+                    if (c.end > c.start) c else c.copy(end = minOf(lines.getOrNull(i + 1)?.start ?: (c.start + 3_000),
+                        c.start + 5_000).coerceAtLeast(c.start + 700))
                 }
-                val span = if (pending.isEmpty()) 0L else pending.last().start - pending.first().start
-                // Translate in full batches (each request repeats the instructions); a smaller one only when its
-                // first line is due within a minute.
-                // Before the first part is out, playback may still be paused (the player's checklist): don't wait for it.
-                val dueSoon = pending.isNotEmpty() && (!published || pending.minOf { it.start } < now + 60_000)
-                if (pending.isNotEmpty() && (span >= (if (published) 90_000 else 20_000) || ended ||
-                        (scanned > now + BUILT_IN_LOOKAHEAD_MS && dueSoon))) {
-                    val batch = pending.sortedBy { it.start }.let { list ->
-                        list.mapIndexed { i, c -> if (c.end > c.start) c else c.copy(end = minOf(list.getOrNull(i + 1)?.start ?: (c.start + 3_000), c.start + 5_000).coerceAtLeast(c.start + 700)) }
-                    }
-                    pending.clear()
+                var translateBackoff = 2_000L
+                while (true) {
                     val translated = try {
                         runInterruptible(Dispatchers.IO) { Core.ai.translateOnline(batch, target) }
                     } catch (error: Exception) {
@@ -352,16 +328,13 @@ internal class OnlineSubtitlePicker(
                         if (error is CancellationException) throw error
                         val permanent = error is ApiError && error.status in 400..499 && error.status !in setOf(408, 429)
                         if (permanent) throw error
-                        // Keep the cues for the next attempt instead of ending the translation.
-                        pending += batch
                         android.util.Log.w("NemesisSubtitles", "Built-in subtitle translation batch failed, retrying (${error.javaClass.simpleName}: ${error.message})")
                         delay(translateBackoff)
                         translateBackoff = (translateBackoff * 2).coerceAtMost(30_000L)
                         continue
                     }
-                    translateBackoff = 2_000L
-                    translated.forEach { done[it.start] = it }
-                    val file = withContext(Dispatchers.IO) { Core.subs.writeOnlineTrack(done.values.toList(), target, cache) }
+                    done += translated
+                    val file = withContext(Dispatchers.IO) { Core.subs.writeOnlineTrack(done.sortedBy { it.start }, target, cache) }
                     select(file, track.copy(translationUpdate = published))
                     published = true
                     started?.complete(true)
@@ -369,33 +342,8 @@ internal class OnlineSubtitlePicker(
                     previews.addLast(file)
                     while (previews.size > 3) previews.removeFirst().delete()
                     android.util.Log.i("NemesisSubtitles", "Built-in translation: ${done.size} cues, read ${reader.transferred / 1_048_576} MB")
-                    continue
+                    break
                 }
-                if (ended) break
-                if (scanned > now + BUILT_IN_LOOKAHEAD_MS) { delay(2_000); continue }
-                val next = try {
-                    withContext(Dispatchers.IO) { reader.next() }
-                } catch (error: Exception) {
-                    currentCoroutineContext().ensureActive()
-                    if (error is CancellationException) throw error
-                    // The stream read dropped: reopen from the current position and keep translating.
-                    android.util.Log.w("NemesisSubtitles", "Built-in subtitle reader interrupted, reconnecting (${error.javaClass.simpleName}: ${error.message})")
-                    withContext(NonCancellable + Dispatchers.IO) { runCatching { reader.close() } }
-                    delay(1_500L)
-                    val reopened = withContext(Dispatchers.IO) { runCatching { opener(streamBytes()) }.getOrNull() }
-                    if (reopened != null) {
-                        reader = reopened
-                        val resumeAt = maxOf(position(), windowStart)
-                        pending.clear(); windowStart = resumeAt; scanned = resumeAt; ended = false
-                        withContext(Dispatchers.IO) { reader.seek(resumeAt) }
-                    } else {
-                        delay(4_000L)
-                    }
-                    continue
-                }
-                if (next == null) { ended = true; continue }
-                scanned = next.second
-                pending += next.first.filter { it.start >= windowStart - 10_000 && it.start !in done }
             }
         } catch (error: Exception) {
             if (error is CancellationException) throw error

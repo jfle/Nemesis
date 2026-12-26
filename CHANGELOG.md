@@ -2,6 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.22.1
+
+- **Embedded subtitle translation keeps reading ahead.** The player scans the full MKV text track in the background, starting near your playback position. It sends small batches for translation without waiting for playback to catch up, handles streams that ignore range requests, and reports permanent translation errors instead of retrying them.
+- **Smoother stream startup in Media3.** Network streams buffer longer before playback starts and no longer switch display refresh rate after the first picture appears. This may add a few seconds before the video starts.
+
 ## 6.22.0
 
 - **The player controls hide by themselves after playback resumes.** In Media3 they stayed on screen when something other than a button on them resumed the video, such as Home Assistant after a speaker announcement. They now hide 6 seconds after playback resumes, however it was resumed.

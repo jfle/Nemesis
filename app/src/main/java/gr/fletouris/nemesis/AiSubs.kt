@@ -6,6 +6,13 @@ import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.FutureTask
 
+// Playback needs the actual HTTP status, not FutureTask's ExecutionException wrapper.
+internal fun <T> FutureTask<T>.translationResult(): T = try {
+    get()
+} catch (error: java.util.concurrent.ExecutionException) {
+    throw error.cause ?: error
+}
+
 /**
  * Translates release-matched subtitles for streaming or downloaded videos.
  */
@@ -103,7 +110,7 @@ class AiSubs(private val cfg: Config, private val subs: Subtitles, private val a
         }
         if (mine) task.run()
         try {
-            val result = task.get()
+            val result = task.translationResult()
             return result.copy(cues = cues.zip(result.cues) { original, translated -> original.copy(text = translated.text) })
         } finally {
             if (mine) translations.remove(key, task)

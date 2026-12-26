@@ -11,6 +11,8 @@ import kotlin.math.abs
  * so pans don't judder. The system restores the normal mode when the player closes.
  */
 internal object FrameRate {
+    internal fun startupBufferMs(streaming: Boolean) = if (streaming) 8_000 else 1_500
+    internal fun allowMatch(streaming: Boolean, pictureShown: Boolean) = !streaming || !pictureShown
     /** Switches the display to a refresh rate that fits [fps]; returns true when a switch was requested. */
     fun match(activity: Activity, fps: Float): Boolean {
         android.util.Log.i("NemesisFrameRate", "video reports $fps fps (matching ${if (Core.cfg.matchFrameRate) "on" else "off"})")

@@ -168,23 +168,27 @@ private class FileBytes(f: File) : Bytes {
  * A video on a web server, read forward through one open response: a short jump ahead is read through, anything else
  * opens a new range request. Used to read built-in subtitles while the video streams.
  */
-internal class HttpBytes(private val url: String, private val headers: Map<String, String>) : Bytes {
+internal class HttpBytes(private val url: String, private val headers: Map<String, String>,
+                         private val userAgent: String = Core.client.ua) : Bytes {
     private class StatusException(val status: Int) : IOException("HTTP $status")
     private val client = PlayerHttp.client.newBuilder().readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
     private var body: okhttp3.ResponseBody? = null
     private var stream: java.io.InputStream? = null
     private var streamPos = 0L
+    var sequentialOnly = false; private set
     override val len: Long = openRetrying(0).also { if (it <= 0) throw IOException("The server did not report the video size.") }
     var transferred = 0L; private set
 
     /** Opens a response at [pos]; returns the total size from Content-Range. */
     private fun open(pos: Long): Long {
         close()
-        val request = okhttp3.Request.Builder().url(url).header("Range", "bytes=$pos-").header("User-Agent", Core.client.ua)
+        val request = okhttp3.Request.Builder().url(url).header("Range", "bytes=$pos-").header("User-Agent", userAgent)
         headers.forEach { (k, v) -> if (!k.equals("range", true)) request.header(k, v) }
         val response = client.newCall(request.build()).execute()
-        if (response.code != 206 && !(response.code == 200 && pos == 0L)) { response.close(); throw StatusException(response.code) }
-        body = response.body; stream = response.body?.byteStream(); streamPos = pos
+        if (response.code != 206 && response.code != 200) { response.close(); throw StatusException(response.code) }
+        sequentialOnly = response.code == 200
+        body = response.body; stream = response.body?.byteStream()
+        streamPos = if (sequentialOnly) 0L else pos
         val range = response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
         return range ?: response.body?.contentLength()?.takeIf { it > 0 }?.plus(pos) ?: -1
     }
@@ -220,7 +224,7 @@ internal class HttpBytes(private val url: String, private val headers: Map<Strin
         var attempt = 0
         while (true) {
             try {
-                if (stream == null || pos < streamPos || pos - streamPos > 8L * 1024 * 1024) openRetrying(pos)
+                if (stream == null || pos < streamPos || (!sequentialOnly && pos - streamPos > 8L * 1024 * 1024)) openRetrying(pos)
                 val input = stream!!
                 while (streamPos < pos) {
                     val skipped = input.skip(pos - streamPos)
@@ -581,7 +585,8 @@ object Mkv {
                     val track = pick(tracks) ?: return null.also { s.close() }
                     if (firstCluster < 0) return null.also { s.close() }
                     val index = ArrayList<Pair<Long, Long>>()
-                    if (cuesAt in 0 until s.len) runCatching {
+                    // Do not consume a sequential response looking for the seek table at EOF.
+                    if (cuesAt in 0 until s.len && (bytes as? HttpBytes)?.sequentialOnly != true) runCatching {
                         s.pos = cuesAt
                         if (s.id() == CUES) {
                             val cs = s.size(); val end = if (cs < 0) s.len else min(s.len, s.pos + cs)

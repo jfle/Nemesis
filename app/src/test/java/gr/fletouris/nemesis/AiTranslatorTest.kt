@@ -56,6 +56,13 @@ class AiTranslatorTest {
         assertEquals("GR Line 1", translated.first().text)
     }
 
+    @Test fun backgroundFailureRetainsTheStatusForThePlaybackRetryDecision() {
+        val task = java.util.concurrent.FutureTask<Unit> { throw ApiError(403, "No access.") }
+        task.run()
+        val error = runCatching { task.translationResult() }.exceptionOrNull()
+        assertTrue(error is ApiError && error.status == 403)
+    }
+
     @Test fun doesNotRetryAClientError() {
         var calls = 0
         val translator = AiTranslator({ _, _ ->

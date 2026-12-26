@@ -458,7 +458,7 @@ class PlayerActivity : AppCompatActivity() {
             .setBufferDurationsMs(
                 if (lowMemory) 15_000 else 30_000,
                 if (lowMemory) 45_000 else 120_000,
-                1_500, 4_000)
+                FrameRate.startupBufferMs(online != null), 4_000)
             .setBackBuffer(if (lowMemory) 0 else 10_000, true)
             .apply { if (lowMemory) setTargetBufferBytes(96 * 1024 * 1024) }
             .build()
@@ -466,6 +466,8 @@ class PlayerActivity : AppCompatActivity() {
             .setSeekBackIncrementMs(SeekControls.stepMs).setSeekForwardIncrementMs(SeekControls.stepMs)
             .setLoadControl(loadControl)
         if (online != null) {
+            // Only our pre-playback match may change the display, not a late Surface hint.
+            builder.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
             val headers = online.optJSONObject("headers")
             val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(PlayerHttp.client).setUserAgent(Core.client.ua)
             if (headers != null) http.setDefaultRequestProperties(headers.keys().asSequence().associateWith { headers.optString(it) })
@@ -493,7 +495,7 @@ class PlayerActivity : AppCompatActivity() {
                 override fun onRenderedFirstFrame() {
                     pictureShown = true
                     noPictureWatch?.let(handler::removeCallbacks); noPictureWatch = null
-                    if (fpsChecked) return
+                    if (fpsChecked || !FrameRate.allowMatch(online != null, pictureShown)) return
                     fpsChecked = true
                     val declared = pl.videoFormat?.frameRate ?: -1f
                     if (declared > 0) FrameRate.match(this@PlayerActivity, declared)
@@ -567,12 +569,12 @@ class PlayerActivity : AppCompatActivity() {
                     tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->
                         (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let {
                             val fps = g.getTrackFormat(it).frameRate
-                            val switched = FrameRate.match(this@PlayerActivity, fps)
+                            val switched = FrameRate.allowMatch(online != null, pictureShown) && FrameRate.match(this@PlayerActivity, fps)
                             prepDisplay(fps, switched)
                         }
                         // Tunneled video gives no frame timestamps, so an undeclared frame rate (common in MKV) could not be
                         // measured and the TV would stay at 50/60 Hz. Frame-rate matching wins: play this title untunneled.
-                        if (tunneled && Core.cfg.matchFrameRate && (0 until g.length).none { g.isTrackSelected(it) && g.getTrackFormat(it).frameRate > 0 })
+                        if (online == null && tunneled && Core.cfg.matchFrameRate && (0 until g.length).none { g.isTrackSelected(it) && g.getTrackFormat(it).frameRate > 0 })
                             setTunneling(false, "frame rate not declared")
                     }
                     if (checkedAudio || !tracks.containsType(C.TRACK_TYPE_AUDIO)) return
@@ -1139,6 +1141,10 @@ class PlayerActivity : AppCompatActivity() {
     private fun prepDisplay(fps: Float, switched: Boolean) {
         val screen = prep ?: return
         if (!screen.has("display") || screen.state("display") != PrepScreen.State.WAITING) return
+        if (fps <= 0f && streamKey != null) {
+            screen.skipped("display", tr("Keeping the current refresh rate", "Διατήρηση τρέχοντος ρυθμού ανανέωσης"))
+            return
+        }
         if (fps <= 0f) { screen.later("display", tr("Measured in the first seconds of playback", "Μετριέται στα πρώτα δευτερόλεπτα")); return }
         val hz = String.format(java.util.Locale.ROOT, "%.3f", fps).trimEnd('0').trimEnd('.')
         if (switched) {
