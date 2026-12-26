@@ -153,6 +153,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                         param("genre").take(40), param("sort").take(10))
                     return json(Core.browse.discoverPage(
                         param("type"), param("catalog"), param("filter"), param("skip").toIntOrNull() ?: 0, filters,
+                        detail = param("detail") == "1",
                     ))
                 }
                 p == "/api/library/watched-downloads" -> return json(JSONObject().put("items", Core.browse.watchedDownloads()))

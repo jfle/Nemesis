@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.22.2
+
+- **Discover recommends what to watch next from your viewing history.** "Best match" is now the first sort for movies and series. It ranks catalog titles by the genres of up to 12 recently finished titles in your account and shows why each one was picked ("Similar to ..."). Signing in and finishing a movie or episode enables it; otherwise catalog order is kept.
+- **New Discover filters.** Mood (light, exciting, thoughtful, dark), runtime for movies, episode length for series, and under "More filters" seasons (1, 2–3, 4+) and completion (ended, ongoing). Watched titles are hidden by default with a "Hide watched" toggle. Titles missing the data a filter needs are left out and counted on the page.
+- New labels are translated into Greek.
+
 ## 6.22.1
 
 - **Embedded subtitle translation keeps reading ahead.** The player scans the full MKV text track in the background, starting near your playback position. It sends small batches for translation without waiting for playback to catch up, handles streams that ignore range requests, and reports permanent translation errors instead of retrying them.

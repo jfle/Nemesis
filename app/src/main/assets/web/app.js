@@ -664,13 +664,49 @@ async function playOnline(type, id, pick = false) {
 // sheet. Only the filters the chosen catalog supports are shown.
 // Instant: titles are checked against your stream providers for a link cached by your debrid service. Niche catalogs
 // (Greek, factual TV) show only instant titles by default; elsewhere the posters are marked.
-const DISCOVER = { type: 'movie', catalog: 'top', filter: '', genre: '', years: '', minRating: '', sort: '', instant: null };
+const DISCOVER = { type: 'movie', catalog: 'top', filter: '', genre: '', years: '', minRating: '', sort: 'match', instant: null,
+  hideWatched: true, mood: '', time: '', seasons: '', completion: '', more: false };
 const DISCOVER_RATINGS = [['', 'Any'], ['6', '6+'], ['7', '7+'], ['8', '8+']];
-const DISCOVER_SORTS = [['', 'Popular'], ['rating', 'Highest rated'], ['newest', 'Newest'], ['oldest', 'Oldest']];
+const DISCOVER_SORTS = [['match', 'Best match'], ['', 'Popular'], ['rating', 'Highest rated'], ['newest', 'Newest'], ['oldest', 'Oldest']];
 const discoverYears = () => [['', 'Any'], ...Array.from({ length: 5 }, (_, i) => {
   const year = new Date().getFullYear() - i;
   return ['y' + year, String(year)];
 }), ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '1990s'], ['1980', '1980s'], ['old', 'Before 1980']];
+// Moods are groups of genres; titles without genre information never match one.
+const DISCOVER_MOODS = [['', 'Any'], ['light', 'Light'], ['exciting', 'Exciting'], ['thoughtful', 'Thoughtful'], ['dark', 'Dark'], ['romantic', 'Romantic']];
+const MOOD_GENRES = { light: ['comedy', 'family', 'animation'], exciting: ['action', 'adventure', 'thriller'],
+  thoughtful: ['drama', 'history', 'documentary', 'biography'], dark: ['crime', 'horror', 'mystery', 'thriller'], romantic: ['romance'] };
+const DISCOVER_TIMES = {
+  movie: [['', 'Any'], ['short', 'Up to 100 min'], ['medium', '101–130 min'], ['long', 'Over 130 min']],
+  series: [['', 'Any'], ['short', 'Up to 30 min'], ['medium', '31–45 min'], ['long', 'Over 45 min']],
+};
+const TIME_LIMITS = { movie: [100, 130], series: [30, 45] };
+const DISCOVER_SEASONS = [['', 'Any'], ['1', '1 season'], ['few', '2–3 seasons'], ['many', '4+ seasons']];
+const DISCOVER_COMPLETION = [['', 'Any'], ['ended', 'Ended'], ['ongoing', 'Ongoing']];
+const LOCAL_FILTERS = ['mood', 'time', 'seasons', 'completion'];
+
+// Whether a title passes one of the filters applied on this device: true, false, or null when its data is missing.
+function discoverPasses(item, key, value) {
+  if (!value) return true;
+  if (key === 'mood') {
+    const genres = (item.genres || []).join('&').toLowerCase().split('&').map((g) => g.trim()).filter(Boolean);
+    return genres.length ? genres.some((g) => MOOD_GENRES[value]?.includes(g)) : null;
+  }
+  if (key === 'time') {
+    const [low, high] = TIME_LIMITS[item.type] || TIME_LIMITS.movie;
+    if (!item.runtime) return null;
+    return value === 'short' ? item.runtime <= low : value === 'long' ? item.runtime > high : item.runtime > low && item.runtime <= high;
+  }
+  if (key === 'seasons') {
+    if (!item.seasons) return null;
+    return value === '1' ? item.seasons === 1 : value === 'few' ? item.seasons >= 2 && item.seasons <= 3 : item.seasons >= 4;
+  }
+  return item.completion ? item.completion === value : null;
+}
+
+// Best match first within each loaded page, so titles already on screen never move when the next page arrives.
+const bestMatch = (list) => list.slice().sort((a, b) => (a.batch || 0) - (b.batch || 0) || (b.score || 0) - (a.score || 0));
+
 const INSTANT = new Map(); // "type:id" → true | false | 'unknown', for this app session (the device keeps verdicts for days)
 const instantKey = (m) => `${m.type}:${m.id}`;
 
@@ -705,7 +741,8 @@ route(/^\/discover$/, async () => {
   let checking = 0;     // request whose instant check is running
   let providers = true; // false when no stream provider is set up
   let autoMore = null;  // watches the Load more button for endless results
-  let autoLoads = 0;    // pages fetched automatically to fill an instant-only grid
+  let autoLoads = 0;    // pages fetched automatically to fill a narrowed grid
+  let history = '';     // 'ok', 'none' (nothing finished yet) or 'signedOut'
 
   const current = () => catalogs.find(entry => entry.type === DISCOVER.type && entry.id === DISCOVER.catalog);
   const instantOn = () => DISCOVER.instant ?? Boolean(current()?.instantDefault);
@@ -718,6 +755,7 @@ route(/^\/discover$/, async () => {
     if (!catalog.options.includes(DISCOVER.filter)) DISCOVER.filter = catalog.required ? catalog.options[0] || '' : '';
     if (!(catalog.genres || []).includes(DISCOVER.genre)) DISCOVER.genre = '';
     if (catalog.years === false) DISCOVER.years = '';
+    if (DISCOVER.type !== 'series') Object.assign(DISCOVER, { seasons: '', completion: '' });
     return { available, catalog };
   }
 
@@ -729,10 +767,16 @@ route(/^\/discover$/, async () => {
     if (catalog.genres?.length) defs.push({ key: 'genre', title: 'Genre', options: [['', 'All'], ...catalog.genres.map(genre => [genre, genre])] });
     if (catalog.years !== false) defs.push({ key: 'years', title: 'Year', options: discoverYears() });
     defs.push({ key: 'minRating', title: 'Rating', options: DISCOVER_RATINGS });
-    defs.push({ key: 'sort', title: 'Sort', options: DISCOVER_SORTS });
+    defs.push({ key: 'mood', title: 'Mood', options: DISCOVER_MOODS });
+    defs.push({ key: 'time', title: DISCOVER.type === 'series' ? 'Episode length' : 'Time', options: DISCOVER_TIMES[DISCOVER.type] || DISCOVER_TIMES.movie });
+    if (DISCOVER.type === 'series') {
+      defs.push({ key: 'seasons', title: 'Seasons', options: DISCOVER_SEASONS, advanced: true });
+      defs.push({ key: 'completion', title: 'Completion', options: DISCOVER_COMPLETION, advanced: true });
+    }
+    defs.push({ key: 'sort', title: 'Sort', options: DISCOVER_SORTS, initial: 'match' });
     return defs;
   }
-  const activeFilters = (catalog) => filterDefs(catalog).filter(def => !def.fixed && DISCOVER[def.key] !== '');
+  const activeFilters = (catalog) => filterDefs(catalog).filter(def => !def.fixed && DISCOVER[def.key] !== (def.initial || ''));
 
   function drawFilters() {
     const { available, catalog } = normalize();
@@ -745,7 +789,7 @@ route(/^\/discover$/, async () => {
     const catalogChip = (entry) => `<button type="button" class="chip" data-discover-catalog="${esc(entry.id)}"
       aria-pressed="${entry.id === catalog.id}">${esc(entry.name)}</button>`;
     const pill = (def) => {
-      const on = !def.fixed && DISCOVER[def.key] !== '';
+      const on = !def.fixed && DISCOVER[def.key] !== (def.initial || '');
       return `<button type="button" class="chip filter-pill${on ? ' on' : ''}" data-filter="${def.key}" aria-haspopup="dialog"><span class="pill-k">${esc(def.title)}</span><b>${esc(optionLabel(def.options, DISCOVER[def.key]))}</b><span class="pill-caret" aria-hidden="true">▾</span></button>`;
     };
     const instant = instantOn();
@@ -760,7 +804,9 @@ route(/^\/discover$/, async () => {
         </div>
       </div>
       <div class="chips filter-strip" role="group" aria-label="Filters">
-        ${filterDefs(catalog).map(pill).join('')}
+        ${filterDefs(catalog).filter(def => !def.advanced || DISCOVER.more).map(pill).join('')}
+        ${DISCOVER.type === 'series' ? `<button type="button" class="chip" data-more aria-expanded="${DISCOVER.more}">${DISCOVER.more ? 'Fewer filters' : 'More filters'}</button>` : ''}
+        <button type="button" class="chip watched-pill${DISCOVER.hideWatched ? ' on' : ''}" data-watched aria-pressed="${DISCOVER.hideWatched}">Hide watched</button>
         <button type="button" class="chip instant-pill${instant ? ' on' : ''}" data-instant aria-pressed="${instant}"><span aria-hidden="true">⚡</span> Instant only</button>
         ${activeFilters(catalog).length ? '<button type="button" class="chip clear-pill" data-clear>Clear filters</button>' : ''}
       </div>
@@ -796,9 +842,14 @@ route(/^\/discover$/, async () => {
         closeSheet();
         const selector = `[data-filter="${key}"]`;
         if (value === DISCOVER[key]) { const pill = controls.querySelector(selector); if (pill) navigation.focus(pill); return; }
+        const previous = DISCOVER[key];
         DISCOVER[key] = value;
-        // The app sorts what it has loaded when the catalog's source cannot sort.
-        refresh(selector, !(key === 'sort' && !current().serverSort));
+        autoLoads = 0;
+        // Filters and sorts applied by the app reuse what is loaded; season counts have to be asked for.
+        const sameOrder = key === 'sort' && (!current().serverSort || [previous, value].every(sort => sort === 'match' || sort === ''));
+        const local = sameOrder || (LOCAL_FILTERS.includes(key) && !(key === 'seasons' && value && !previous));
+        refresh(selector, !local);
+        if (local) checkInstant(request);
       };
     });
   }
@@ -820,9 +871,17 @@ route(/^\/discover$/, async () => {
       autoLoads = 0;
       refresh('[data-instant]', false);
       checkInstant(request);
+    } else if ('more' in button.dataset) {
+      DISCOVER.more = !DISCOVER.more;
+      refresh('[data-more]', false);
+    } else if ('watched' in button.dataset) {
+      DISCOVER.hideWatched = !DISCOVER.hideWatched;
+      autoLoads = 0;
+      refresh('[data-watched]', false);
+      checkInstant(request);
     } else if ('clear' in button.dataset) {
-      const serverSide = DISCOVER.genre || DISCOVER.years || DISCOVER.minRating || (DISCOVER.sort && current().serverSort);
-      Object.assign(DISCOVER, { genre: '', years: '', minRating: '', sort: '' });
+      const serverSide = DISCOVER.genre || DISCOVER.years || DISCOVER.minRating || (!['', 'match'].includes(DISCOVER.sort) && current().serverSort);
+      Object.assign(DISCOVER, { genre: '', years: '', minRating: '', sort: 'match', mood: '', time: '', seasons: '', completion: '' });
       refresh('[data-filter]', Boolean(serverSide));
     }
   };
@@ -839,6 +898,9 @@ route(/^\/discover$/, async () => {
       };
       if (sorts[DISCOVER.sort]) list.sort(sorts[DISCOVER.sort]);
     }
+    if (DISCOVER.sort === 'match') list = bestMatch(list);
+    if (DISCOVER.hideWatched) list = list.filter(item => !item.watched);
+    list = list.filter(item => LOCAL_FILTERS.every(key => discoverPasses(item, key, DISCOVER[key]) === true));
     if (instantOn() && providers) list = list.filter(item => INSTANT.get(instantKey(item)) === true);
     return list;
   }
@@ -847,7 +909,9 @@ route(/^\/discover$/, async () => {
     const verdict = INSTANT.get(instantKey(m));
     const mark = verdict === true ? '<span class="instant-badge" aria-label="Instant link">⚡</span>'
       : verdict === false ? '<span class="instant-badge none">Not cached</span>' : '';
-    return tile(m).replace('</a>', `${mark}</a>`);
+    const why = DISCOVER.sort === 'match' && m.similarTo
+      ? `<div class="lc-s match-why" title="${esc(`Similar to ${m.similarTo} · ${m.sharedGenres.join(', ')}`)}">${esc(`Similar to ${m.similarTo} · ${m.sharedGenres.join(', ')}`)}</div>` : '';
+    return tile(m).replace('</a>', `${mark}</a>`).replace(/<\/div><\/div>$/, () => `${why}</div></div>`);
   }
 
   function drawResults(focusFrom = null) {
@@ -864,18 +928,26 @@ route(/^\/discover$/, async () => {
     let status = '';
     if (instant && results.length) {
       status = pending ? `Checking for instant links… ${results.length - pending} of ${results.length}`
-        : `${shown.length} of ${results.length} titles have an instant link`;
+        : `${results.filter(item => INSTANT.get(instantKey(item)) === true).length} of ${results.length} titles have an instant link`;
     } else if (!providers && DISCOVER.instant !== false && instantOn()) {
       status = 'Add a stream provider in Settings to check which titles have instant links.';
     }
+    if (DISCOVER.sort === 'match' && history && history !== 'ok') {
+      status = [status, history === 'signedOut' ? 'Sign in to get best matches. Showing catalog order.'
+        : 'Finish a movie or episode to get best matches. Showing catalog order.'].filter(Boolean).join(' ');
+    }
+    const unknown = results.filter(item => LOCAL_FILTERS.some(key => discoverPasses(item, key, DISCOVER[key]) === null)).length;
+    const missing = unknown ? `Titles left out for missing data: ${unknown}` : '';
     let grid;
     if (shown.length) grid = `<div class="lgrid discover-grid">${shown.map(discoverTile).join('')}</div>`;
     else if (instant && (pending || loading)) grid = '';
-    else if (instant && results.length) grid = `<div class="empty"><h2>No instant titles yet</h2><p class="muted">None of the titles checked so far is cached by your debrid service. ${offset !== null ? 'Load more to check further, or turn' : 'Turn'} off Instant only to see them all.</p></div>`;
+    else if (instant && results.length && !results.some(item => INSTANT.get(instantKey(item)) === true)) grid = `<div class="empty"><h2>No instant titles yet</h2><p class="muted">None of the titles checked so far is cached by your debrid service. ${offset !== null ? 'Load more to check further, or turn' : 'Turn'} off Instant only to see them all.</p></div>`;
+    else if (loading) grid = '';
+    else if (results.length) grid = `<div class="empty"><h2>No titles match</h2><p class="muted">Change the filters or turn off Hide watched.</p></div>`;
     else grid = '<div class="empty"><h2>No titles found</h2><p class="muted">Try a different catalog or clear the filters.</p></div>';
     box.innerHTML = `<div class="results-head"><h2 class="results-title">${esc(catalog.name)}</h2>
       ${line ? `<p class="catalog-description muted">${line}</p>` : ''}
-      ${status ? `<p class="instant-status" role="status">${esc(status)}</p>` : ''}</div>${grid}
+      ${status ? `<p class="instant-status" role="status">${esc(status)}</p>` : ''}${missing ? `<p class="instant-status">${esc(missing)}</p>` : ''}</div>${grid}
       ${offset !== null ? `<button class="btn grey" id="more-discover"${loading ? ' aria-busy="true"' : ''}>${loading ? 'Loading…' : 'Load more'}</button>` : ''}`;
     $('#more-discover', box)?.addEventListener('click', () => loadPage(false));
     if (focusFrom !== null) box.querySelectorAll('.poster')[focusFrom]?.focus();
@@ -907,7 +979,8 @@ route(/^\/discover$/, async () => {
     else if (!automatic) { autoLoads = 0; drawResults(); }
     const catalog = current();
     const params = new URLSearchParams({ type: DISCOVER.type, catalog: DISCOVER.catalog, filter: DISCOVER.filter,
-      genre: DISCOVER.genre, years: DISCOVER.years, minRating: DISCOVER.minRating, sort: catalog.serverSort ? DISCOVER.sort : '' });
+      genre: DISCOVER.genre, years: DISCOVER.years, minRating: DISCOVER.minRating,
+      sort: catalog.serverSort && DISCOVER.sort !== 'match' ? DISCOVER.sort : '', detail: DISCOVER.seasons ? '1' : '' });
     const ids = new Set(results.map((item) => item.id));
     const before = results.length;
     try {
@@ -916,9 +989,11 @@ route(/^\/discover$/, async () => {
         params.set('skip', String(previous));
         const data = await api(`/api/discover/page?${params}`);
         if (token !== request || !box.isConnected) return;
+        history = data.history || '';
         for (const item of data.items) {
           if (ids.has(item.id)) continue;
           ids.add(item.id);
+          item.batch = previous;
           results.push(item);
         }
         offset = data.nextSkip > previous ? data.nextSkip : null;
@@ -926,7 +1001,7 @@ route(/^\/discover$/, async () => {
       }
       loading = false;
       const grew = shownResults().length > shownBefore;
-      drawResults(fromButton && grew && !(DISCOVER.sort && !catalog.serverSort) ? shownBefore : null);
+      drawResults(fromButton && grew && (['', 'match'].includes(DISCOVER.sort) || catalog.serverSort) ? shownBefore : null);
       checkInstant(token);
     } catch (error) {
       if (token !== request || !box.isConnected) return;
@@ -960,8 +1035,9 @@ route(/^\/discover$/, async () => {
         }
         drawResults();
       }
-      // Instant only: keep the grid useful by checking a few more pages on its own.
-      if (token === request && box.isConnected && instantOn() && providers && !loading && offset !== null &&
+      // Narrowed grid: keep it useful by fetching a few more pages on its own.
+      const narrowed = (instantOn() && providers) || DISCOVER.hideWatched || LOCAL_FILTERS.some(key => DISCOVER[key]);
+      if (token === request && box.isConnected && narrowed && !loading && offset !== null &&
           shownResults().length < 12 && autoLoads < 4) {
         autoLoads++;
         if (checking === token) checking = 0;
@@ -975,13 +1051,13 @@ route(/^\/discover$/, async () => {
   function saveGrid(event) {
     const card = event.target.closest?.('.poster');
     if (!card) return;
-    discoverSnapshot = { results: results.slice(), offset, providers, href: card.hash,
+    discoverSnapshot = { results: results.slice(), offset, providers, history, href: card.hash,
       y: scrollY, filters: JSON.stringify(DISCOVER) };
   }
   for (const event of ['focusin','click','keydown','contextmenu']) box.addEventListener(event, saveGrid, true);
   drawFilters();
   if (saved && saved.filters === JSON.stringify(DISCOVER)) {
-    results = saved.results; offset = saved.offset; providers = saved.providers;
+    results = saved.results; offset = saved.offset; providers = saved.providers; history = saved.history;
     drawResults();
     const card = [...box.querySelectorAll('.poster')].find(a => a.hash === saved.href);
     card?.focus({preventScroll:true});

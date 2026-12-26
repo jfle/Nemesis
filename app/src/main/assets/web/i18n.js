@@ -310,7 +310,12 @@ const EL_TEXT = new Map(Object.entries({
   'No discovery titles are available right now.': 'Δεν υπάρχουν τίτλοι αυτή τη στιγμή.',
   'Discovery needs internet. Your saved files are under Downloads.': 'Η ανακάλυψη χρειάζεται internet. Τα αρχεία σας είναι στις Λήψεις.',
   'Streaming services': 'Υπηρεσίες streaming', 'US catalogs': 'Κατάλογοι ΗΠΑ', 'Type': 'Τύπος', 'Catalog': 'Κατάλογος', 'Genre': 'Είδος', 'Years': 'Χρονιές',
-  'Year': 'Έτος', 'Rating': 'Βαθμολογία', 'Sort': 'Ταξινόμηση', 'Sort by': 'Ταξινόμηση', 'Movies': 'Ταινίες', 'Series': 'Σειρές', 'Channels': 'Κανάλια',
+  'Year': 'Έτος', 'Best match': 'Καλύτερη αντιστοίχιση', 'Mood': 'Διάθεση', 'Light': 'Ανάλαφρη', 'Exciting': 'Συναρπαστική', 'Thoughtful': 'Στοχαστική', 'Dark': 'Σκοτεινή', 'Romantic': 'Ρομαντική',
+  'Time': 'Διάρκεια', 'Episode length': 'Διάρκεια επεισοδίου', 'Up to 100 min': 'Έως 100 λεπτά', '101–130 min': '101–130 λεπτά', 'Over 130 min': 'Πάνω από 130 λεπτά', 'Up to 30 min': 'Έως 30 λεπτά', '31–45 min': '31–45 λεπτά', 'Over 45 min': 'Πάνω από 45 λεπτά',
+  'Seasons': 'Κύκλοι', '1 season': '1 κύκλος', '2–3 seasons': '2–3 κύκλοι', '4+ seasons': '4+ κύκλοι', 'Completion': 'Ολοκλήρωση', 'Ended': 'Ολοκληρωμένη', 'Ongoing': 'Σε εξέλιξη', 'More filters': 'Περισσότερα φίλτρα', 'Fewer filters': 'Λιγότερα φίλτρα', 'Hide watched': 'Απόκρυψη προβεβλημένων',
+  'No titles match': 'Κανένας τίτλος δεν ταιριάζει', 'Change the filters or turn off Hide watched.': 'Αλλάξτε τα φίλτρα ή απενεργοποιήστε την απόκρυψη προβεβλημένων.',
+  'Sign in to get best matches. Showing catalog order.': 'Συνδεθείτε για προτάσεις. Εμφανίζεται η σειρά του καταλόγου.', 'Finish a movie or episode to get best matches. Showing catalog order.': 'Ολοκληρώστε μια ταινία ή ένα επεισόδιο για προτάσεις. Εμφανίζεται η σειρά του καταλόγου.',
+  'Rating': 'Βαθμολογία', 'Sort': 'Ταξινόμηση', 'Sort by': 'Ταξινόμηση', 'Movies': 'Ταινίες', 'Series': 'Σειρές', 'Channels': 'Κανάλια',
   'Live TV': 'Live TV', 'Other': 'Άλλο', 'All': 'Όλα', 'Any': 'Όλα', 'Popular': 'Δημοφιλή', 'Top rated': 'Κορυφαία', 'Newest first': 'Νεότερα πρώτα',
   'Oldest first': 'Παλαιότερα πρώτα', 'Catalog order': 'Σειρά καταλόγου', 'All genres': 'Όλα τα είδη', 'Any year': 'Οποιοδήποτε έτος',
   'Any rating': 'Οποιαδήποτε βαθμολογία', 'Before 1980': 'Πριν το 1980', 'Load more': 'Περισσότερα', 'Clear filters': 'Καθαρισμός φίλτρων',
@@ -540,6 +545,7 @@ const EL_TEXT = new Map(Object.entries({
   "AtlasMedia has no sources of its own. It plays what your AIOStreams instance finds, and applies your stream rules to every result. Any AIOStreams instance works: a public one, for example ElfHosted's, or your own.": 'Το AtlasMedia δεν έχει δικές του πηγές. Παίζει ό,τι βρίσκει η υπηρεσία AIOStreams σας και εφαρμόζει τους κανόνες ροών σας σε κάθε αποτέλεσμα. Δουλεύει με οποιαδήποτε υπηρεσία AIOStreams: μια δημόσια, π.χ. του ElfHosted, ή τη δική σας.',
 }));
 const EL_RULES = [
+  [/^Similar to (.+) · ([^·]+)$/, 'Παρόμοιο με $1 · $2'], [/^Titles left out for missing data: (\d+)$/, 'Τίτλοι εκτός λόγω ελλιπών στοιχείων: $1'],
   [/^Found: (.+)$/, 'Βρέθηκε: $1'], [/^Home Assistant at (.+)$/, 'Home Assistant στο $1'],
   [/^(\d+) titles? in (.+)$/, '$1 τίτλοι στην κατηγορία $2'],
   [/^Downloading… (\d+)%$/, 'Λήψη… $1%'], [/^Paused · (\d+)%$/, 'Σε παύση · $1%'], [/^Next: (S\d+E\d+)$/, 'Επόμενο: $1'], [/^(\d+)% watched$/, '$1% προβλήθηκε'],

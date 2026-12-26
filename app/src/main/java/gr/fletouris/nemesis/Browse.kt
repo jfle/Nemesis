@@ -64,6 +64,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
     fun discoverPage(
         type: String, id: String, filter: String, skip: Int,
         discoverFilters: EmbeddedMetadata.DiscoverFilters = EmbeddedMetadata.DiscoverFilters(),
+        detail: Boolean = false,
     ): JSONObject {
         val catalog = client.metadata.catalogs(type).firstOrNull { it.id == id }
             ?: throw ApiError(400, "Choose an available catalog.")
@@ -71,14 +72,74 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             throw ApiError(400, "Choose an available catalog filter.")
         }
         val offset = skip.coerceIn(0, 10_000)
-        return client.cached("discover-page:${client.metadata.cacheKey()}:$type:$id:$filter:$offset:$discoverFilters", 300_000) {
+        val page = client.cached("discover-page:${client.metadata.cacheKey()}:$type:$id:$filter:$offset:$discoverFilters", 300_000) {
             val page = client.metadata.page(catalog, filter, offset, discoverFilters)
             val items = page.items.filter { IMDB_TITLE.matches(it.optString("id")) }.map {
-                preview(it, it.optString("type").takeIf { kind -> kind == "movie" || kind == "series" } ?: type)
+                Personalization.addFacts(
+                    preview(it, it.optString("type").takeIf { kind -> kind == "movie" || kind == "series" } ?: type), it)
             }
             JSONObject().put("items", JSONArray(items)).put("nextSkip", page.nextSkip ?: JSONObject.NULL)
         }
+        // Watch history changes independently of the catalog, so it is applied to a copy of the cached page.
+        return personalize(JSONObject(page.toString()), detail)
     }
+
+    private fun personalize(page: JSONObject, detail: Boolean): JSONObject {
+        val array = page.getJSONArray("items")
+        val cards = (0 until array.length()).map { array.getJSONObject(it) }
+        if (detail) addSeasons(cards.filter { it.optString("type") == "series" && !it.has("seasons") })
+        val h = history
+        if (h == null || !Core.account.signedIn) return page.put("history", "signedOut")
+        val items = h.all()
+        val account = Core.account.accountId
+        val finished = account?.let { loadAccountCards(it) }?.items.orEmpty()
+            .filter { it.optString("status") == "watched" }.map { it.optString("id") }.toSet()
+        fun complete(id: String, item: JSONObject) = if (item.optString("type") == "movie") {
+            h.movieStatus(id, item)?.optString("status") == "watched"
+        } else id in finished || item.optJSONObject("state")?.optBoolean("seriesComplete") == true
+        val seeds = tasteSeeds(h, items, ::complete)
+        for (card in cards) {
+            val id = card.optString("id")
+            card.put("watched", items[id]?.let { complete(id, it) }
+                ?: (card.optString("type") == "movie" && h.movieStatus(id, null)?.optString("status") == "watched"))
+            val match = Personalization.match(id, Personalization.genresOf(card), seeds)
+            card.put("score", match.score)
+            if (match.score > 0) card.put("similarTo", match.title).put("sharedGenres", JSONArray(match.genres))
+        }
+        return page.put("history", if (seeds.isEmpty()) "none" else "ok")
+    }
+
+    /** What the profile finished recently (a series counts once any episode is finished), newest first. */
+    private fun tasteSeeds(
+        h: History, items: Map<String, JSONObject>, complete: (String, JSONObject) -> Boolean,
+    ): List<Personalization.Seed> {
+        val recent = items.entries.filter { (id, item) ->
+            val state = item.optJSONObject("state")
+            when (item.optString("type")) {
+                "movie" -> complete(id, item)
+                "series" -> complete(id, item) || state?.str("watched") != null ||
+                    (state?.optInt("timesWatched") ?: 0) > 0 || state?.optInt("flaggedWatched") == 1
+                else -> false
+            }
+        }.sortedByDescending { h.lastWatched(it.value) }.take(Personalization.SEEDS)
+        val tasks = recent.map { (id, item) -> java.util.concurrent.Callable {
+            Personalization.Seed(id, item.optString("name"), genres.of(item.optString("type"), id))
+        } }
+        return detailPool.invokeAll(tasks, 10, java.util.concurrent.TimeUnit.SECONDS)
+            .mapNotNull { runCatching { it.get() }.getOrNull() }.filter { it.genres.isNotEmpty() }
+    }
+
+    /** Season counts need each series' full record, so they are fetched only while that filter is on. */
+    private fun addSeasons(cards: List<JSONObject>) {
+        val tasks = cards.map { card -> java.util.concurrent.Callable {
+            card to client.metadata.cinemetaMeta("series", card.optString("id"))?.let { Personalization.seasons(it) }
+        } }
+        detailPool.invokeAll(tasks, 15, java.util.concurrent.TimeUnit.SECONDS).forEach { future ->
+            runCatching { future.get() }.getOrNull()?.let { (card, count) -> if (count != null) card.put("seasons", count) }
+        }
+    }
+
+    private val detailPool = java.util.concurrent.Executors.newFixedThreadPool(6)
 
     // ------------------------------------------------------------ Instant availability
     // Discover titles are checked against your stream providers: "instant" means at least one provider returns a

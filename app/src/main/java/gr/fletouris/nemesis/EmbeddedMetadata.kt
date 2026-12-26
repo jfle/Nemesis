@@ -432,6 +432,12 @@ class EmbeddedMetadata(private val cfg: Config, private val client: AddonClient)
                     .put("imdbRating", row.optDouble("vote_average").takeIf { it.isFinite() && it > 0 }
                         ?.let { String.format(Locale.US, "%.1f", it) })
                     .put("voteCount", row.optInt("vote_count"))
+                    .put("genres", JSONArray(Personalization.genresOf(details)))
+                    .put("runtime", details.optInt("runtime").takeIf { it > 0 }
+                        ?: details.optJSONArray("episode_run_time")?.optInt(0)?.takeIf { it > 0 }
+                        ?: details.optJSONObject("last_episode_to_air")?.optInt("runtime")?.takeIf { it > 0 })
+                    .put("seasons", details.optInt("number_of_seasons").takeIf { it > 0 })
+                    .put("status", details.str("status"))
                     .apply { if (episodeCap != null) put("episodes", episodes) }
             }
         }
