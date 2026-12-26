@@ -393,10 +393,21 @@ internal class OnlineSubtitlePicker(
     private fun showChoices(result: Subtitles.OnlineResult, select: (File, Subtitles.OnlineTrack) -> Unit) {
         val original = result.tracks.filterNot { it.ai }
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        val builtin = canTranslateBuiltIn()
         if (result.manualTranslations.isNotEmpty()) actions += el("Translate a source subtitle") to { showTranslations(result, select) }
-        if (canTranslateBuiltIn()) actions += tr("Translate the subtitles inside the video", "Μετάφραση των ενσωματωμένων υποτίτλων") to { chooseBuiltIn(select) }
+        if (builtin) actions += tr("Translate the subtitles inside the video", "Μετάφραση των ενσωματωμένων υποτίτλων") to { chooseBuiltIn(select) }
         original.forEach { track -> actions += label(track.match, track.source) to { load(track, select) } }
+        // Say plainly that nothing came from the online sources, so the shorter list is not read as a broken search.
+        val notice = if (original.isEmpty() && result.manualTranslations.isEmpty()) when {
+            result.failed -> tr("The online subtitle search failed. Press Refresh to try again.",
+                "Η διαδικτυακή αναζήτηση υποτίτλων απέτυχε. Πατήστε Ανανέωση για νέα προσπάθεια.")
+            builtin -> tr("No online subtitles were found for this title. You can translate the subtitles built into the video below.",
+                "Δεν βρέθηκαν διαδικτυακοί υπότιτλοι για αυτόν τον τίτλο. Μπορείτε να μεταφράσετε τους ενσωματωμένους υποτίτλους παρακάτω.")
+            else -> tr("No online subtitles were found for this title. Check the Subtitles menu for the video's built-in subtitles.",
+                "Δεν βρέθηκαν διαδικτυακοί υπότιτλοι για αυτόν τον τίτλο. Ελέγξτε το μενού Υπότιτλοι για τους ενσωματωμένους υπότιτλους του βίντεο.")
+        } else null
         dialog = GlassAlertDialog.Builder(activity).setTitle(el("Find subtitles"))
+            .apply { if (notice != null) setMessage(notice) }
             .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
             .setNeutralButton(el("Refresh")) { _, _ -> show(refresh = true, select = select) }
             .setNegativeButton(el("Close"), null).show()
