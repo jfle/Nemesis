@@ -436,11 +436,13 @@ class PlayerActivity : AppCompatActivity() {
                     else androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                         .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES))
                     .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams).setAudioProcessors(arrayOf(speechTap, introTap))
+                    .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams).setAudioProcessors(if (Core.cfg.passthrough) arrayOf(speechTap, introTap) else arrayOf(StereoDownmix(), speechTap, introTap))
                     .build()
         }.setEnableDecoderFallback(true)
-            // Platform decoders first; FFmpeg takes over for audio the box cannot decode (DTS, TrueHD, ...).
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            // FFmpeg decodes the sound so every channel reaches StereoDownmix: some boxes' own Dolby decoders fold to
+            // stereo themselves and distort loud effects. With passthrough on, the box's decoders stay first.
+            .setExtensionRendererMode(if (Core.cfg.passthrough) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
         val selector = DefaultTrackSelector(this)
         trackSelector = selector
         pictureShown = false
