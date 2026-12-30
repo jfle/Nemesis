@@ -2,6 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.22.5
+
+- **Pages no longer refresh when you close a video.** Home, My Library and the movie and series pages used to redraw several times after playback. They now update in place, and only the parts that changed.
+- **Closing a video returns to its movie or series page.** Episodes started from a launch link, matched local files and "Open with" could leave you on another page. An extra Back press while the player is closing no longer leaves the page either.
+
 ## 6.22.3
 
 - **"Find subtitles" explains when nothing was found online.** When the online subtitle search returns no subtitles for the title, the dialog now says so instead of showing only the built-in translation action. If the search itself failed, it says that and the Refresh button can retry.

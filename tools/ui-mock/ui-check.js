@@ -11,6 +11,7 @@
  *   - real Settings sliders / colour swatches + persistence;
  *   - rail / drawer D-pad flows, focus return, active state and reachable Settings item;
  *   - wrapped Settings tab cloud (no clipping) on TV and phone;
+ *   - returning from playback: title page behind the player, no rebuild of unchanged pages;
  *   - Greek labels, remote-browser variant (no Android bridge) and no horizontal page overflow.
  *
  * Needs Node 24+ and Playwright (or playwright-core) with Chromium/Chrome.
@@ -494,6 +495,110 @@ async function testPageSmoke(browser) {
   }
 }
 
+// Closing a player resumes the app and reconnects the change feed: appResume once and serverChanged twice.
+async function playerClosed(p) {
+  for (const call of ['appResume', 'serverChanged', 'serverChanged']) { await p.evaluate((c) => window[c](), call); await p.waitForTimeout(250); }
+  await p.waitForTimeout(500);
+}
+async function testPlaybackReturn(browser) {
+  console.log('\n== Returning from playback: right page, no visible refresh ==');
+  const json = (body) => ({ contentType: 'application/json', body: JSON.stringify(body) });
+  const hash = (p) => p.evaluate(() => location.hash);
+  const open = async () => {
+    const p = await openPage(browser, TV);
+    await p.addInitScript(() => {
+      window.__plays = [];
+      for (const k of ['play', 'playOnline', 'choosePlayer']) window.Android[k] = (...a) => window.__plays.push([k, ...a]);
+    });
+    return p;
+  };
+  const watch = (p) => p.evaluate(() => {
+    window.__rebuilds = 0;
+    const big = '#app, #home-feature, #home-continue, #home-watchlist, #home-rows, #discover-results, #libbody';
+    new MutationObserver((list) => { window.__rebuilds += list.filter((m) => m.removedNodes.length && m.target.matches(big)).length; })
+      .observe(document.querySelector('#app'), { childList: true, subtree: true });
+  });
+  for (const page of ['home', 'discover', 'library', 'title/movie/tt1000001', 'title/series/tt1000003']) {
+    const p = await open();
+    await goto(p, page, 1200);
+    await watch(p);
+    await playerClosed(p);
+    const n = await p.evaluate(() => window.__rebuilds);
+    check(`${page}: nothing is rebuilt when the data is the same`, n === 0 && !p._errors.length, `${n} rebuilds ${p._errors.join('|')}`);
+    await closePage(p);
+  }
+
+  // Real changes must still show.
+  let p = await open();
+  await goto(p, 'home', 1200);
+  await p.route('**/api/continue', (r) => r.fulfill(json({ items: [{ id: 'tt1000001', type: 'movie', name: 'Changed title', poster: '', label: '5 min left', pct: 90 }] })));
+  await watch(p); await playerClosed(p);
+  let info = await p.evaluate(() => ({ n: window.__rebuilds, text: document.querySelector('#home-continue').innerText }));
+  check('home: new Continue watching data shows, with one rebuild', info.n === 1 && info.text.includes('5 min left'), JSON.stringify(info));
+  await closePage(p);
+
+  p = await open();
+  await goto(p, 'title/movie/tt1000001', 1200);
+  const movie = await (await fetch(BASE + '/api/title/movie/tt1000001')).json();
+  await p.route('**/api/title/movie/tt1000001', (r) => r.fulfill(json({ ...movie, description: 'Changed description' })));
+  await watch(p); await playerClosed(p);
+  info = await p.evaluate(() => ({ n: window.__rebuilds, text: document.querySelector('.desc')?.innerText }));
+  check('title: changed data shows, with one rebuild', info.n === 1 && info.text === 'Changed description', JSON.stringify(info));
+  await closePage(p);
+
+  // My Library after watching: the watched card and Continue watching change, the other posters and the focus stay.
+  p = await open();
+  await goto(p, 'library', 1200);
+  const lib = await (await fetch(BASE + '/api/account-library')).json();
+  const seen = lib.items.find((m) => m.type === 'movie' && m.status === 'progress');
+  await p.route('**/api/account-library*', (r) => r.fulfill(json({ ...lib, items: lib.items.map((m) => (m === seen ? { ...m, pct: 77 } : m)) })));
+  await p.evaluate((id) => {
+    const cards = [...document.querySelectorAll('.lgrid .lcard')];
+    cards.forEach((c) => { c.kept = true; });
+    cards.find((c) => c.dataset.lib === id).focus();
+  }, seen.id);
+  await watch(p); await playerClosed(p);
+  info = await p.evaluate((id) => {
+    const cards = [...document.querySelectorAll('.lgrid .lcard')];
+    return { replaced: cards.filter((c) => !c.kept).map((c) => c.dataset.lib), text: cards.find((c) => c.dataset.lib === id).innerText,
+      shelf: document.querySelector('#libbody .rowline')?.innerText || '', focus: document.activeElement.dataset.lib };
+  }, seen.id);
+  check('library: only the watched title is redrawn, focus stays', info.replaced.join() === seen.id && info.text.includes('77%') && info.shelf.includes('77%') && info.focus === seen.id && !p._errors.length, JSON.stringify(info) + p._errors.join('|'));
+  await p.click('[data-f="watched"]'); await p.waitForTimeout(200);
+  check('library: filters still work after the update', await p.evaluate(() => document.querySelector('[data-f="watched"]').getAttribute('aria-pressed') === 'true'));
+  await closePage(p);
+
+  // Every way to start a video leaves its title page behind the player.
+  const starts = [
+    ['launch link, movie', 'launch/movie/tt1000001', null, '#/title/movie/tt1000001'],
+    ['launch link, episode', 'launch/series/tt1000003:1:2', null, '#/title/series/tt1000003'],
+    ['play route', 'play/tt1000003:1:2', null, '#/title/series/tt1000003'],
+    ['downloaded movie from Home', 'home', () => playDirect('movie', 'tt1000001', true), '#/title/movie/tt1000001'],
+    ['local file, movie', 'local', () => (window.playLocalFile || playLocal)('0123456789', 'a.mkv'), '#/title/movie/tt1000001'],
+  ];
+  for (const [name, from, start, want] of starts) {
+    p = await open();
+    await p.route('**/api/local/play', (r) => r.fulfill(json({ id: 'tt1000001', cid: 'c1', type: 'movie' })));
+    await goto(p, from, 1600);
+    if (start) { await p.evaluate(start); await p.waitForTimeout(600); }
+    await playerClosed(p);
+    const at = await hash(p);
+    check(`${name}: exit lands on the title page`, at === want && !p._errors.length, `${at} ${p._errors.join('|')}`);
+    await closePage(p);
+  }
+
+  // Back after playing from a title page must leave it in one press.
+  p = await open();
+  await goto(p, 'home', 900);
+  await p.evaluate(() => { location.hash = '#/title/movie/tt1000001'; }); await p.waitForTimeout(700);
+  await p.evaluate(() => { location.hash = '#/play/tt1000001'; }); await p.waitForTimeout(700);
+  await playerClosed(p);
+  const landed = await hash(p), plays = await p.evaluate(() => window.__plays.length);
+  await p.evaluate(() => window.appBack()); await p.waitForTimeout(600);
+  check('title page > play > exit > Back: title page, then Home', landed === '#/title/movie/tt1000001' && plays === 1 && await hash(p) === '#/home', `${landed} plays ${plays} then ${await hash(p)}`);
+  await closePage(p);
+}
+
 (async () => {
   const server = spawn(process.execPath, [path.join(__dirname, 'server.js'), WEB, String(PORT)], { stdio: 'ignore' });
   const stop = () => { try { server.kill(); } catch (e) { /* gone */ } };
@@ -509,6 +614,7 @@ async function testPageSmoke(browser) {
       await testColumnsAndZoom(browser);
       await testGreekAndRemote(browser);
       await testPageSmoke(browser);
+      await testPlaybackReturn(browser);
     } finally { await browser.close(); }
   } finally { stop(); }
   console.log(`\n${failures ? 'FAILED' : 'ALL PASSED'}: ${passes} passed, ${failures} failed`);

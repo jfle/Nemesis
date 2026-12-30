@@ -215,8 +215,10 @@ function backFromDetails() {
   else location.replace('#/' + (window.titleSource || 'home'));
 }
 window.backFromDetails = backFromDetails;
+let cameFrom = ''; // the page before this one
 window.addEventListener('hashchange', async (event) => {
   const prev = new URL(event.oldURL).hash;
+  cameFrom = prev;
   if (prev === '#/discover' && location.hash.startsWith('#/title/')) {
     sessionStorage.setItem(discoverKey, JSON.stringify({title:location.hash, filters:DISCOVER}));
     history.replaceState({...history.state, fromDiscover:true}, '');
@@ -445,7 +447,7 @@ function localMenu(id) {
       if (b.dataset.a === 'claude') return claudeSubtitleSheet(id, name);
       closeSheet();
       if (b.dataset.a === 'play') location.hash = `#/play/${id}`;
-      if (b.dataset.a === 'open-with') window.Android.choosePlayer(id);
+      if (b.dataset.a === 'open-with') { showTitleBehindPlayer(null, id); window.Android.choosePlayer(id); }
       if (b.dataset.a === 'vlc') location.href = vlcIntent(f.item);
       if (b.dataset.a === 'subs') {
         try { await api('/api/library/subsync', { mediaId: id }); toast('Checking subtitles — this takes a minute'); } catch (e) { toast(e.message); }
@@ -487,46 +489,59 @@ route(/^\/home$/, async () => {
     <div class="page"><div id="home-feature"></div><div id="home-continue"></div><div id="home-watchlist"></div><section class="home-discover"><div class="section-heading">
       <h2>Discover</h2><a class="inline-action" href="#/discover">Explore catalogs${ICON.chev}</a>
     </div><div id="home-rows"><p class="muted">Loading titles…</p></div></section></div>`;
-  const continuation = $('#home-continue');
-  const discovery = $('#home-rows');
   $('#notif-bell').onclick = notificationsSheet;
+  await fillHome();
+});
+
+// Runs once when Home opens and again when the server reports a change. A section is rebuilt only when its own data
+// is different, so the page doesn't blink and the focused poster stays focused.
+function homeSection(box, data, build) {
+  const sig = JSON.stringify(data);
+  if (!box?.isConnected || box.dataSig === sig) return;
+  box.dataSig = sig;
+  const restore = navigation.remember($('#app'));
+  box.innerHTML = build();
+  restore();
+}
+async function fillHome() {
+  const feature = $('#home-feature');
+  const continuation = $('#home-continue');
+  const watchlist = $('#home-watchlist');
+  const discovery = $('#home-rows');
+  if (!discovery) return;
   await Promise.all([
     Promise.resolve(LIB?.settings).then((cfg) => {
       if (!cfg?.signedIn) return;
       paintBell();
       return api('/api/server/watchlist').then(({ items }) => {
-        const box = $('#home-watchlist');
         const titles = items.filter((i) => i.imdbId && (i.mediaType === 'movie' || i.mediaType === 'series'))
           .map((i) => ({ id: i.imdbId, type: i.mediaType, name: i.title || '', poster: i.poster || `/art/${i.imdbId}/poster.jpg` }));
-        if (box?.isConnected && titles.length) box.innerHTML = shelf('Your Watchlist', titles.map(tile).join(''), 'h2');
+        homeSection(watchlist, titles, () => (titles.length ? shelf('Your Watchlist', titles.map(tile).join(''), 'h2') : ''));
       });
     }).catch(() => {}),
     api('/api/continue').then(({ items }) => {
-      if (continuation.isConnected && items.length) continuation.innerHTML =
-        shelf(t('CONTINUE_WATCHING'), items.map(contCard).join(''), 'h2');
+      homeSection(continuation, items, () => (items.length ? shelf(t('CONTINUE_WATCHING'), items.map(contCard).join(''), 'h2') : ''));
     }).catch(() => {}),
     api('/api/discover').then(({ rows }) => {
-      if (!discovery.isConnected) return;
       const featuredRow = rows.find(row => row.items[0]?.background);
-      if (featuredRow) {
+      if (featuredRow) homeSection(feature, [featuredRow.title, featuredRow.items[0]], () => {
         const title = featuredRow.items[0];
         setAmbient(title.background);
-        $('#home-feature').innerHTML = `<article class="home-feature">
+        return `<article class="home-feature">
           <img src="${esc(title.background)}" alt="" onerror="this.remove()">
           <div class="feature-copy"><span class="feature-meta">${esc([featuredRow.title, title.year].filter(Boolean).join(' · '))}</span>
             <h2>${esc(title.name)}</h2>${title.description ? `<p>${esc(title.description)}</p>` : ''}
             <a class="btn white" href="#/title/${esc(title.type)}/${esc(title.id)}" data-card="${registerCard(`feature:${title.type}/${title.id}`, title)}">View ${title.type === 'series' ? 'series' : 'movie'}${ICON.chev}</a>
           </div></article>`;
-      }
-      if (discovery.isConnected) discovery.innerHTML = rows.length ? rows.map((row) =>
+      });
+      homeSection(discovery, rows, () => (rows.length ? rows.map((row) =>
         shelf(row.title, row.items.map(tile).join(''))).join('')
-        : '<p class="muted">No discovery titles are available right now.</p>';
+        : '<p class="muted">No discovery titles are available right now.</p>'));
     }).catch(() => {
-      if (discovery.isConnected) discovery.innerHTML = '<p class="muted">Discovery needs internet. Your saved files are under Downloads.</p>';
+      if (discovery.isConnected && !discovery.dataSig) discovery.innerHTML = '<p class="muted">Discovery needs internet. Your saved files are under Downloads.</p>';
     })
   ]);
-});
-
+}
 route(/^\/calendar$/, async () => {
   window.titleSource = 'home';
   $('#app').innerHTML = `${pageHeader('Release calendar', { back: '#/home', action: `<a class="header-action" href="#/settings" aria-label="Episode notification settings" title="Episode notification settings">${ICON.settings}</a>` })}
@@ -1093,7 +1108,10 @@ function showTitleBehindPlayer(type, id, replace = false) {
   if (!target || location.hash === target) return false;
   sheetClosed = null;
   closeSheet();
-  if (replace) location.replace(target); else location.hash = target;
+  if (!replace) location.hash = target;
+  // Started from this same title page: go back to it. A second copy in the history would make Back do nothing once.
+  else if (cameFrom === target) history.back();
+  else location.replace(target);
   return true;
 }
 
@@ -1566,29 +1584,36 @@ function drawLibrary(mode) {
   // Otherwise (refresh, change feed) keep the place: the user is looking at the middle of the grid.
   if (mode === 'filter' || mode === 'enter') libWindow = 42;
   const focusIndex = mode === 'filter' ? 0 : (history.state?.focus?.index || 0) + 10;
-  const restore = navigation.remember(box);
   const items = SLIB.items;
   const cont = items.filter((m) => !m.dismissed && libMatch(m, 'all')).filter((m) => (m.type === 'movie' && m.status === 'progress') || (m.type === 'series' && m.next && m.watched > 0)).slice(0, 15);
   const saved = items.filter((item) => item.inLibrary !== false || item.status === 'watched');
   const list = libSorted(saved);
   const limit = Math.max(42, libWindow, focusIndex);
   const counts = Object.fromEntries(LIB_FILTERS.map(([k]) => [k, saved.filter((m) => libMatch(m, k)).length]));
-  box.innerHTML = `<div class="filter-bar">
+  const parts = [`<div class="filter-bar">
     ${filterSelect('libtype', 'Type', LIB_TYPES, LIBF.type)}
     ${filterSelect('libcat', 'Category', [['all', 'All'], ...LIB_CATS.map(c => [c.id, c.name])], LIBF.category)}
     ${filterSelect('libsort', 'Sort by', [['recent', 'Recent'], ['last-watched', 'Last watched'], ['az', 'A-Z'], ['za', 'Z-A'],
       ['most-watched', 'Most watched'], ['watched', 'Watched first'], ['not-watched', 'Unwatched first']], LIBF.sort)}
-    </div>${cont.length && LIBF.filter === 'all' ? shelf(t('CONTINUE_WATCHING'), cont.map((m) => contCard({ ...m, next: m.next?.id, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join(''), 'h2') : ''}
-    <div class="lib-heading"><h2>${LIBF.filter === 'watched' ? 'Watched' : 'Remaining titles'}</h2><span>${list.length} ${list.length === 1 ? "title" : "titles"}</span></div>
-    <div class="chips" aria-label="Library filters">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${LIBF.filter === k}">${l}<span>${counts[k]}</span></button>`).join('')}
-    </div>
-    ${list.length ? `<div class="lgrid">${list.slice(0, limit).map(libCard).join('')}</div>` : `<div class="empty"><h2>${items.length ? 'No matching titles' : 'Your library is empty'}</h2><p class="muted">${items.length ? 'Choose a different filter to see more titles.' : 'Add titles to your library, then refresh here.'}</p></div>`}`;
+    </div>`, `${cont.length && LIBF.filter === 'all' ? shelf(t('CONTINUE_WATCHING'), cont.map((m) => contCard({ ...m, next: m.next?.id, label: m.type === 'series' ? `Next: ${m.next.code}` : `${m.pct}% watched`, epTitle: m.next && m.next.title, pct: m.next ? m.next.pct : m.pct, download: m.next ? m.next.download : m.download })).join(''), 'h2') : ''}`,
+    `<div class="lib-heading"><h2>${LIBF.filter === 'watched' ? 'Watched' : 'Remaining titles'}</h2><span>${list.length} ${list.length === 1 ? "title" : "titles"}</span></div>`,
+    `<div class="chips" aria-label="Library filters">${LIB_FILTERS.map(([k, l]) => `<button class="chip${LIBF.filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${LIBF.filter === k}">${l}<span>${counts[k]}</span></button>`).join('')}
+    </div>`];
+  const ids = list.map((m) => m.id).join();
+  const old = box.drawn;
+  if (!mode && old && list.length && old.ids === ids) { updateLibrary(box, parts, list); return; }
+  const restore = navigation.remember(box);
+  const drawn = box.drawn = { ids, parts, list, cards: list.slice(0, limit).map(libCard) };
+  box.innerHTML = `${parts.join('')}
+    ${list.length ? `<div class="lgrid">${drawn.cards.join('')}</div>` : `<div class="empty"><h2>${items.length ? 'No matching titles' : 'Your library is empty'}</h2><p class="muted">${items.length ? 'Choose a different filter to see more titles.' : 'Add titles to your library, then refresh here.'}</p></div>`}`;
   const grid = box.querySelector('.lgrid');
   if (grid && list.length > limit) {
     const append = () => {
       if (!grid.isConnected || grid.children.length >= list.length) return;
       const start = grid.children.length;
-      grid.insertAdjacentHTML('beforeend', list.slice(start, start + 42).map(libCard).join(''));
+      const more = drawn.list.slice(start, start + 42).map(libCard);
+      drawn.cards.push(...more);
+      grid.insertAdjacentHTML('beforeend', more.join(''));
       libWindow = Math.max(libWindow, grid.children.length);
       if (grid.children.length < list.length) observe();
     };
@@ -1604,6 +1629,32 @@ function drawLibrary(mode) {
     observe();
   }
   restore();
+  wireLibrary(box);
+}
+// The same titles in the same order: replace only the posters and the parts above them that look different. After
+// playback that is usually one card and Continue watching, so the grid doesn't blink or lose its place.
+function updateLibrary(box, parts, list) {
+  const drawn = box.drawn;
+  const cards = list.slice(0, drawn.cards.length).map(libCard);
+  drawn.list = list;
+  const restore = navigation.remember(box);
+  let changed = false;
+  const grid = box.querySelector('.lgrid');
+  cards.forEach((html, i) => { if (html !== drawn.cards[i]) { grid.children[i].outerHTML = html; changed = true; } });
+  const nodes = [box.querySelector('.filter-bar'), box.querySelector('.rowline'), box.querySelector('.lib-heading'), box.querySelector('.chips')];
+  parts.forEach((html, i) => {
+    if (html === drawn.parts[i]) return;
+    changed = true;
+    if (nodes[i]) nodes[i].outerHTML = html;
+    else box.querySelector('.lib-heading').insertAdjacentHTML('beforebegin', html); // Continue watching appeared
+  });
+  drawn.cards = cards;
+  drawn.parts = parts;
+  if (!changed) return;
+  restore();
+  wireLibrary(box);
+}
+function wireLibrary(box) {
   for (const [id, key] of [['libtype', 'type'], ['libcat', 'category'], ['libsort', 'sort']]) {
     document.getElementById(id).onchange = (event) => {
       LIBF[key] = event.target.value;
@@ -1810,6 +1861,10 @@ function bindServerActs(T) {
   });
   $('#app [data-srv="rate"]')?.addEventListener('click', () => rateSheet(T, (rating) =>
     save('/api/server/rate', { rating }, rating == null ? 'Rating removed' : `Rated ${starText(rating)}`).then(closeSheet)));
+  loadServerActs(T);
+}
+function loadServerActs(T) {
+  const key = `${T.type}/${T.id}`;
   api(`/api/server/title?type=${T.type}&id=${encodeURIComponent(T.id)}`)
     .then((st) => { SRV_TITLE.set(key, st); if (location.hash.includes(T.id)) paintServerActs(T); }).catch(() => {});
 }
@@ -1863,18 +1918,22 @@ async function notificationsSheet() {
   });
 }
 
-// The server reported a change (another device, the web console): redraw what is on screen.
+// The server reported a change (another device, the web console) or the change feed reconnected, which happens every
+// time a player closes: update what is on screen, without rebuilding pages whose data is the same.
 window.serverChanged = () => {
   ++libraryRevision;
-  libraryLoadedAt = 0; SRV_TITLE.clear();
+  libraryLoadedAt = 0;
+  // The open title keeps its buttons until the new state arrives.
+  const open = titleShown && `${titleShown.type}/${titleShown.id}`;
+  for (const key of [...SRV_TITLE.keys()]) if (key !== open) SRV_TITLE.delete(key);
   if (location.hash === '#/library' && actionSheet.hidden) {
     void loadAccountLib(false);
     return;
   }
-  SLIB = null;
-  loadWatchMarks(true);
+  loadWatchMarks(true); // My Library keeps its posters and checks for changes when it is opened
   if (!actionSheet.hidden) return;
-  if (/^#\/(home)?$|^#\/title\//.test(location.hash || '#/')) render();
+  if (/^#\/(home)?$/.test(location.hash || '#/')) void syncHome();
+  else if (location.hash.startsWith('#/title/')) void syncTitle();
 };
 
 function drawTitle(T) {
@@ -1980,6 +2039,7 @@ function drawTitle(T) {
   }
   html += `</div></div>`;
   if (APP && T.online) prefetchStreams(T.type, T.type === 'movie' ? T.id : T.upNext);
+  titleShown = T; titleSig = titleSignature(T);
   const restore = navigation.remember($('#app'));
   $('#app').innerHTML = html;
   restore();
@@ -2036,6 +2096,36 @@ function drawTitle(T) {
     };
   });
 }
+
+// Everything the title page shows. Free disk space and other titles are left out on purpose.
+let titleShown = null, titleSig = '';
+const titleSignature = (T) => JSON.stringify([T, LIB?.settings, LIB?.library?.find((x) => x.id === T.id),
+  Object.entries(LIB?.progress || {}).filter(([key]) => key.split(':')[0] === T.id)]);
+
+// Runs one update at a time; calls that arrive meanwhile share a single repeat.
+function coalesce(run) {
+  let busy = null, again = false;
+  return () => {
+    if (busy) { again = true; return busy; }
+    busy = (async () => { do { again = false; await run(); } while (again); })()
+      .catch(() => { /* keep what is on screen */ }).finally(() => { busy = null; });
+    return busy;
+  };
+}
+// Back from the player, or a change on the server: update the open title page in place, and only if it is different.
+const syncTitle = coalesce(async () => {
+  const T = titleShown, page = location.hash;
+  if (!T || page !== `#/title/${T.type}/${T.id}` || !$('#app .mtitle')) {
+    if ($('#retry-page')) await render(); // otherwise the page is still loading fresh data
+    return;
+  }
+  const [N] = await Promise.all([api(`/api/title/${T.type}/${T.id}`), loadLibrary()]);
+  if (location.hash !== page || titleShown !== T || !$('#sheet').hidden) return;
+  if (titleSignature(N) === titleSig) { if (LIB?.settings.signedIn) loadServerActs(T); return; }
+  for (const key of Object.keys(T)) if (!(key in N)) delete T[key];
+  drawTitle(Object.assign(T, N));
+});
+const syncHome = coalesce(fillHome);
 
 async function refreshTitle(T) {
   try { const N = await api(`/api/title/${T.type}/${T.id}`); await loadLibrary(); if (location.hash === `#/title/${T.type}/${T.id}`) { Object.assign(T, N); drawTitle(T); } } catch { /* ignore */ }
@@ -2099,17 +2189,18 @@ async function pickStream(type, id, T) {
 }
 
 // ---------------------------------------------------------------- Player
-// Deep link from the Google TV row, Home Assistant or adb: play without opening the title page.
+// Deep link from the Google TV row, Home Assistant or adb: play straight away, with the title page behind the player.
 route(/^\/launch\/(movie|series)\/(tt\d+(?::\d+:\d+)?)$/, async (type, id) => {
   const lib = await loadLibrary().catch(() => null);
-  location.replace('#/home');
-  // Let Home draw first (it closes any open sheet), then start playback; on a cold start this used to be lost.
+  window.titleSource ||= 'home';
+  showTitleBehindPlayer(type, id, true);
+  // Let the page change first (it closes any open sheet), then start playback; on a cold start this used to be lost.
   await new Promise((resolve) => setTimeout(resolve, 800));
   const local = !!lib?.library?.some((t) => t.id === id || (t.episodes || []).some((e) => e.id === id));
   playDirect(type, id, local);
 });
 route(/^\/play\/(tt\d+(?::\d+:\d+)?)$/, async (id) => {
-  if (APP) { window.Android.play(id); if (!showTitleBehindPlayer(null, id, true)) { if (history.length > 1) history.back(); else location.replace('#/downloads'); } return; }
+  if (APP) { showTitleBehindPlayer(null, id, true); window.Android.play(id); return; }
   await loadLibrary();
   const f = findLocal(id);
   if (!f) { toast('Not downloaded'); history.back(); return; }
@@ -3578,7 +3669,10 @@ window.launcherHome = () => {
   if (!h || h === '#/home' || h === '#/') { render(); window.scrollTo(0, 0); }
   else location.hash = '#/home';
 };
-window.appResume = () => { if (/^#\/(downloads|settings|sources|remote-buttons)$|^#\/title\//.test(location.hash)) render(); };
+window.appResume = () => {
+  if (location.hash.startsWith('#/title/')) void syncTitle();
+  else if (/^#\/(downloads|settings|sources|remote-buttons)$/.test(location.hash)) render();
+};
 // Replicated settings from a Config Master arrived: apply interface/glass values and refresh open settings pages.
 window.settingsChanged = async () => {
   try { await loadLibrary(); } catch (_) { /* keep the current view */ }
@@ -3903,11 +3997,12 @@ let LOCAL = null;
 const LOCAL_KINDS = () => [['mixed', t('LOCAL_KIND_MIXED')], ['movies', t('LOCAL_KIND_MOVIES')], ['series', t('LOCAL_KIND_SERIES')]];
 const b64url = (s) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-async function playLocal(lib, rel) {
+async function playLocalFile(lib, rel, kind) {
   if (!APP) { toast(t('LOCAL_ONLY_IN_APP')); return; }
   try {
     const r = await api('/api/local/play', { lib, rel });
     closeSheet();
+    showTitleBehindPlayer(kind || r.type, r.id); // files without a match have no title page and stay here
     window.Android.playOnline(r.id, r.cid);
   } catch (e) { toast(e.message); }
 }
@@ -3975,7 +4070,7 @@ async function drawLocal() {
   if ($('#local-scan')) $('#local-scan').onclick = async () => { await api('/api/local/scan', {}).catch((e) => toast(e.message)); toast(t('LOCAL_SCAN_STARTED')); drawLocal(); };
   document.querySelectorAll('[data-lib]').forEach((b) => { b.onclick = () => libraryMenu(libraries.find((l) => l.id === b.dataset.lib)); });
   document.querySelectorAll('[data-lt]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); localTitleSheet(titles[+a.dataset.lt]); }; });
-  document.querySelectorAll('[data-play-lib]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); playLocal(a.dataset.playLib, a.dataset.playRel); }; });
+  document.querySelectorAll('[data-play-lib]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); playLocalFile(a.dataset.playLib, a.dataset.playRel); }; });
   document.querySelectorAll('[data-um]').forEach((b) => { b.onclick = () => unmatchedSheet(unmatched[+b.dataset.um]); });
 }
 
@@ -3989,7 +4084,7 @@ function localTitleSheet(ti) {
   sheet(`${head}<div class="set">${rows}
     <a class="r" href="#/title/${esc(ti.type)}/${esc(ti.imdbId)}"><span class="grow"><b>${esc(t('LOCAL_TITLE_PAGE'))}</b><small>${esc(t('LOCAL_TITLE_PAGE_DESC'))}</small></span>${ICON.chev}</a>
     <button class="r setting-action" id="lt-fix"><span class="grow"><b>${esc(t('LOCAL_FIX_MATCH'))}</b><small>${esc(t('LOCAL_FIX_MATCH_DESC'))}</small></span>${ICON.chev}</button></div>`);
-  actionSheet.querySelectorAll('[data-pi]').forEach((b) => { b.onclick = () => { const it = ti.items[+b.dataset.pi]; playLocal(it.lib, it.rel); }; });
+  actionSheet.querySelectorAll('[data-pi]').forEach((b) => { b.onclick = () => { const it = ti.items[+b.dataset.pi]; playLocalFile(it.lib, it.rel, ti.type); }; });
   $('#lt-fix').onclick = () => fixMatch(ti.items, ti.type);
 }
 
@@ -3997,7 +4092,7 @@ function unmatchedSheet(u) {
   sheet(`<h3>${esc(u.file)}</h3><p class="muted small local-sub">${esc(u.rel)} · ${esc(fmt(u.size))}</p><div class="set">
     <button class="r setting-action" id="um-play"><span class="grow"><b>${esc(t('PLAY'))}</b></span>${ICON.play}</button>
     <button class="r setting-action" id="um-fix"><span class="grow"><b>${esc(t('LOCAL_FIX_MATCH'))}</b><small>${esc(t('LOCAL_FIX_MATCH_DESC'))}</small></span>${ICON.chev}</button></div>`);
-  $('#um-play').onclick = () => playLocal(u.lib, u.rel);
+  $('#um-play').onclick = () => playLocalFile(u.lib, u.rel);
   $('#um-fix').onclick = () => fixMatch([u], u.type || 'movie', u.query);
 }
 
@@ -4057,7 +4152,7 @@ route(/^\/local\/browse\/([0-9a-f]{10})(?:\/(.*))?$/, async (lib, path = '') => 
     ${res.folders.map((f) => `<a class="r" href="#/local/browse/${lib}/${encodeURIComponent(join(f))}"><span class="grow"><b>${esc(f)}</b></span>${ICON.chev}</a>`).join('')}
     ${res.videos.map((v, i) => `<button class="r setting-action" data-v="${i}"><span class="grow"><b>${esc(v.name)}</b><small>${esc(fmt(v.size))}</small></span>${ICON.play}</button>`).join('')}
     ${!res.folders.length && !res.videos.length ? `<div class="r"><span class="grow muted">${esc(t('LOCAL_FOLDER_EMPTY'))}</span></div>` : ''}</div></div>`;
-  document.querySelectorAll('[data-v]').forEach((b) => { b.onclick = () => playLocal(lib, join(res.videos[+b.dataset.v].name)); });
+  document.querySelectorAll('[data-v]').forEach((b) => { b.onclick = () => playLocalFile(lib, join(res.videos[+b.dataset.v].name)); });
 });
 
 // Add or edit a library: name, kind, and a folder on the device / a USB drive, or on a network share.

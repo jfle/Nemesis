@@ -91,6 +91,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val code = event.keyCode
+        // Back pressed while the player was still closing belongs to the player. Without this the extra press
+        // left the title page as soon as it appeared.
+        if (code == android.view.KeyEvent.KEYCODE_BACK && event.downTime < backFrom) return true
         if (code == android.view.KeyEvent.KEYCODE_SEARCH || code == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) {
             if (event.action == android.view.KeyEvent.ACTION_UP) startVoiceSearch()
             return true
@@ -275,6 +278,11 @@ class MainActivity : AppCompatActivity() {
         else if (intent.getBooleanExtra("calendar", false)) openStart(intent)
     }
 
+    /** Set when another screen (a player, a trailer) covers this one, until this window has focus again. */
+    private var returning = false
+    /** Back presses that started before this time (uptime) are ignored. */
+    private var backFrom = 0L
+
     override fun onResume() {
         super.onResume()
         // Undo the pause from onPause before the page draws again.
@@ -307,6 +315,10 @@ class MainActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) showFullscreen()
+        if (hasFocus && returning) {
+            returning = false
+            backFrom = android.os.SystemClock.uptimeMillis() + 400
+        }
     }
 
     private fun showFullscreen() {
@@ -318,6 +330,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         foreground = false
+        returning = true
         Updater.foreground = false
         Core.history.onRefresh = null
         ConfigReplication.onApplied = null
