@@ -281,7 +281,7 @@ async function testRail(browser) {
       return { body: document.body.classList.contains('nav-rail'), toggleVisible: toggle.width > 0 && toggle.height > 0, nav, links, navClientH: document.querySelector('#navigation').clientHeight, navScrollH: document.querySelector('#navigation').scrollHeight };
     });
     check(`${tag}: body uses persistent rail and hides the overlay Menu button`, railInfo.body && !railInfo.toggleVisible);
-    check(`${tag}: all 8 destinations including Settings fit inside the rail`, railInfo.links.length === 8 && railInfo.links.every((l) => l.visible && l.r.top >= railInfo.nav.top - 1 && l.r.bottom <= railInfo.nav.bottom + 1 && l.r.left >= railInfo.nav.left - 1 && l.r.right <= railInfo.nav.right + 1) && railInfo.navScrollH <= railInfo.navClientH + 1,
+    check(`${tag}: all 9 destinations including Settings fit inside the rail`, railInfo.links.length === 9 && railInfo.links.every((l) => l.visible && l.r.top >= railInfo.nav.top - 1 && l.r.bottom <= railInfo.nav.bottom + 1 && l.r.left >= railInfo.nav.left - 1 && l.r.right <= railInfo.nav.right + 1) && railInfo.navScrollH <= railInfo.navClientH + 1,
       railInfo.links.map((l) => `${l.tab}:${Math.round(l.r.top)}-${Math.round(l.r.bottom)}`).join(' '));
     check(`${tag}: Home is the active item on the Home page`, railInfo.links.filter((l) => l.active).map((l) => l.tab).join(',') === 'home');
     // Left from content enters the rail, Up/Down moves, Right returns to the exact control.
@@ -377,9 +377,9 @@ async function testDrawer(browser) {
     check(`${tag}: Close button label changes and drawer fits inside the viewport`, open.label === 'Close' && open.text === 'Close' && open.r.top >= 0 && open.r.left >= 0 && open.r.bottom <= open.vh + 1 && open.r.right <= open.vw + 1, `${open.label}/${open.text} rect=${JSON.stringify(open.r)} vh=${open.vh}`);
     // Walk to Settings by keyboard (wrapped/scrolling list must keep it visible). Starting focus can be active link; ensure Home first.
     await p.evaluate(() => document.querySelector('#tabs a[data-tab="home"]').focus());
-    for (let i = 0; i < 7; i++) { await p.keyboard.press('ArrowDown'); await p.waitForTimeout(50); }
+    for (let i = 0; i < 8; i++) { await p.keyboard.press('ArrowDown'); await p.waitForTimeout(50); }
     const walked = await p.evaluate(() => { const a = document.activeElement; const r = a.getBoundingClientRect(); const n = document.querySelector('#navigation').getBoundingClientRect(); const guide = getComputedStyle(document.querySelector('.nav-guide')).display; return { tab: a.dataset?.tab, top: r.top, bottom: r.bottom, navTop: n.top, navBottom: n.bottom, guide, scrollable: document.querySelector('#tabs').scrollHeight > document.querySelector('#tabs').clientHeight + 1, navScrollable: document.querySelector('#tabs').scrollTop }; });
-    check(`${tag}: seven Down presses reach Settings and it scrolls into view`, walked.tab === 'settings' && walked.top >= walked.navTop - 1 && walked.bottom <= walked.navBottom + 1, JSON.stringify(walked));
+    check(`${tag}: eight Down presses reach Settings and it scrolls into view`, walked.tab === 'settings' && walked.top >= walked.navTop - 1 && walked.bottom <= walked.navBottom + 1, JSON.stringify(walked));
     if (profile.height <= 640) check(`${tag}: keyboard guide hidden on short screens to leave room for links`, walked.guide === 'none');
     await p.keyboard.press('ArrowRight'); await p.waitForTimeout(300);
     const closedAgain = await p.evaluate(() => ({ expanded: document.querySelector('#navigation').classList.contains('expanded'), shadeHidden: document.querySelector('#menu-shade').hidden, inert: document.querySelector('#app').inert, focusHomeLink: document.activeElement.matches('.home-feature a'), label: document.querySelector('#menu-toggle').getAttribute('aria-label') }));
@@ -431,7 +431,7 @@ async function testColumnsAndZoom(browser) {
   await goto(z, 'home', 850);
   check('uiZoom 130% TV: Home has no horizontal overflow', await z.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));
   await z.focus('.home-feature a'); await z.keyboard.press('ArrowLeft'); await z.waitForTimeout(80);
-  for (let i = 0; i < 7; i++) { await z.keyboard.press('ArrowDown'); await z.waitForTimeout(45); }
+  for (let i = 0; i < 8; i++) { await z.keyboard.press('ArrowDown'); await z.waitForTimeout(45); }
   const zInfo = await z.evaluate(() => { const a = document.activeElement, r = a.getBoundingClientRect(), n = document.querySelector('#navigation').getBoundingClientRect(), tabs = document.querySelector('#tabs'); return { tab: a.dataset?.tab, top: r.top, bottom: r.bottom, navTop: n.top, navBottom: n.bottom, scrolled: tabs.scrollTop > 0 }; });
   check('uiZoom 130% TV: focusing Settings scrolls the rail so Settings stays visible', zInfo.tab === 'settings' && zInfo.top >= zInfo.navTop - 1 && zInfo.bottom <= zInfo.navBottom + 1 && zInfo.scrolled, JSON.stringify(zInfo));
   await z.keyboard.press('Enter'); await z.waitForTimeout(850);
@@ -451,7 +451,7 @@ async function testGreekAndRemote(browser) {
   const tv = await openPage(browser, TV, { theme: 'dark' });
   await goto(tv, 'home', 850);
   const greekRail = await tv.evaluate(() => ({ labels: [...document.querySelectorAll('#tabs a span')].map((s) => s.textContent.trim()), active: document.querySelector('#tabs a.on')?.dataset.tab }));
-  check('Greek rail labels are translated and all fit', greekRail.labels.includes('Αρχική') && greekRail.labels.includes('Ρυθμίσεις') && greekRail.labels.length === 8, greekRail.labels.join(','));
+  check('Greek rail labels are translated and all fit', greekRail.labels.includes('Αρχική') && greekRail.labels.includes('Ρυθμίσεις') && greekRail.labels.length === 9, greekRail.labels.join(','));
   await goto(tv, 'settings', 850);
   const greekTabs = await tv.evaluate(() => { const bar = document.querySelector('.settings-tabs').getBoundingClientRect(); const el = document.querySelector('.settings-tabs'); return { tabs: [...document.querySelectorAll('.settings-tab')].map((b) => ({ r: b.getBoundingClientRect(), text: b.textContent.trim() })), bar, clientW: el.clientWidth, scrollW: el.scrollWidth }; });
   check('Greek settings tabs stay inside the wrapped cloud without clipping', greekTabs.tabs.every((t) => t.r.left >= greekTabs.bar.left - 1 && t.r.right <= greekTabs.bar.right + 1 && t.r.bottom <= greekTabs.bar.bottom + 1) && greekTabs.scrollW <= greekTabs.clientW + 1 && greekTabs.tabs.some((t) => t.text === 'Ρυθμίσεις' || t.text.includes('Γενικά') || t.text.includes('Γλώσσα') || t.text.length > 0), JSON.stringify(greekTabs.tabs.map((t) => t.text)));
@@ -480,7 +480,7 @@ async function testGreekAndRemote(browser) {
 async function testPageSmoke(browser) {
   console.log('\n== Page smoke, overflow and sheets across representative routes ==');
   await postConfig({ glassTransparency: 38, glassColor: '#232646', uiLanguage: 'en', uiZoom: 100 });
-  const routes = ['home', 'library', 'discover', 'search', 'downloads', 'local', 'apps', 'settings', 'title/movie/tt1000001', 'title/series/tt1000003', 'calendar', 'sources', 'about', 'config-master', 'categories', 'ai', 'remote-buttons'];
+  const routes = ['home', 'library', 'discover', 'search', 'explore', 'downloads', 'local', 'apps', 'settings', 'title/movie/tt1000001', 'title/series/tt1000003', 'calendar', 'sources', 'about', 'config-master', 'categories', 'ai', 'remote-buttons'];
   for (const profile of [TV, PHONE]) {
     const p = await openPage(browser, profile, { theme: 'dark' });
     let bad = [];

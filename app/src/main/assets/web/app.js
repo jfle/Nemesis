@@ -1328,7 +1328,9 @@ function filterSelect(id, label, options, value) {
 let lastQuery = '';
 // Voice search and "Search for … on AtlasMedia Player" from Google Assistant.
 route(/^\/search\/(.+)$/, async (q) => { lastQuery = q.slice(0, 100); location.replace('#/search'); });
+route(/^\/explore$/, () => explore.page()); // explore.js
 window.voiceSearchResult = (q) => {
+  if (location.hash === '#/explore') { explore.voice(q); return; }
   lastQuery = String(q).slice(0, 100);
   if (location.hash === '#/search' && $('#q')) { $('#q').value = lastQuery; runSearch(lastQuery); } else location.hash = '#/search';
 };

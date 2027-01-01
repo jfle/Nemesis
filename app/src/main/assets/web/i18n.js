@@ -265,7 +265,7 @@ function applyInterface(settings) {
   document.body.classList.toggle('show-titles', !!settings?.showTitles);
   document.body.classList.toggle('blur-unwatched', !!settings?.blurUnwatched);
   try { window.Android?.setNavSounds?.(settings?.navSounds !== false); } catch { /* plain browser */ }
-  const labels = { home: 'NAV_HOME', library: 'NAV_LIBRARY', discover: 'NAV_DISCOVER', downloads: 'NAV_DOWNLOADS', local: 'NAV_LOCAL', apps: 'NAV_APPS', search: 'NAV_SEARCH', settings: 'NAV_SETTINGS' };
+  const labels = { home: 'NAV_HOME', library: 'NAV_LIBRARY', discover: 'NAV_DISCOVER', downloads: 'NAV_DOWNLOADS', local: 'NAV_LOCAL', apps: 'NAV_APPS', search: 'NAV_SEARCH', explore: 'NAV_EXPLORE', settings: 'NAV_SETTINGS' };
   document.querySelectorAll('#tabs a[data-tab]').forEach((a) => { const span = a.querySelector('span'); if (span && labels[a.dataset.tab]) span.textContent = t(labels[a.dataset.tab]); });
   const toggle = document.querySelector('#menu-toggle');
   const menuOpen = toggle?.getAttribute('aria-expanded') === 'true';

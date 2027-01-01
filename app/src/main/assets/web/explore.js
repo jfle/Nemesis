@@ -1,0 +1,309 @@
+/* Search 2.0: one field and combinable filters on top of personal suggestions. It uses the paired AtlasMedia Server and
+   runs next to Discover and Search, which do not depend on it. Loaded before app.js, which registers the route. */
+Object.assign(I18N.en, {
+  NAV_EXPLORE: 'Search 2.0', X_TITLE: 'Search 2.0', X_FIELD: 'Title, actor, genre, or what you feel like watching', X_ASK: 'Find “{{q}}”', X_ASK_AI: 'Understands phrases such as “something dark, but not horror”',
+  X_ASK_PLAIN: 'Uses the filters found in the phrase', X_BY_TITLE: 'Titles named “{{q}}”', X_PERSON: 'Person', X_ALL: 'All', X_MOVIES: 'Movies', X_SERIES: 'Series', X_CATEGORY: 'Category', X_GENRE: 'Genre', X_WITHOUT: 'Without',
+  X_PROVIDER: 'Service', X_YEAR: 'Year', X_RATING: 'Rating', X_SORT: 'Sort', X_UNSEEN: 'Not watched', X_ANY: 'Any', X_CLEAR: 'Clear', X_MATCH: 'For you', X_POPULAR: 'Popular', X_TOP: 'Top rated', X_NEWEST: 'Newest',
+  X_PICK: 'Picked for you', X_ROW_SERIES: 'Series for you', X_ROW_MOVIES: 'Movies for you', X_ROW_BECAUSE: 'Because you watched {{x}}', X_ROW_PERSON: 'More with {{x}}', X_ROW_POPULAR: 'Popular now',
+  X_WHY_BECAUSE: 'Because you watched {{x}}', X_WHY_PEOPLE: 'With {{x}}', X_WHY_GENRES: 'You often watch: {{x}}', X_LOADING: 'Finding titles you have not watched…', X_SEARCHING: 'Searching…', X_MORE: 'Show more', X_NONE: 'No titles match these filters',
+  X_NONE_HINT: 'Remove a filter to see more.', X_SAVE: 'Save as row', X_SAVE_NAME: 'Name of the row', X_SAVED: 'The row was added to Search 2.0.', X_ROWS: 'My rows', X_ROWS_EMPTY: 'Choose filters, then “Save as row” to keep them on this page.',
+  X_UP: 'Move up', X_HIDE: 'Hide', X_SHOW: 'Show', X_DELETE: 'Delete', X_OPINION: 'What do you think of {{x}}?', X_LIKE: 'I like it', X_LIKE_DESC: 'More like this', X_DISLIKE: 'Not interested', X_DISLIKE_DESC: 'Will not be suggested again',
+  X_SEEN: 'Already watched', X_SEEN_DESC: 'Leaves your watch history as it is', X_UNDO: 'Clear my answer', X_NOTED: 'Suggestions updated.', X_OPEN: 'Open', X_RATE: 'Rate suggestion: {{x}}', X_RESULTS: 'Results',
+  X_NEW: 'No history in this profile yet, so these are popular titles.', X_FROM: 'From {{x}}', X_BEFORE: 'Before {{x}}', X_WITHOUT_X: 'Without {{x}}', X_MIC: 'Voice search',
+});
+Object.assign(I18N.el, {
+  NAV_EXPLORE: 'Αναζήτηση 2.0', X_TITLE: 'Αναζήτηση 2.0', X_FIELD: 'Τίτλος, ηθοποιός, είδος ή τι έχετε όρεξη να δείτε', X_ASK: 'Εύρεση: «{{q}}»', X_ASK_AI: 'Καταλαβαίνει φράσεις όπως «κάτι σκοτεινό, αλλά όχι τρόμου»',
+  X_ASK_PLAIN: 'Χρησιμοποιεί τα φίλτρα που αναφέρει η φράση', X_BY_TITLE: 'Τίτλοι με όνομα «{{q}}»', X_PERSON: 'Πρόσωπο', X_ALL: 'Όλα', X_MOVIES: 'Ταινίες', X_SERIES: 'Σειρές', X_CATEGORY: 'Κατηγορία', X_GENRE: 'Είδος', X_WITHOUT: 'Χωρίς',
+  X_PROVIDER: 'Πάροχος', X_YEAR: 'Έτος', X_RATING: 'Βαθμολογία', X_SORT: 'Ταξινόμηση', X_UNSEEN: 'Δεν τα έχω δει', X_ANY: 'Όλα', X_CLEAR: 'Καθαρισμός', X_MATCH: 'Για εσάς', X_POPULAR: 'Δημοφιλή', X_TOP: 'Καλύτερη βαθμολογία', X_NEWEST: 'Νεότερα',
+  X_PICK: 'Επιλογή για εσάς', X_ROW_SERIES: 'Σειρές για εσάς', X_ROW_MOVIES: 'Ταινίες για εσάς', X_ROW_BECAUSE: 'Επειδή είδατε: {{x}}', X_ROW_PERSON: 'Περισσότερα με: {{x}}', X_ROW_POPULAR: 'Δημοφιλή τώρα',
+  X_WHY_BECAUSE: 'Επειδή είδατε: {{x}}', X_WHY_PEOPLE: 'Με: {{x}}', X_WHY_GENRES: 'Βλέπετε συχνά: {{x}}', X_LOADING: 'Αναζήτηση τίτλων που δεν έχετε δει…', X_SEARCHING: 'Αναζήτηση…', X_MORE: 'Περισσότερα', X_NONE: 'Κανένας τίτλος δεν ταιριάζει στα φίλτρα',
+  X_NONE_HINT: 'Αφαιρέστε ένα φίλτρο για περισσότερα αποτελέσματα.', X_SAVE: 'Αποθήκευση ως σειρά τίτλων', X_SAVE_NAME: 'Όνομα', X_SAVED: 'Προστέθηκε στην Αναζήτηση 2.0.', X_ROWS: 'Οι λίστες μου', X_ROWS_EMPTY: 'Επιλέξτε φίλτρα και μετά «Αποθήκευση ως σειρά τίτλων» για να μείνουν σε αυτή τη σελίδα.',
+  X_UP: 'Μετακίνηση πάνω', X_HIDE: 'Απόκρυψη', X_SHOW: 'Εμφάνιση', X_DELETE: 'Διαγραφή', X_OPINION: 'Τι γνώμη έχετε για: {{x}};', X_LIKE: 'Μου αρέσει', X_LIKE_DESC: 'Περισσότερα παρόμοια', X_DISLIKE: 'Δεν με ενδιαφέρει', X_DISLIKE_DESC: 'Δεν θα προταθεί ξανά',
+  X_SEEN: 'Το έχω δει', X_SEEN_DESC: 'Δεν αλλάζει το ιστορικό προβολών', X_UNDO: 'Αναίρεση απάντησης', X_NOTED: 'Οι προτάσεις ενημερώθηκαν.', X_OPEN: 'Άνοιγμα', X_RATE: 'Γνώμη για την πρόταση: {{x}}', X_RESULTS: 'Αποτελέσματα',
+  X_NEW: 'Το προφίλ δεν έχει ακόμη ιστορικό, γι’ αυτό βλέπετε δημοφιλείς τίτλους.', X_FROM: 'Από {{x}}', X_BEFORE: 'Πριν το {{x}}', X_WITHOUT_X: 'Χωρίς: {{x}}', X_MIC: 'Φωνητική αναζήτηση',
+});
+const X_GENRES = {
+  action: ['Action', 'Δράση'], adventure: ['Adventure', 'Περιπέτεια'], animation: ['Animation', 'Κινούμενα σχέδια'], comedy: ['Comedy', 'Κωμωδία'], crime: ['Crime', 'Έγκλημα'], documentary: ['Documentary', 'Ντοκιμαντέρ'],
+  drama: ['Drama', 'Δράμα'], family: ['Family', 'Οικογενειακό'], fantasy: ['Fantasy', 'Φαντασία'], history: ['History', 'Ιστορικό'], horror: ['Horror', 'Τρόμος'], mystery: ['Mystery', 'Μυστήριο'], reality: ['Reality', 'Ριάλιτι'],
+  romance: ['Romance', 'Ρομαντικό'], scifi: ['Sci-fi', 'Επιστημονική φαντασία'], thriller: ['Thriller', 'Θρίλερ'], war: ['War', 'Πολεμικό'], western: ['Western', 'Γουέστερν'],
+};
+const xGenre = (id) => X_GENRES[id]?.[UI_LANG === 'el' ? 1 : 0] || id;
+
+/** Runs the Search 2.0 page. State lives here, so returning from a title shows the same results. */
+const explore = (() => {
+  const blank = () => ({ type: 'all', text: '', people: [], genres: [], without: [], providers: [], theme: '', words: [], include: [], exclude: [], from: null, to: null, minRating: 0, unseen: true, sort: 'match' });
+  let f = blank(), options = null, custom = [], category = ''; // category: name shown for a category made on this player
+  let home = null, homeAt = 0, homeType = '', results = null, next = null, request = 0, typed = '', account = '';
+  const SPARK = '<svg viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>';
+
+  const box = () => $('#x-body');
+  const filtered = () => Boolean(f.text || f.people.length || f.genres.length || f.without.length || f.providers.length || f.theme || f.words.length || f.include.length || f.from || f.to || f.minRating || f.sort !== 'match' || !f.unseen);
+  const themeName = (x) => (UI_LANG === 'el' ? x.el : x.label);
+  const categoryName = () => category || (f.theme && themeName(options.themes.find((x) => x.id === f.theme) || { el: f.theme, label: f.theme })) || '';
+  const years = () => { const now = new Date().getFullYear(), out = [['', t('X_ANY')], [`${now}-${now}`, String(now)], [`${now - 1}-${now - 1}`, String(now - 1)]];
+    for (let d = Math.floor(now / 10) * 10; d >= 1980; d -= 10) out.push([`${d}-${d + 9}`, `${d}–${d + 9}`]);
+    return [...out, ['-1979', t('X_BEFORE', { x: 1980 })]]; };
+  const yearValue = () => (f.from || f.to ? `${f.from || ''}-${f.to || ''}` : '');
+  const yearName = () => (years().find(([v]) => v === yearValue()) || ['', f.from && f.to ? `${f.from}–${f.to}` : f.from ? t('X_FROM', { x: f.from }) : t('X_BEFORE', { x: f.to + 1 })])[1];
+  const sorts = () => [['match', t('X_MATCH')], ['popular', t('X_POPULAR')], ['rating', t('X_TOP')], ['newest', t('X_NEWEST')]];
+
+  function why(c) {
+    const w = c.why || {};
+    if (w.note) return w.note;
+    if (w.because?.length) return t('X_WHY_BECAUSE', { x: w.because.join(', ') });
+    if (w.people?.length) return t('X_WHY_PEOPLE', { x: w.people.join(', ') });
+    return w.genres?.length ? t('X_WHY_GENRES', { x: w.genres.map(xGenre).join(', ') }) : '';
+  }
+  const model = (c) => ({ id: c.imdbId, type: c.mediaType, name: c.title, year: c.year || '', poster: c.poster || '', background: c.background || '', description: c.overview || '', rating: c.voteAverage ? c.voteAverage.toFixed(1) : '' });
+  const cards = new Map();
+  function tileOf(c) {
+    const id = `${c.mediaType}:${c.tmdbId}`, reason = why(c);
+    cards.set(id, c);
+    return `<div class="tile x-tile" data-x="${id}">${posterCard(model(c))}<div class="tile-cap"><div class="lc-t">${esc(c.title)}</div>
+      <div class="lc-s">${esc([c.year, typeName(c.mediaType), c.providers?.[0]].filter(Boolean).join(' · '))}</div></div>
+      <button class="x-why${c.feedback === 'like' ? ' on' : ''}" data-rate="${id}" title="${esc(reason)}" aria-label="${esc([t('X_RATE', { x: c.title }), reason].filter(Boolean).join('. '))}">${SPARK}<span>${esc(reason || t('X_LIKE'))}</span></button></div>`;
+  }
+  const row = (title, list, extra = '') => `<section class="rowline x-row"${extra}><h2>${esc(title)}</h2><div class="scroller">${list.map(tileOf).join('')}</div></section>`;
+  const rowTitle = (r) => t(`X_ROW_${r.kind.toUpperCase()}`, { x: r.subject });
+
+  function drawFilters(focus = '') {
+    const el = $('#x-filters');
+    if (!el || !options) return;
+    const chip = (key, name, value) => `<button class="chip${value ? ' on' : ''}" data-filter="${key}" aria-haspopup="dialog">${esc(name)}${value ? `<b>${esc(value)}</b>` : ''}</button>`;
+    const names = (list) => list.map(xGenre).join(', ');
+    el.innerHTML = `<div class="x-bar"><div class="catalog-media" role="group">${[['all', 'X_ALL'], ['movie', 'X_MOVIES'], ['series', 'X_SERIES']].map(([v, k]) => `<button data-type="${v}" aria-pressed="${f.type === v}">${t(k)}</button>`).join('')}</div>
+      <div class="chips">${chip('theme', t('X_CATEGORY'), categoryName())}${chip('genres', t('X_GENRE'), names(f.genres))}${chip('without', t('X_WITHOUT'), names(f.without))}${options.providers.length ? chip('providers', t('X_PROVIDER'), f.providers.map((p) => options.providers.find((x) => x.id === p)?.label || p).join(', ')) : ''}
+      ${chip('years', t('X_YEAR'), yearValue() && yearName())}${chip('minRating', t('X_RATING'), f.minRating ? `${f.minRating}+` : '')}${chip('sort', t('X_SORT'), f.sort !== 'match' ? sorts().find(([v]) => v === f.sort)[1] : '')}
+      <button class="chip${f.unseen ? ' on' : ''}" data-unseen aria-pressed="${f.unseen}">${t('X_UNSEEN')}</button></div></div>
+      ${filtered() ? `<div class="chips x-active">${f.text ? `<button class="chip on" data-drop="text">${esc(f.text)} ${ICON.x}</button>` : ''}${f.people.map((p) => `<button class="chip on" data-drop="${p.id}">${esc(p.name)} ${ICON.x}</button>`).join('')}
+        <button class="chip" data-save>${t('X_SAVE')}</button><button class="chip" data-clear>${t('X_CLEAR')}</button></div>` : ''}`;
+    if (focus) navigation.focus($(focus, el) || $('button', el));
+  }
+
+  function drawHome() {
+    const el = box();
+    if (!el || !home) return;
+    const restore = navigation.remember(el), h = home.hero;
+    setAmbient(h?.background || null);
+    el.innerHTML = `${home.history === 'none' ? `<p class="muted">${t('X_NEW')}</p>` : ''}${h ? `<article class="home-feature x-hero" data-x="${h.mediaType}:${h.tmdbId}">${h.background ? `<img src="${esc(h.background)}" alt="" onerror="this.remove()">` : ''}
+      <div class="feature-copy"><span class="feature-meta">${esc([t('X_PICK'), h.year, h.providers?.join(', ')].filter(Boolean).join(' · '))}</span><h2>${esc(h.title)}</h2><p>${esc(h.overview || '')}</p><p class="x-reason">${esc(why(h))}</p>
+      <div class="x-actions"><a class="btn white" href="#/title/${h.mediaType}/${esc(h.imdbId)}" data-card="${registerCard(`x-hero:${h.imdbId}`, model(h))}">${t('X_OPEN')}${ICON.chev}</a><button class="btn grey" data-rate="${h.mediaType}:${h.tmdbId}">${SPARK}${t('X_LIKE')} / ${t('X_DISLIKE')}</button></div></div></article>` : ''}
+      <div id="x-shelves">${options.shelves.filter((s) => !s.hidden).map((s) => `<div data-shelf="${esc(s.id)}"></div>`).join('')}</div>${home.rows.map((r) => row(rowTitle(r), r.items)).join('')}`;
+    if (h) cards.set(`${h.mediaType}:${h.tmdbId}`, h);
+    restore();
+    fillShelves();
+  }
+  const shelfCache = new Map();
+  async function fillShelves() {
+    for (const s of options.shelves.filter((x) => !x.hidden)) {
+      const key = JSON.stringify([s.id, s.filters]);
+      try { if (!shelfCache.has(key)) shelfCache.set(key, (await api('/api/explore/search', { filters: s.filters })).results.slice(0, 20)); } catch (e) { continue; }
+      const slot = box()?.querySelector(`[data-shelf="${CSS.escape(s.id)}"]`);
+      if (slot && shelfCache.get(key).length) slot.innerHTML = row(s.name, shelfCache.get(key));
+    }
+  }
+
+  function drawResults() {
+    const el = box();
+    if (!el) return;
+    const restore = navigation.remember(el);
+    el.innerHTML = results.length ? `<h2 class="section-title">${t('X_RESULTS')}</h2><div class="lgrid">${results.map(tileOf).join('')}</div>` : `<div class="empty"><h2>${t('X_NONE')}</h2><p class="muted">${t('X_NONE_HINT')}</p></div>`;
+    if (next) el.insertAdjacentHTML('beforeend', `<button class="btn grey" id="x-more">${t('X_MORE')}</button>`);
+    restore();
+  }
+
+  async function load(path, body, note) {
+    const mine = ++request, el = box();
+    if (el) el.innerHTML = `<p class="muted" role="status">${note}</p>`;
+    try {
+      const out = await api(path, body);
+      return mine === request ? out : null;
+    } catch (e) {
+      if (mine === request && box()) {
+        box().innerHTML = `<p class="form-error">${esc(e.message)}</p><button class="btn grey" id="x-retry">Try again</button>`;
+        $('#x-retry').onclick = () => run(path === '/api/explore/ask' ? body.text : '');
+      }
+      return null;
+    }
+  }
+  /** Shows suggestions, or results as soon as a filter is set. A phrase goes to the server, which answers with filters too. */
+  async function run(phrase = '') {
+    setAmbient(null);
+    if (phrase) {
+      const out = await load('/api/explore/ask', { text: phrase }, t('X_SEARCHING'));
+      if (!out) return;
+      f = { ...blank(), ...out.filters }; category = '';
+      results = out.results; next = out.nextPage;
+      drawFilters(); drawResults();
+    } else if (filtered()) {
+      const out = await load('/api/explore/search', { filters: f }, t('X_SEARCHING'));
+      if (!out) return;
+      results = out.results; next = out.nextPage; drawResults();
+    } else {
+      results = null;
+      if (!home || homeType !== f.type || Date.now() - homeAt > 10 * 60_000) {
+        const type = f.type, out = await load(`/api/explore/home?type=${type}`, undefined, t('X_LOADING'));
+        if (!out) return;
+        home = out; homeAt = Date.now(); homeType = type;
+      } else ++request;
+      drawHome();
+    }
+  }
+  async function more(button) {
+    const mine = request, from = results.length;
+    button.disabled = true;
+    try {
+      const out = await api('/api/explore/search', { filters: f, page: next });
+      if (mine !== request) return;
+      const have = new Set(results.map((c) => c.mediaType + c.tmdbId));
+      results.push(...out.results.filter((c) => !have.has(c.mediaType + c.tmdbId))); next = out.nextPage;
+      drawResults();
+      navigation.focus(box().querySelectorAll('.x-tile a')[from] || $('#x-more'));
+    } catch (e) { button.disabled = false; toast(e.message); }
+  }
+
+  const change = (focus) => { closeSuggest(); drawFilters(focus); run(); };
+  function pick(title, list, chosen, multi, done) {
+    const mark = (on) => (on ? ICON.ok : '<svg viewBox="0 0 24 24"></svg>');
+    sheet(`<h3>${esc(title)}</h3>${list.map(([v, name, sub]) => `<button class="opt${sub ? ' x-sub' : ''}" data-v="${esc(v)}" aria-pressed="${chosen.includes(v)}">${mark(chosen.includes(v))}<span>${esc(name)}</span></button>`).join('')}`);
+    actionSheet.querySelectorAll('[data-v]').forEach((b) => { b.onclick = () => { closeSheet(); const v = b.dataset.v; done(!multi ? v : chosen.includes(v) ? chosen.filter((x) => x !== v) : [...chosen, v]); }; });
+    navigation.focus(actionSheet.querySelector('[aria-pressed="true"]') || actionSheet.querySelector('.opt'));
+  }
+  /** A category made on this player with the name of a built-in one adds its own titles to it. */
+  const twin = (x) => custom.find((c) => [x.id, x.label, x.el].some((n) => n.toLowerCase() === c.name.toLowerCase()));
+  function setTheme(v) {
+    Object.assign(f, { theme: '', words: [], include: [], exclude: [] }); category = '';
+    const mine = custom.find((c) => `c:${c.id}` === v), theme = options.themes.find((x) => x.id === v);
+    if (mine) { f.words = mine.keywords.slice(0, 12); f.include = mine.titles.slice(0, 100); category = mine.name; }
+    else if (theme) { f.theme = v; f.include = (twin(theme)?.titles || []).slice(0, 100); }
+  }
+  function openFilter(key) {
+    const back = `[data-filter="${key}"]`, genres = options.genres.map((g) => [g.id, xGenre(g.id)]).sort((a, b) => a[1].localeCompare(b[1]));
+    if (key === 'theme') {
+      const list = [['', t('X_ANY')]];
+      for (const x of options.themes.filter((y) => !y.parent)) { list.push([x.id, themeName(x)]); for (const y of options.themes.filter((z) => z.parent === x.id)) list.push([y.id, themeName(y), true]); }
+      for (const c of custom) if (!options.themes.some((x) => twin(x) === c)) list.push([`c:${c.id}`, c.name]);
+      const mine = custom.find((c) => c.name === category);
+      pick(t('X_CATEGORY'), list, [mine ? `c:${mine.id}` : f.theme], false, (v) => { setTheme(v); change(back); });
+    } else if (key === 'genres' || key === 'without') pick(t(key === 'genres' ? 'X_GENRE' : 'X_WITHOUT'), genres, f[key], true, (v) => {
+      f[key] = v.slice(-4); const other = key === 'genres' ? 'without' : 'genres'; f[other] = f[other].filter((g) => !f[key].includes(g)); change(back); });
+    else if (key === 'providers') pick(t('X_PROVIDER'), options.providers.map((p) => [p.id, p.label]), f.providers, true, (v) => { f.providers = v; change(back); });
+    else if (key === 'years') pick(t('X_YEAR'), years(), [yearValue()], false, (v) => { const [a, b] = v.split('-'); f.from = +a || null; f.to = +b || null; change(back); });
+    else if (key === 'minRating') pick(t('X_RATING'), [['0', t('X_ANY')], ...[6, 7, 8].map((n) => [String(n), `${n}+`])], [String(f.minRating)], false, (v) => { f.minRating = +v; change(back); });
+    else pick(t('X_SORT'), sorts(), [f.sort], false, (v) => { f.sort = v; change(back); });
+  }
+
+  function rate(id) {
+    const c = cards.get(id);
+    if (!c) return;
+    sheet(`<h3>${esc(t('X_OPINION', { x: c.title }))}</h3>${why(c) ? `<p class="sheet-copy">${esc(why(c))}</p>` : ''}${[['like', ICON.ok], ['dislike', ICON.x], ['seen', ICON.eye]].map(([v, icon]) => `<button class="opt" data-v="${v}" aria-pressed="${c.feedback === v}">${icon}<span>${t(`X_${v.toUpperCase()}`)}<span class="sub">${t(`X_${v.toUpperCase()}_DESC`)}</span></span></button>`).join('')}
+      ${c.feedback ? `<button class="opt" data-v="">${ICON.refresh}<span>${t('X_UNDO')}</span></button>` : ''}`);
+    actionSheet.querySelectorAll('[data-v]').forEach((b) => { b.onclick = async () => {
+      const value = b.dataset.v || null;
+      closeSheet();
+      try { await api('/api/explore/feedback', { mediaType: c.mediaType, tmdbId: c.tmdbId, value }); } catch (e) { toast(e.message); return; }
+      c.feedback = value; shelfCache.clear(); homeAt = 0; // the next visit asks for new suggestions
+      toast(t('X_NOTED'));
+      const gone = value === 'dislike' || value === 'seen', same = (x) => x.mediaType === c.mediaType && x.tmdbId === c.tmdbId;
+      if (!gone) { box()?.querySelectorAll(`.x-why[data-rate="${id}"]`).forEach((x) => x.classList.toggle('on', value === 'like')); return; }
+      if (results) results = results.filter((x) => !same(x));
+      if (home) { home.rows.forEach((r) => { r.items = r.items.filter((x) => !same(x)); }); if (home.hero && same(home.hero)) home.hero = home.rows.flatMap((r) => r.items).find((x) => x.background) || null; }
+      const tiles = [...(box()?.querySelectorAll('.x-tile') || [])], at = tiles.findIndex((x) => x.dataset.x === id);
+      if (results) drawResults(); else drawHome();
+      navigation.focus(box()?.querySelectorAll('.x-tile a')[Math.max(0, at)] || $('#x-q'));
+    }; });
+    navigation.focus(actionSheet.querySelector('.opt'));
+  }
+
+  const saveShelves = async (list) => { options.shelves = (await api('/api/explore/shelves', { shelves: list })).shelves; };
+  function saveRow() {
+    const name = [f.people.map((p) => p.name).join(', '), categoryName(), f.genres.map(xGenre).join(', '), f.without.length ? t('X_WITHOUT_X', { x: f.without.map(xGenre).join(', ') }) : '', f.providers.map((p) => options.providers.find((x) => x.id === p)?.label).join(', '), yearValue() && yearName(), f.text].filter(Boolean).join(' · ') || t('X_TITLE');
+    sheet(`<h3>${t('X_SAVE')}</h3><div class="sheet-copy"><label class="searchbox"><input id="x-name" maxlength="60" aria-label="${t('X_SAVE_NAME')}" value="${esc(name.slice(0, 60))}"></label><button class="btn blue" id="x-save">${t('X_SAVE')}</button></div>`);
+    $('#x-save').onclick = async () => {
+      const value = $('#x-name').value.trim();
+      if (!value) return;
+      try { await saveShelves([...options.shelves, { name: value, filters: f, hidden: false }]); closeSheet(); toast(t('X_SAVED')); } catch (e) { toast(e.message); }
+    };
+    navigation.focus($('#x-save'));
+  }
+  function manageRows() {
+    const list = options.shelves;
+    sheet(`<h3>${t('X_ROWS')}</h3>${list.length ? list.map((s, i) => `<div class="x-manage"><span${s.hidden ? ' class="muted"' : ''}>${esc(s.name)}</span>${i ? `<button class="chip" data-do="up" data-i="${i}">${t('X_UP')}</button>` : ''}<button class="chip" data-do="hide" data-i="${i}">${t(s.hidden ? 'X_SHOW' : 'X_HIDE')}</button><button class="chip" data-do="delete" data-i="${i}">${t('X_DELETE')}</button></div>`).join('') : `<p class="sheet-copy">${t('X_ROWS_EMPTY')}</p>`}`);
+    actionSheet.querySelectorAll('[data-do]').forEach((b) => { b.onclick = async () => {
+      const i = +b.dataset.i, copy = list.map((s) => ({ ...s }));
+      if (b.dataset.do === 'up') copy.splice(i - 1, 0, ...copy.splice(i, 1));
+      else if (b.dataset.do === 'hide') copy[i].hidden = !copy[i].hidden;
+      else copy.splice(i, 1);
+      try { await saveShelves(copy); } catch (e) { toast(e.message); return; }
+      manageRows(); if (!results) drawHome();
+    }; });
+  }
+
+  // ---------------------------------------------------------------- the field
+  let timer, suggestion = 0;
+  const closeSuggest = () => { clearTimeout(timer); ++suggestion; const el = $('#x-suggest'); if (el) { el.hidden = true; el.innerHTML = ''; } };
+  async function suggest(q) {
+    const mine = ++suggestion, el = $('#x-suggest');
+    if (q.length < 2) { closeSuggest(); return; }
+    let out = { chips: [], people: [], titles: [] };
+    try { out = await api(`/api/explore/suggest?q=${encodeURIComponent(q)}`); } catch (e) { /* the phrase can still be sent */ }
+    if (mine !== suggestion || !el?.isConnected) return;
+    const kinds = { theme: 'X_CATEGORY', genre: 'X_GENRE', provider: 'X_PROVIDER' };
+    const name = (c) => (c.kind === 'genre' ? xGenre(c.id) : c.kind === 'theme' ? themeName(options.themes.find((x) => x.id === c.id)) : options.providers.find((x) => x.id === c.id)?.label);
+    const item = (attrs, icon, text, sub) => `<button class="opt" ${attrs}>${icon}<span>${esc(text)}<span class="sub">${esc(sub)}</span></span></button>`;
+    el.innerHTML = out.chips.filter(name).map((c) => item(`data-kind="${c.kind}" data-id="${c.id}"`, ICON.ok, name(c), t(kinds[c.kind]))).join('')
+      + out.people.slice(0, 3).map((p) => item(`data-kind="person" data-id="${p.id}" data-name="${esc(p.name)}"`, p.photo ? `<img src="${esc(p.photo)}" alt="">` : ICON.ok, p.name, [t('X_PERSON'), ...p.known].join(' · '))).join('')
+      + out.titles.slice(0, 4).map((m) => item(`data-kind="title" data-name="${esc(m.title)}"`, m.poster ? `<img src="${esc(m.poster)}" alt="">` : ICON.search, m.title, [typeName(m.mediaType), m.year].filter(Boolean).join(' · '))).join('')
+      + item('data-kind="title"', ICON.search, t('X_BY_TITLE', { q }), '') + item('data-kind="ask"', SPARK, t('X_ASK', { q }), t(options.ai ? 'X_ASK_AI' : 'X_ASK_PLAIN'));
+    el.hidden = false;
+    el.querySelectorAll('.opt').forEach((b) => { b.onclick = () => {
+      const { kind, id, name: value } = b.dataset;
+      if (kind === 'ask') { ask(q); return; }
+      if (kind === 'theme') setTheme(id);
+      else if (kind === 'genre') { f.genres = [...new Set([...f.genres, id])].slice(-4); f.without = f.without.filter((g) => g !== id); }
+      else if (kind === 'provider') f.providers = [...new Set([...f.providers, id])];
+      else if (kind === 'person') f.people = [...f.people.filter((p) => p.id !== +id), { id: +id, name: value }].slice(-4);
+      else f = { ...blank(), type: f.type, text: value || q }, category = '';
+      if (kind !== 'title') f.text = '';
+      typed = $('#x-q').value = '';
+      change('[data-drop],[data-clear]');
+    }; });
+  }
+  function ask(q) { typed = ''; if ($('#x-q')) { $('#x-q').value = ''; $('#x-q').blur(); } closeSuggest(); run(q); }
+
+  function onClick(event) {
+    const b = event.target.closest('button');
+    if (!b) return;
+    const d = b.dataset;
+    if (d.rate) rate(d.rate);
+    else if (b.id === 'x-more') more(b);
+    else if (d.type) { f.type = d.type; change(`[data-type="${d.type}"]`); }
+    else if (d.filter) openFilter(d.filter);
+    else if ('unseen' in d) { f.unseen = !f.unseen; change('[data-unseen]'); }
+    else if (d.drop) { if (d.drop === 'text') f.text = ''; else f.people = f.people.filter((p) => p.id !== +d.drop); change('[data-drop],[data-type]'); }
+    else if ('save' in d) saveRow();
+    else if ('clear' in d) { f = { ...blank(), type: f.type }; category = ''; change('[data-type]'); }
+  }
+
+  async function page() {
+    window.titleSource = 'explore';
+    const mic = APP && window.Android.voiceSearch ? `<button class="mic" id="x-mic" aria-label="${t('X_MIC')}" title="${t('X_MIC')}">${ICON.mic}</button>` : '';
+    $('#app').innerHTML = `${pageHeader(t('X_TITLE'), { brand: true, action: `<button class="header-action" id="x-rows">${t('X_ROWS')}</button>` })}<div class="page x-page" id="x-page">
+      <div class="x-field"><div class="searchrow"><label class="searchbox">${ICON.search}<input id="x-q" type="search" maxlength="300" autocomplete="off" placeholder="${esc(t('X_FIELD'))}" aria-label="${esc(t('X_FIELD'))}" value="${esc(typed)}"></label>${mic}</div><div id="x-suggest" hidden></div></div>
+      <div id="x-filters"></div><div id="x-body" aria-live="polite"><p class="muted">${t('X_LOADING')}</p></div></div>`;
+    const input = $('#x-q');
+    if ($('#x-mic')) $('#x-mic').onclick = () => window.Android.voiceSearch();
+    input.oninput = () => { typed = input.value; clearTimeout(timer); timer = setTimeout(() => suggest(typed.trim()), 300); };
+    input.onkeydown = (e) => { if (e.key === 'Enter' && input.value.trim()) { e.preventDefault(); ask(input.value.trim()); } };
+    $('#x-page').onclick = onClick;
+    const [server, mine, status] = await Promise.all([api('/api/explore/options'), api('/api/categories').catch(() => ({ categories: [] })), api('/api/server/status').catch(() => ({}))]);
+    const who = `${status.instanceId || status.server}/${status.profile}`;
+    if (who !== account) { account = who; home = results = null; shelfCache.clear(); f = blank(); category = ''; } // another profile, other suggestions
+    options = server; custom = (mine.categories || []).filter((c) => c.titles?.length || c.keywords?.length);
+    if (!$('#x-page')) return;
+    $('#x-rows').onclick = manageRows;
+    drawFilters();
+    if (results && filtered()) drawResults(); else await run();
+  }
+  return { page, voice: (q) => ask(String(q).slice(0, 300)) };
+})();

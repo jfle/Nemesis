@@ -445,6 +445,16 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
         catch (e: IOException) { throw ApiError(503, "Your AtlasMedia Server is not reachable.") }
     }
 
+    /** Search 2.0 runs on the server; titles the Catalogue content rules of this device hide are left out here. */
+    fun explore(method: String, path: String, query: Map<String, String?> = emptyMap(), body: JSONObject? = null): JSONObject = try {
+        ContentFilter.cleanExplore(guard {
+            org(api.call(method, path, query, body?.let { Json.parseToJsonElement(it.toString()) }, timeoutMs = 70_000).json)
+        })
+    } catch (e: ApiError) {
+        if (e.status == 404) throw ApiError(404, "Search 2.0 needs AtlasMedia Server 1.25.0 or newer.")
+        throw e
+    }
+
     private fun org(j: kotlinx.serialization.json.JsonElement) = JSONObject(j.toString())
 
     fun controlRequest(): Pair<OkHttpClient, Request>? {

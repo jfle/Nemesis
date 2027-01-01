@@ -44,6 +44,21 @@ internal object ContentFilter {
             }
     }
 
+    /** Applies [excluded] to every title card of a Search 2.0 answer. */
+    fun cleanExplore(answer: JSONObject): JSONObject {
+        fun hidden(card: JSONObject) = excluded(JSONObject().put("origin_country", card.optJSONArray("countries") ?: JSONArray())
+            .put("original_language", card.optString("language")))
+        fun clean(owner: JSONObject, key: String) {
+            val cards = owner.optJSONArray(key) ?: return
+            owner.put(key, JSONArray(values(cards).filter { it !is JSONObject || !hidden(it) }))
+        }
+        clean(answer, "results")
+        clean(answer, "titles")
+        values(answer.optJSONArray("rows")).filterIsInstance<JSONObject>().forEach { clean(it, "items") }
+        answer.optJSONObject("hero")?.let { if (hidden(it)) answer.put("hero", JSONObject.NULL) }
+        return answer
+    }
+
     fun hasCountry(title: JSONObject): Boolean = countries(title).isNotEmpty()
 
     private fun countries(title: JSONObject): Set<String> = (

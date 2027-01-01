@@ -117,7 +117,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
         if (get) {
             when {
                 p == "/" || p == "/index.html" -> return asset("index.html")
-                p in listOf("/glass.js", "/i18n.js", "/navigation.js", "/app.js", "/saver.js", "/app.css", "/icon-192.png", "/icon-512.png") -> return asset(p.drop(1))
+                p in listOf("/glass.js", "/i18n.js", "/navigation.js", "/explore.js", "/app.js", "/saver.js", "/app.css", "/icon-192.png", "/icon-512.png") -> return asset(p.drop(1))
                 p == "/api/build-info" -> return json(JSONObject()
                     .put("version", BuildConfig.VERSION_NAME).put("build", BuildConfig.VERSION_CODE)
                     .put("buildType", BuildConfig.BUILD_TYPE))
@@ -165,6 +165,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                     return json(Core.browse.instantAvailability(type, ids))
                 }
                 p == "/api/server/status" -> return json(Core.nemesis.status())
+                p == "/api/explore/options" || p == "/api/explore/home" || p == "/api/explore/suggest" ->
+                    return json(Core.nemesis.explore("GET", p, listOf("type", "q").associateWith { s.parameters[it]?.firstOrNull() }))
                 p == "/api/server/discover" -> return json(Core.nemesis.discover())
                 p == "/api/server/diagnostics" -> return json(Core.nemesis.diagnostics())
                 p == "/api/server/title" -> {
@@ -414,6 +416,8 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 }
                 return json(Core.nemesis.titleState(type, id))
             }
+            "/api/explore/search", "/api/explore/ask" -> return json(Core.nemesis.explore("POST", p, body = b))
+            "/api/explore/feedback", "/api/explore/shelves" -> return json(Core.nemesis.explore("PUT", p, body = b))
             "/api/server/notifications/read" -> { Core.nemesis.markRead(b.str("id")); return json(Core.nemesis.notifications(false)) }
             "/api/server/pair/cancel" -> { Core.nemesis.cancelPairing(); return json(Core.nemesis.status()) }
             "/api/server/signout" -> { Core.nemesis.signOut(); Core.history.clear(); return json(Core.nemesis.status()) }

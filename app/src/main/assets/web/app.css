@@ -2023,3 +2023,29 @@ html[data-theme="light"] .mleft .pill { color: #f7f8ff; border-color: rgba(255, 
     background: var(--bg2) !important;
   }
 }
+
+/* ---------- Search 2.0 (explore.js) ---------- */
+.x-field { position: relative; z-index: 5; }
+.x-field .searchbox { margin-bottom: 8px; }
+#x-suggest { max-height: 60vh; overflow-y: auto; margin-bottom: 12px; padding: 6px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg2); }
+#x-suggest .opt { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 48px; padding: 8px 12px; border-radius: 10px; text-align: left; }
+#x-suggest .opt:hover, #x-suggest .opt:focus-visible { background: var(--card); }
+#x-suggest .opt svg { flex: none; width: 22px; height: 22px; }
+#x-suggest .opt img { flex: none; width: 34px; height: 46px; border-radius: 6px; object-fit: cover; }
+#x-suggest .sub { display: block; color: var(--muted); font-size: 12px; }
+.x-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.x-bar .chips { flex: 1; min-width: min(100%, 320px); }
+.x-page .chip b { margin-left: 8px; font-weight: 700; }
+.x-active .chip svg { width: 14px; height: 14px; vertical-align: -2px; }
+.x-page .tile-cap { display: block; }
+.x-why { display: flex; align-items: flex-start; gap: 6px; width: 100%; min-height: 40px; padding: 6px 2px; border-radius: 8px; color: var(--muted); font-size: 12px; line-height: 1.3; text-align: left; }
+.x-why svg { flex: none; width: 14px; height: 14px; margin-top: 1px; color: var(--accent); }
+.x-why span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.x-why.on svg { fill: currentColor; }
+.x-why:hover { color: var(--text); }
+.x-why:focus-visible { outline: 3px solid var(--focus, var(--accent)); color: var(--text); }
+.x-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.x-hero .x-reason { font-weight: 650; }
+#sheet .opt.x-sub { padding-left: 44px; }
+.x-manage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 20px; }
+.x-manage > span { flex: 1; min-width: 120px; }

@@ -16,6 +16,15 @@ class ContentPreferencesTest {
         assertTrue(ContentFilter.excluded(JSONObject("""{"country":"United States","genres":["Anime"]}""")))
     }
 
+    @Test fun exploreAnswersLeaveOutHiddenTitles() {
+        val ok = """{"title":"A","countries":["US"],"language":"en"}"""
+        val hidden = """{"title":"B","countries":["KR"],"language":"ko"}"""
+        val answer = ContentFilter.cleanExplore(JSONObject("""{"results":[$ok,$hidden],"hero":$hidden,"rows":[{"kind":"series","items":[$hidden,$ok]}]}"""))
+        assertEquals(1, answer.getJSONArray("results").length())
+        assertTrue(answer.isNull("hero"))
+        assertEquals("A", answer.getJSONArray("rows").getJSONObject(0).getJSONArray("items").getJSONObject(0).getString("title"))
+    }
+
     @Test fun keepsGreekAndOtherEligibleTitlesAndCanDetectMissingOrigin() {
         for (meta in listOf(
             """{"country":"Greece, Cyprus","original_language":"el"}""",
