@@ -2044,6 +2044,10 @@ html[data-theme="light"] .mleft .pill { color: #f7f8ff; border-color: rgba(255, 
 .x-why.on svg { fill: currentColor; }
 .x-why:hover { color: var(--text); }
 .x-why:focus-visible { outline: 3px solid var(--focus, var(--accent)); color: var(--text); }
+.x-ai { margin: 6px 0 20px; padding: 18px 20px 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 18px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.x-ai h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; font-size: 20px; }
+.x-ai h2 svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
+.x-ai p { margin: 0 0 10px; }
 .x-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .x-hero .x-reason { font-weight: 650; }
 #sheet .opt.x-sub { padding-left: 44px; }

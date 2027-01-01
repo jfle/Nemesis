@@ -10,6 +10,8 @@ Object.assign(I18N.en, {
   X_UP: 'Move up', X_HIDE: 'Hide', X_SHOW: 'Show', X_DELETE: 'Delete', X_OPINION: 'What do you think of {{x}}?', X_LIKE: 'I like it', X_LIKE_DESC: 'More like this', X_DISLIKE: 'Not interested', X_DISLIKE_DESC: 'Will not be suggested again',
   X_SEEN: 'Already watched', X_SEEN_DESC: 'Leaves your watch history as it is', X_UNDO: 'Clear my answer', X_NOTED: 'Suggestions updated.', X_OPEN: 'Open', X_RATE: 'Rate suggestion: {{x}}', X_RESULTS: 'Results',
   X_NEW: 'No history in this profile yet, so these are popular titles.', X_FROM: 'From {{x}}', X_BEFORE: 'Before {{x}}', X_WITHOUT_X: 'Without {{x}}', X_MIC: 'Voice search',
+  X_AI: 'Let the AI choose', X_AI_TEXT: 'It picks from titles you have not watched, based on what you watch and like.', X_AI_FOR: 'AI picks: {{x}}', X_AI_WAIT: 'The AI is choosing for you…', X_AI_OFF: 'The AI did not answer. These come from your history.',
+  X_AI_ME: 'Choose for me', X_AI_LIGHT: 'Something light and funny', X_AI_TENSE: 'Something tense with twists', X_AI_TONIGHT: 'A movie for tonight', X_AI_BINGE: 'A series to get hooked on', X_AI_NEW: 'Surprise me with something different',
 });
 Object.assign(I18N.el, {
   NAV_EXPLORE: 'Αναζήτηση 2.0', X_TITLE: 'Αναζήτηση 2.0', X_FIELD: 'Τίτλος, ηθοποιός, είδος ή τι έχετε όρεξη να δείτε', X_ASK: 'Εύρεση: «{{q}}»', X_ASK_AI: 'Καταλαβαίνει φράσεις όπως «κάτι σκοτεινό, αλλά όχι τρόμου»',
@@ -21,6 +23,8 @@ Object.assign(I18N.el, {
   X_UP: 'Μετακίνηση πάνω', X_HIDE: 'Απόκρυψη', X_SHOW: 'Εμφάνιση', X_DELETE: 'Διαγραφή', X_OPINION: 'Τι γνώμη έχετε για: {{x}};', X_LIKE: 'Μου αρέσει', X_LIKE_DESC: 'Περισσότερα παρόμοια', X_DISLIKE: 'Δεν με ενδιαφέρει', X_DISLIKE_DESC: 'Δεν θα προταθεί ξανά',
   X_SEEN: 'Το έχω δει', X_SEEN_DESC: 'Δεν αλλάζει το ιστορικό προβολών', X_UNDO: 'Αναίρεση απάντησης', X_NOTED: 'Οι προτάσεις ενημερώθηκαν.', X_OPEN: 'Άνοιγμα', X_RATE: 'Γνώμη για την πρόταση: {{x}}', X_RESULTS: 'Αποτελέσματα',
   X_NEW: 'Το προφίλ δεν έχει ακόμη ιστορικό, γι’ αυτό βλέπετε δημοφιλείς τίτλους.', X_FROM: 'Από {{x}}', X_BEFORE: 'Πριν το {{x}}', X_WITHOUT_X: 'Χωρίς: {{x}}', X_MIC: 'Φωνητική αναζήτηση',
+  X_AI: 'Να διαλέξει το AI', X_AI_TEXT: 'Επιλέγει τίτλους που δεν έχετε δει, με βάση όσα βλέπετε και σας αρέσουν.', X_AI_FOR: 'Επιλογές του AI: {{x}}', X_AI_WAIT: 'Το AI διαλέγει για εσάς…', X_AI_OFF: 'Το AI δεν απάντησε. Οι προτάσεις βασίζονται στο ιστορικό σας.',
+  X_AI_ME: 'Διάλεξε για μένα', X_AI_LIGHT: 'Κάτι ελαφρύ και αστείο', X_AI_TENSE: 'Κάτι με ένταση και ανατροπές', X_AI_TONIGHT: 'Μια ταινία για απόψε', X_AI_BINGE: 'Μια σειρά για να κολλήσω', X_AI_NEW: 'Κάτι διαφορετικό από όσα βλέπω',
 });
 const X_GENRES = {
   action: ['Action', 'Δράση'], adventure: ['Adventure', 'Περιπέτεια'], animation: ['Animation', 'Κινούμενα σχέδια'], comedy: ['Comedy', 'Κωμωδία'], crime: ['Crime', 'Έγκλημα'], documentary: ['Documentary', 'Ντοκιμαντέρ'],
@@ -33,7 +37,7 @@ const xGenre = (id) => X_GENRES[id]?.[UI_LANG === 'el' ? 1 : 0] || id;
 const explore = (() => {
   const blank = () => ({ type: 'all', text: '', people: [], genres: [], without: [], providers: [], theme: '', words: [], include: [], exclude: [], from: null, to: null, minRating: 0, unseen: true, sort: 'match' });
   let f = blank(), options = null, custom = [], category = ''; // category: name shown for a category made on this player
-  let home = null, homeAt = 0, homeType = '', results = null, next = null, request = 0, typed = '', account = '';
+  let home = null, homeAt = 0, homeType = '', results = null, next = null, request = 0, typed = '', account = '', asked = ''; // asked: phrase the shown results answer
   const SPARK = '<svg viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>';
 
   const box = () => $('#x-body');
@@ -75,8 +79,8 @@ const explore = (() => {
       <div class="chips">${chip('theme', t('X_CATEGORY'), categoryName())}${chip('genres', t('X_GENRE'), names(f.genres))}${chip('without', t('X_WITHOUT'), names(f.without))}${options.providers.length ? chip('providers', t('X_PROVIDER'), f.providers.map((p) => options.providers.find((x) => x.id === p)?.label || p).join(', ')) : ''}
       ${chip('years', t('X_YEAR'), yearValue() && yearName())}${chip('minRating', t('X_RATING'), f.minRating ? `${f.minRating}+` : '')}${chip('sort', t('X_SORT'), f.sort !== 'match' ? sorts().find(([v]) => v === f.sort)[1] : '')}
       <button class="chip${f.unseen ? ' on' : ''}" data-unseen aria-pressed="${f.unseen}">${t('X_UNSEEN')}</button></div></div>
-      ${filtered() ? `<div class="chips x-active">${f.text ? `<button class="chip on" data-drop="text">${esc(f.text)} ${ICON.x}</button>` : ''}${f.people.map((p) => `<button class="chip on" data-drop="${p.id}">${esc(p.name)} ${ICON.x}</button>`).join('')}
-        <button class="chip" data-save>${t('X_SAVE')}</button><button class="chip" data-clear>${t('X_CLEAR')}</button></div>` : ''}`;
+      ${filtered() || asked ? `<div class="chips x-active">${f.text ? `<button class="chip on" data-drop="text">${esc(f.text)} ${ICON.x}</button>` : ''}${f.people.map((p) => `<button class="chip on" data-drop="${p.id}">${esc(p.name)} ${ICON.x}</button>`).join('')}
+        ${filtered() ? `<button class="chip" data-save>${t('X_SAVE')}</button>` : ''}<button class="chip" data-clear>${t('X_CLEAR')}</button></div>` : ''}`;
     if (focus) navigation.focus($(focus, el) || $('button', el));
   }
 
@@ -85,7 +89,9 @@ const explore = (() => {
     if (!el || !home) return;
     const restore = navigation.remember(el), h = home.hero;
     setAmbient(h?.background || null);
-    el.innerHTML = `${home.history === 'none' ? `<p class="muted">${t('X_NEW')}</p>` : ''}${h ? `<article class="home-feature x-hero" data-x="${h.mediaType}:${h.tmdbId}">${h.background ? `<img src="${esc(h.background)}" alt="" onerror="this.remove()">` : ''}
+    const moods = ['ME', 'LIGHT', 'TENSE', 'TONIGHT', 'BINGE', 'NEW'].filter((m) => !(m === 'TONIGHT' && f.type === 'series') && !(m === 'BINGE' && f.type === 'movie'));
+    const panel = options.ai ? `<section class="x-ai"><h2>${SPARK}${t('X_AI')}</h2><p class="muted">${t('X_AI_TEXT')}</p><div class="chips">${moods.map((m) => `<button class="chip${m === 'ME' ? ' on' : ''}" data-mood="${m}">${t(`X_AI_${m}`)}</button>`).join('')}</div></section>` : '';
+    el.innerHTML = `${panel}${home.history === 'none' ? `<p class="muted">${t('X_NEW')}</p>` : ''}${h ? `<article class="home-feature x-hero" data-x="${h.mediaType}:${h.tmdbId}">${h.background ? `<img src="${esc(h.background)}" alt="" onerror="this.remove()">` : ''}
       <div class="feature-copy"><span class="feature-meta">${esc([t('X_PICK'), h.year, h.providers?.join(', ')].filter(Boolean).join(' · '))}</span><h2>${esc(h.title)}</h2><p>${esc(h.overview || '')}</p><p class="x-reason">${esc(why(h))}</p>
       <div class="x-actions"><a class="btn white" href="#/title/${h.mediaType}/${esc(h.imdbId)}" data-card="${registerCard(`x-hero:${h.imdbId}`, model(h))}">${t('X_OPEN')}${ICON.chev}</a><button class="btn grey" data-rate="${h.mediaType}:${h.tmdbId}">${SPARK}${t('X_LIKE')} / ${t('X_DISLIKE')}</button></div></div></article>` : ''}
       <div id="x-shelves">${options.shelves.filter((s) => !s.hidden).map((s) => `<div data-shelf="${esc(s.id)}"></div>`).join('')}</div>${home.rows.map((r) => row(rowTitle(r), r.items)).join('')}`;
@@ -107,7 +113,7 @@ const explore = (() => {
     const el = box();
     if (!el) return;
     const restore = navigation.remember(el);
-    el.innerHTML = results.length ? `<h2 class="section-title">${t('X_RESULTS')}</h2><div class="lgrid">${results.map(tileOf).join('')}</div>` : `<div class="empty"><h2>${t('X_NONE')}</h2><p class="muted">${t('X_NONE_HINT')}</p></div>`;
+    el.innerHTML = results.length ? `<h2 class="section-title">${asked ? esc(t('X_AI_FOR', { x: asked })) : t('X_RESULTS')}</h2><div class="lgrid">${results.map(tileOf).join('')}</div>` : `<div class="empty"><h2>${t('X_NONE')}</h2><p class="muted">${t('X_NONE_HINT')}</p></div>`;
     if (next) el.insertAdjacentHTML('beforeend', `<button class="btn grey" id="x-more">${t('X_MORE')}</button>`);
     restore();
   }
@@ -121,20 +127,22 @@ const explore = (() => {
     } catch (e) {
       if (mine === request && box()) {
         box().innerHTML = `<p class="form-error">${esc(e.message)}</p><button class="btn grey" id="x-retry">Try again</button>`;
-        $('#x-retry').onclick = () => run(path === '/api/explore/ask' ? body.text : '');
+        $('#x-retry').onclick = () => run(path === '/api/explore/ask' ? body.text : '', Boolean(body?.personal));
       }
       return null;
     }
   }
   /** Shows suggestions, or results as soon as a filter is set. A phrase goes to the server, which answers with filters too. */
-  async function run(phrase = '') {
-    setAmbient(null);
+  async function run(phrase = '', personal = false) {
+    setAmbient(null); asked = '';
     if (phrase) {
-      const out = await load('/api/explore/ask', { text: phrase }, t('X_SEARCHING'));
+      const out = await load('/api/explore/ask', { text: phrase, type: f.type, personal }, t(options.ai ? 'X_AI_WAIT' : 'X_SEARCHING'));
       if (!out) return;
       f = { ...blank(), ...out.filters }; category = '';
       results = out.results; next = out.nextPage;
+      if (out.ai) asked = phrase; else if (personal) { asked = ''; toast(t('X_AI_OFF')); }
       drawFilters(); drawResults();
+      if (personal) navigation.focus($('.x-tile a', box()) || $('#x-q'));
     } else if (filtered()) {
       const out = await load('/api/explore/search', { filters: f }, t('X_SEARCHING'));
       if (!out) return;
@@ -275,7 +283,8 @@ const explore = (() => {
     const b = event.target.closest('button');
     if (!b) return;
     const d = b.dataset;
-    if (d.rate) rate(d.rate);
+    if (d.mood) run(t(`X_AI_${d.mood}`), true);
+    else if (d.rate) rate(d.rate);
     else if (b.id === 'x-more') more(b);
     else if (d.type) { f.type = d.type; change(`[data-type="${d.type}"]`); }
     else if (d.filter) openFilter(d.filter);
@@ -303,7 +312,7 @@ const explore = (() => {
     if (!$('#x-page')) return;
     $('#x-rows').onclick = manageRows;
     drawFilters();
-    if (results && filtered()) drawResults(); else await run();
+    if (results && (filtered() || asked)) drawResults(); else await run();
   }
   return { page, voice: (q) => ask(String(q).slice(0, 300)) };
 })();

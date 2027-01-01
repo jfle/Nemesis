@@ -2,6 +2,10 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.24.0
+
+- **Let the AI choose, in Search 2.0.** A new panel at the top of the page picks titles you have not watched, based on what you watch and like, and says why. Choose "Choose for me" or a mood such as something light, something tense or a movie for tonight. It needs AtlasMedia Server 1.26.0 with an AI provider.
+
 ## 6.23.0
 
 - **Search 2.0, next to the existing Discover and Search.** One field finds titles, people, genres and categories, and filters can be combined by service, year and rating. The page opens with suggestions of titles you have not watched, each with a reason. Your answers (I like it, Not interested, Already watched) shape later suggestions, and any combination of filters can be saved as a row. It needs AtlasMedia Server 1.25.0.
