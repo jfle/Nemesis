@@ -2,6 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.26.0
+
+- Home and Search 2.0 now share personalized recommendations with reasons in Greek. Viewing and feedback refresh the picks without moving your selection. Requires AtlasMedia Server 1.27.0 for the full experience.
+- The original Search remains available, and looking up a title directly still works even if it is not a recommendation.
+
 ## 6.25.0
 
 - **Streams of another title are left out.** The player compares the year, and for series also the country in the file name, with the title you chose. Top Gear no longer offers Top Gear US, and a new film no longer offers an older one with a similar name.

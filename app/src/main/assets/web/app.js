@@ -486,10 +486,11 @@ function vlcIntent(item) {
 route(/^\/home$/, async () => {
   window.titleSource = 'home';
   $('#app').innerHTML = `${pageHeader(t('NAV_HOME'), { brand: true, action: `<button class="header-action icon-only bell" id="notif-bell" hidden aria-label="Notifications" title="New episodes">${ICON.bell}</button><a class="header-action" href="#/calendar" aria-label="Release calendar" title="Release calendar">${ICON.calendar}<span>Calendar</span></a>` })}
-    <div class="page"><div id="home-feature"></div><div id="home-continue"></div><div id="home-watchlist"></div><section class="home-discover"><div class="section-heading">
+    <div class="page"><div id="home-feature"></div><div id="home-continue"></div><div id="home-picks"></div><div id="home-watchlist"></div><section class="home-discover"><div class="section-heading">
       <h2>Discover</h2><a class="inline-action" href="#/discover">Explore catalogs${ICON.chev}</a>
     </div><div id="home-rows"><p class="muted">Loading titles…</p></div></section></div>`;
   $('#notif-bell').onclick = notificationsSheet;
+  void explore.refresh(); // Never hold up Continue Watching or Discover for AI.
   await fillHome();
 });
 
@@ -1923,6 +1924,7 @@ async function notificationsSheet() {
 // The server reported a change (another device, the web console) or the change feed reconnected, which happens every
 // time a player closes: update what is on screen, without rebuilding pages whose data is the same.
 window.serverChanged = () => {
+  void explore.refresh();
   ++libraryRevision;
   libraryLoadedAt = 0;
   // The open title keeps its buttons until the new state arrives.
@@ -3672,12 +3674,14 @@ window.launcherHome = () => {
   else location.hash = '#/home';
 };
 window.appResume = () => {
+  void explore.refresh();
   if (location.hash.startsWith('#/title/')) void syncTitle();
   else if (/^#\/(downloads|settings|sources|remote-buttons)$/.test(location.hash)) render();
 };
 // Replicated settings from a Config Master arrived: apply interface/glass values and refresh open settings pages.
 window.settingsChanged = async () => {
   try { await loadLibrary(); } catch (_) { /* keep the current view */ }
+  void explore.refresh();
   if (location.hash === '#/settings') drawSettings();
   else if (location.hash === '#/remote-buttons') drawRemoteButtons();
 };

@@ -500,6 +500,65 @@ async function playerClosed(p) {
   for (const call of ['appResume', 'serverChanged', 'serverChanged']) { await p.evaluate((c) => window[c](), call); await p.waitForTimeout(250); }
   await p.waitForTimeout(500);
 }
+async function testPicks(browser) {
+  for (const screen of [TV, PHONE]) {
+    const p = await openPage(browser, screen);
+    let profileId = 'a', ids = [1, 2], calls = 0, slow = false;
+    const card = n => ({ title: `Film ${n}`, mediaType: 'movie', tmdbId: String(n), imdbId: `tt100000${n}`, why: { note: `Ίδιο δίλημμα ${n}` } });
+    const options = { enabled: true, genres: [], themes: [], shelves: [], providers: [], ai: true };
+    await p.route('**/api/server/status', r => r.fulfill({ json: { signedIn: true, profileId, profile: 'same name' } }));
+    await p.route('**/api/explore/**', async r => {
+      const op = new URL(r.request().url()).pathname.split('/').pop();
+      if (op === 'options') return r.fulfill({ json: options });
+      if (op === 'feedback') { ids = [4]; return r.fulfill({ json: {} }); }
+      if (op === 'ask') {
+        const { personal, text } = r.request().postDataJSON();
+        return r.fulfill({ json: { ai: personal, filters: personal ? {} : { text }, results: ids.map(card) } });
+      }
+      if (op !== 'home') return r.fulfill({ json: {} });
+      calls++;
+      const picks = ids.map(card);
+      if (slow) await p.waitForTimeout(450);
+      await r.fulfill({ json: { history: picks.length ? 'ok' : 'none', picks, hero: picks[0], rows: [], taste: { styles: [] } } });
+    });
+    const notify = async () => { await p.evaluate(() => window.serverChanged()); await p.waitForTimeout(200); };
+    await goto(p, 'home');
+    const names = () => p.locator('#home-picks .lc-t').allTextContents();
+    check(screen.name + ' Home: ranked shelf, Greek reason', (await names()).join() === 'Film 1,Film 2' && (await p.locator('#home-picks').allTextContents()).join().includes('Ίδιο δίλημμα 1'), p._errors.join());
+    if (!await p.locator('#home-picks .x-tile a').count()) { await closePage(p); continue; }
+    await p.locator('#home-picks .x-tile a').last().focus();
+    ids = [2, 3]; await notify();
+    check('feed replaces watched pick, keeps focus', (await names()).join() === 'Film 2,Film 3' && await p.evaluate(() => document.activeElement.hash?.endsWith('tt1000002')));
+    const warm = calls; await p.waitForTimeout(300);
+    check('no idle re-fetch', calls === warm);
+    await p.evaluate(() => { location.hash = '#/explore'; }); await p.waitForTimeout(400);
+    const hero = async () => (await p.locator('.x-hero h2').allTextContents()).join();
+    check('Search 2.0 uses same hero', await hero() === 'Film 2', p._errors.join());
+    if (!await hero()) { await closePage(p); continue; }
+    await p.locator('#x-q').focus(); ids = [3]; await notify();
+    check('Search 2.0 refreshes without stealing input', await hero() === 'Film 3' && await p.evaluate(() => document.activeElement.id === 'x-q'));
+    await p.locator('.x-hero [data-rate]').click(); await p.locator('[data-v="dislike"]').click(); await p.waitForTimeout(300);
+    check('feedback refreshes immediately', await hero() === 'Film 4');
+    slow = true; ids = [5]; await notify(); slow = false; profileId = 'b'; ids = [6]; await notify(); await p.waitForTimeout(500);
+    check('late result ignored for different profile with same name', await hero() === 'Film 6');
+    ids = [7]; await p.evaluate(() => { const now = Date.now(); Date.now = () => now + 660000; window.appResume(); }); await p.waitForTimeout(300);
+    check('catalog expiry on resume', await hero() === 'Film 7');
+    await p.locator('[data-mood="ME"]').click(); await p.waitForTimeout(200); ids = [8]; await notify();
+    check('personal ask is refreshed', (await p.locator('.lgrid .lc-t').allTextContents()).join() === 'Film 8');
+    await p.locator('#x-q').fill('Film 8'); await p.locator('#x-q').press('Enter'); await p.waitForTimeout(200);
+    ids = [9]; await notify();
+    check('explicit query left alone', (await p.locator('.lgrid .lc-t').allTextContents()).join() === 'Film 8');
+    slow = true;
+    await p.locator('[data-clear]').click(); await p.waitForTimeout(180);
+    slow = false; ids = [10]; await notify(); await p.waitForTimeout(600);
+    check('event while initial ranking still loading', await hero() === 'Film 10', await hero());
+    ids = []; await p.evaluate(() => { location.hash = '#/home'; }); await p.waitForTimeout(400);
+    check('empty profile has no personalized shelf', !(await names()).length);
+    check('clean layout and console', !p._errors.length && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), p._errors.join());
+    await closePage(p);
+  }
+}
+
 async function testPlaybackReturn(browser) {
   console.log('\n== Returning from playback: right page, no visible refresh ==');
   const json = (body) => ({ contentType: 'application/json', body: JSON.stringify(body) });
@@ -607,14 +666,17 @@ async function testPlaybackReturn(browser) {
     await waitServer();
     const browser = await chromium.launch({ headless: true, ...(CHROME ? { executablePath: CHROME } : {}) });
     try {
-      await testGlass(browser);
-      await testSettingsControls(browser);
-      await testRail(browser);
-      await testDrawer(browser);
-      await testColumnsAndZoom(browser);
-      await testGreekAndRemote(browser);
-      await testPageSmoke(browser);
-      await testPlaybackReturn(browser);
+      await testPicks(browser);
+      if (!process.env.UI_PICKS_ONLY) {
+        await testGlass(browser);
+        await testSettingsControls(browser);
+        await testRail(browser);
+        await testDrawer(browser);
+        await testColumnsAndZoom(browser);
+        await testGreekAndRemote(browser);
+        await testPageSmoke(browser);
+        await testPlaybackReturn(browser);
+      }
     } finally { await browser.close(); }
   } finally { stop(); }
   console.log(`\n${failures ? 'FAILED' : 'ALL PASSED'}: ${passes} passed, ${failures} failed`);

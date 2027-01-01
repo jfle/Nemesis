@@ -343,7 +343,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
         val s = sync.status()
         return JSONObject().put("configured", p != null).put("signedIn", signedIn).put("offline", s.offline)
             .put("server", p?.name ?: JSONObject.NULL).put("instanceId", p?.instanceId ?: JSONObject.NULL)
-            .put("profile", p?.profileName ?: JSONObject.NULL)
+            .put("profile", p?.profileName ?: JSONObject.NULL).put("profileId", p?.profileId ?: JSONObject.NULL)
             // Addresses can hold an ingress capability token: only their kind and host are shown.
             .put("addresses", JSONArray(p?.baseUrls.orEmpty().map { url ->
                 val probe = lastProbes.firstOrNull { it.baseUrl == url.trimEnd('/') }

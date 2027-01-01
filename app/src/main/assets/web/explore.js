@@ -125,7 +125,7 @@ const explore = (() => {
     const panel = options.ai ? `<section class="x-ai"><h2>${SPARK}${t('X_AI')}</h2><p class="muted">${t('X_AI_TEXT')}</p><div class="chips">${moods.map((m) => `<button class="chip${m === 'ME' ? ' on' : ''}" data-mood="${m}">${t(`X_AI_${m}`)}</button>`).join('')}</div></section>` : '';
     const liked = tasteHtml();
     el.innerHTML = `${liked ? `<section class="x-ai x-taste">${liked}</section>` : ''}${panel}${home.history === 'none' ? `<p class="muted">${t('X_NEW')}</p>` : ''}${h ? `<article class="home-feature x-hero" data-x="${h.mediaType}:${h.tmdbId}">${h.background ? `<img src="${esc(h.background)}" alt="" onerror="this.remove()">` : ''}
-      <div class="feature-copy"><span class="feature-meta">${esc([t('X_PICK'), h.year, h.providers?.join(', ')].filter(Boolean).join(' · '))}</span><h2>${esc(h.title)}</h2><p>${esc(h.overview || '')}</p><p class="x-reason">${esc(why(h))}</p>
+      <div class="feature-copy"><span class="feature-meta">${esc([t(home.history === 'none' ? 'X_ROW_POPULAR' : 'X_PICK'), h.year, h.providers?.join(', ')].filter(Boolean).join(' · '))}</span><h2>${esc(h.title)}</h2><p>${esc(h.overview || '')}</p><p class="x-reason">${esc(why(h))}</p>
       <div class="x-actions"><a class="btn white" href="#/title/${h.mediaType}/${esc(h.imdbId)}" data-card="${registerCard(`x-hero:${h.imdbId}`, model(h))}">${t('X_OPEN')}${ICON.chev}</a><button class="btn grey" data-rate="${h.mediaType}:${h.tmdbId}">${SPARK}${t('X_LIKE')} / ${t('X_DISLIKE')}</button></div></div></article>` : ''}
       <div id="x-shelves">${options.shelves.filter((s) => !s.hidden).map((s) => `<div data-shelf="${esc(s.id)}"></div>`).join('')}</div>${home.rows.map((r) => row(rowTitle(r), r.items)).join('')}`;
     if (h) cards.set(`${h.mediaType}:${h.tmdbId}`, h);
@@ -134,11 +134,19 @@ const explore = (() => {
   }
   const shelfCache = new Map();
   async function fillShelves() {
+    const epoch = revision, body = box(), mine = request;
     for (const s of options.shelves.filter((x) => !x.hidden)) {
       const key = JSON.stringify([s.id, s.filters]);
-      try { if (!shelfCache.has(key)) shelfCache.set(key, (await api('/api/explore/search', { filters: s.filters })).results.slice(0, 20)); } catch (e) { continue; }
+      try {
+        if (!shelfCache.has(key)) {
+          const out = await api('/api/explore/search', { filters: s.filters });
+          if (epoch !== revision || mine !== request || !body?.isConnected) return;
+          shelfCache.set(key, out.results.slice(0, 20));
+        }
+      } catch (e) { continue; }
       const slot = box()?.querySelector(`[data-shelf="${CSS.escape(s.id)}"]`);
-      if (slot && shelfCache.get(key).length) slot.innerHTML = row(s.name, shelfCache.get(key));
+      const list = shelfCache.get(key);
+      if (slot) homeSection(slot, list, () => list.length ? row(s.name, list) : '');
     }
   }
 
@@ -153,12 +161,19 @@ const explore = (() => {
 
   async function load(path, body, note) {
     const mine = ++request, el = box();
+    const dynamic = path.includes('/home?') || path.endsWith('/ask') && body.personal;
     if (el) el.innerHTML = `<p class="muted" role="status">${note}</p>`;
     try {
-      const out = await api(path, body);
-      return mine === request ? out : null;
+      // If the feed moved during the first load, never paint that stale result.
+      let out, started;
+      do {
+        started = revision;
+        out = await api(path, body);
+        if (mine !== request || !el?.isConnected) return null;
+      } while ((dynamic || (path.endsWith('/ask') && out.ai && !out.filters?.text)) && started !== revision);
+      return out;
     } catch (e) {
-      if (mine === request && box()) {
+      if (mine === request && el?.isConnected) {
         box().innerHTML = `<p class="form-error">${esc(e.message)}</p><button class="btn grey" id="x-retry">Try again</button>`;
         $('#x-retry').onclick = () => run(path === '/api/explore/ask' ? body.text : '', Boolean(body?.personal));
       }
@@ -167,10 +182,12 @@ const explore = (() => {
   }
   /** Shows suggestions, or results as soon as a filter is set. A phrase goes to the server, which answers with filters too. */
   async function run(phrase = '', personal = false) {
-    setAmbient(null); asked = '';
+    setAmbient(null); asked = ''; ready = false; personalQuery = null;
     if (phrase) {
-      const out = await load('/api/explore/ask', { text: phrase, type: f.type, personal }, t(options.ai ? 'X_AI_WAIT' : 'X_SEARCHING'));
+      const query = { text: phrase, type: f.type, personal };
+      const out = await load('/api/explore/ask', query, t(options.ai ? 'X_AI_WAIT' : 'X_SEARCHING'));
       if (!out) return;
+      if (!out.filters.text && (personal || out.personal)) personalQuery = query;
       f = { ...blank(), ...out.filters }; category = '';
       results = out.results; next = out.nextPage;
       if (out.ai) asked = phrase; else if (personal) { asked = ''; toast(t('X_AI_OFF')); }
@@ -189,6 +206,7 @@ const explore = (() => {
       } else ++request;
       drawHome();
     }
+    ready = true;
   }
   async function more(button) {
     const mine = request, from = results.length;
@@ -235,15 +253,19 @@ const explore = (() => {
   }
 
   function rate(id) {
-    const c = cards.get(id);
+    const c = cards.get(id), owner = account;
     if (!c) return;
     sheet(`<h3>${esc(t('X_OPINION', { x: c.title }))}</h3>${why(c) ? `<p class="sheet-copy">${esc(why(c))}</p>` : ''}${[['like', ICON.ok], ['dislike', ICON.x], ['seen', ICON.eye]].map(([v, icon]) => `<button class="opt" data-v="${v}" aria-pressed="${c.feedback === v}">${icon}<span>${t(`X_${v.toUpperCase()}`)}<span class="sub">${t(`X_${v.toUpperCase()}_DESC`)}</span></span></button>`).join('')}
       ${c.feedback ? `<button class="opt" data-v="">${ICON.refresh}<span>${t('X_UNDO')}</span></button>` : ''}`);
     actionSheet.querySelectorAll('[data-v]').forEach((b) => { b.onclick = async () => {
       const value = b.dataset.v || null;
       closeSheet();
+      if (owner !== account) return;
       try { await api('/api/explore/feedback', { mediaType: c.mediaType, tmdbId: c.tmdbId, value }); } catch (e) { toast(e.message); return; }
-      c.feedback = value; shelfCache.clear(); homeAt = 0; // the next visit asks for new suggestions
+      if (owner !== account) return;
+      c.feedback = value;
+      void refresh();
+      if (!box()) return;
       toast(t('X_NOTED'));
       const gone = value === 'dislike' || value === 'seen', same = (x) => x.mediaType === c.mediaType && x.tmdbId === c.tmdbId;
       if (!gone) { box()?.querySelectorAll(`.x-why[data-rate="${id}"]`).forEach((x) => x.classList.toggle('on', value === 'like')); return; }
@@ -329,7 +351,61 @@ const explore = (() => {
     else if ('clear' in d) { f = { ...blank(), type: f.type }; category = ''; change('[data-type]'); }
   }
 
+  let revision = 0, personalQuery = null, ready = false;
+  const identity = s => s.signedIn ? `${s.instanceId || s.server}/${s.profileId || s.profile}` : '';
+  function switchAccount(who) {
+    if (who === account) return false;
+    account = who; ++request; closeSuggest();
+    home = results = next = personalQuery = options = null;
+    homeAt = 0; cards.clear(); shelfCache.clear(); f = blank();
+    category = style = asked = typed = '';
+    if ($('#x-q')) $('#x-q').value = '';
+    return true;
+  }
+
+  // Home and Search 2.0 share the server's ranked page. Only refresh on an event or visit.
+  async function refresh() {
+    const epoch = ++revision, slot = $('#home-picks'), body = box(), query = request;
+    homeAt = 0; shelfCache.clear();
+    if (!slot && !body) return;
+    try {
+      const status = await api('/api/server/status');
+      if (epoch !== revision || !(slot || body).isConnected) return;
+      if (switchAccount(identity(status))) {
+        if (slot) homeSection(slot, [], () => '');
+        if (body && status.signedIn) { await page(); return; }
+      }
+      if (!status.signedIn) {
+        if (body) { $('#x-filters').replaceChildren(); body.textContent = t('X_NEW'); }
+        return;
+      }
+      if (slot) {
+        const out = await api('/api/explore/home?type=all');
+        if (epoch !== revision || !slot.isConnected) return;
+        const list = out.history === 'ok' ? (out.picks || []) : [];
+        slot.onclick = onClick;
+        homeSection(slot, list, () => list.length ? row(t('X_PICK'), list) : '');
+        home = out; homeType = 'all'; homeAt = Date.now();
+        return;
+      }
+      if (!ready || query !== request || (results && !personalQuery)) return;
+      const type = f.type, current = personalQuery;
+      const out = current ? await api('/api/explore/ask', current) : await api(`/api/explore/home?type=${type}`);
+      if (epoch !== revision || query !== request || !body.isConnected) return;
+      if (current) {
+        if (JSON.stringify(results) !== JSON.stringify(out.results)) {
+          results = out.results; next = out.nextPage; asked = out.ai ? current.text : ''; drawResults();
+        }
+      } else {
+        const changed = homeType !== type || JSON.stringify(home) !== JSON.stringify(out);
+        home = out; homeType = type; homeAt = Date.now();
+        if (changed) drawHome(); else void fillShelves();
+      }
+    } catch { /* Offline or older server: keep the current profile's last good view. */ }
+  }
+
   async function page() {
+    ++revision; ++request; ready = false;
     window.titleSource = 'explore';
     const mic = APP && window.Android.voiceSearch ? `<button class="mic" id="x-mic" aria-label="${t('X_MIC')}" title="${t('X_MIC')}">${ICON.mic}</button>` : '';
     $('#app').innerHTML = `${pageHeader(t('X_TITLE'), { brand: true, action: `<button class="header-action" id="x-rows">${t('X_ROWS')}</button>` })}<div class="page x-page" id="x-page">
@@ -341,13 +417,16 @@ const explore = (() => {
     input.onkeydown = (e) => { if (e.key === 'Enter' && input.value.trim()) { e.preventDefault(); ask(input.value.trim()); } };
     $('#x-page').onclick = onClick;
     const [server, mine, status] = await Promise.all([api('/api/explore/options'), api('/api/categories').catch(() => ({ categories: [] })), api('/api/server/status').catch(() => ({}))]);
-    const who = `${status.instanceId || status.server}/${status.profile}`;
-    if (who !== account) { account = who; home = results = null; shelfCache.clear(); f = blank(); category = ''; } // another profile, other suggestions
+    if (!input.isConnected) return;
+    switchAccount(identity(status));
     options = server; custom = (mine.categories || []).filter((c) => c.titles?.length || c.keywords?.length);
     if (!$('#x-page')) return;
     $('#x-rows').onclick = manageRows;
     drawFilters();
-    if (results && (filtered() || asked)) drawResults(); else await run();
+    if (results && (filtered() || asked || personalQuery)) {
+      drawResults(); ready = true;
+      if (personalQuery) void refresh();
+    } else await run();
   }
-  return { page, voice: (q) => ask(String(q).slice(0, 300)) };
+  return { page, refresh, voice: (q) => ask(String(q).slice(0, 300)) };
 })();
