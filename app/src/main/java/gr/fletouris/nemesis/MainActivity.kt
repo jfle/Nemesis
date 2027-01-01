@@ -33,6 +33,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
+private const val LIBRARY_POLL_MS = 60_000L
+
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private lateinit var root: FrameLayout
@@ -283,6 +285,24 @@ class MainActivity : AppCompatActivity() {
     /** Back presses that started before this time (uptime) are ignored. */
     private var backFrom = 0L
 
+    private fun followServer() = Core.nemesis.startLive {
+        runCatching { Core.browse.refreshHistory() }
+        runOnUiThread { if (foreground) web.evaluateJavascript("window.serverChanged && window.serverChanged()", null) }
+    }
+
+    private val networkBack = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) { runOnUiThread { if (foreground) followServer() } }
+    }
+
+    /** Asks the server for changes every minute on screen, in case the live connection missed one. */
+    private val libraryPoll = object : Runnable {
+        override fun run() {
+            if (!foreground) return
+            Core.history.schedule(force = true)
+            web.postDelayed(this, LIBRARY_POLL_MS)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         // Undo the pause from onPause before the page draws again.
@@ -306,10 +326,11 @@ class MainActivity : AppCompatActivity() {
         HomeChannel.refresh(this)
         // Live updates from the AtlasMedia Server while the player is on screen: refetch, then let the page redraw.
         Core.nemesis.flushSoon()
-        Core.nemesis.startLive {
-            runCatching { Core.browse.refreshHistory() }
-            runOnUiThread { if (foreground) web.evaluateJavascript("window.serverChanged && window.serverChanged()", null) }
-        }
+        followServer()
+        // After standby the network often returns later than the screen: connect again as soon as it does.
+        runCatching { getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(networkBack) }
+        web.removeCallbacks(libraryPoll)
+        web.postDelayed(libraryPoll, LIBRARY_POLL_MS)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -335,6 +356,8 @@ class MainActivity : AppCompatActivity() {
         Core.history.onRefresh = null
         ConfigReplication.onApplied = null
         Core.nemesis.stopLive()
+        web.removeCallbacks(libraryPoll)
+        runCatching { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(networkBack) }
         // 4.1: hidden apps lock again as soon as AtlasMedia Player leaves the screen (including after opening one of them)
         MyApps.lockAll()
         web.evaluateJavascript("window.appsRelock && window.appsRelock()", null)

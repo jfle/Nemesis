@@ -133,6 +133,31 @@ class FeaturesTest {
         assertTrue(seen.first().url.endsWith("/api/events"))
         assertNotNull(f)
     }
+
+    @Test fun restartReplacesASilentConnectionAndRefetches() {
+        val clock = FakeClock()
+        val store = MemStore().apply { save(StoredSession(key, "A", "R", clock.now, 900_000, null)) }
+        val client = NemesisClient(FakeHttp { ok("{}") }, store, clock, "http://h:8787").also { it.key = key }
+        val opened = java.util.concurrent.atomic.AtomicInteger()
+        val refetches = java.util.concurrent.Semaphore(0)
+        val stream = object : StreamTransport {
+            override fun stream(request: HttpRequest, onLine: (String) -> Boolean): Int {
+                opened.incrementAndGet()
+                onLine("event: ready")
+                Thread.sleep(10_000) // standby: nothing arrives and nothing fails
+                return 200
+            }
+        }
+        val feed = ChangeFeed(client, stream, { refetches.release() }, debounceMs = 50)
+        feed.start()
+        assertTrue(refetches.tryAcquire(3, TimeUnit.SECONDS))
+        feed.start() // what returning to the app did when the old connection was still registered
+        assertFalse(refetches.tryAcquire(300, TimeUnit.MILLISECONDS))
+        feed.restart()
+        assertTrue(refetches.tryAcquire(3, TimeUnit.SECONDS))
+        assertEquals(2, opened.get())
+        feed.stop()
+    }
 }
 
 /** Optional TMDB enrichment through the server's metadata. */

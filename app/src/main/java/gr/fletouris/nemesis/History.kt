@@ -94,7 +94,8 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
                         items = next
                         preview = emptyMap()
                         refreshFailed = false
-                        fetchedAt = System.currentTimeMillis()
+                        // Offline, the account answers with its saved copy. That is not a sync: try again soon.
+                        if (!runCatching { Core.nemesis.offline() }.getOrDefault(false)) fetchedAt = System.currentTimeMillis()
                         if (changed) {
                             revision++
                             U.writeAtomic(file, JSONArray(items.values).toString())
@@ -172,7 +173,8 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
     fun movieStatus(id: String, item: JSONObject? = all()[id]): JSONObject? {
         val st = item?.optJSONObject("state")
         val local = progress().get(id)?.takeUnless {
-            shortLocal(it.optDouble("pos", 0.0), it.optDouble("dur", 0.0), it.optBoolean("finished"))
+            shortLocal(it.optDouble("pos", 0.0), it.optDouble("dur", 0.0), it.optBoolean("finished")) ||
+                (!it.optBoolean("finished") && watchedLaterElsewhere(st, lastWatched(item), it.optLong("updatedAt")))
         }
         val watched = (st != null && (st.optInt("flaggedWatched") == 1 || st.optInt("timesWatched") > 0)) || local?.optBoolean("finished") == true
         if (watched) return JSONObject().put("status", "watched")
@@ -272,7 +274,7 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
     /** Refreshes the cached library in the background so the next resume sees positions saved on other devices. */
     fun refreshSoon() {
         if (account.accountId == null || !cfg.progressSync) return
-        if (System.currentTimeMillis() - fetchedAt < 60_000) return
+        if (System.currentTimeMillis() - fetchedAt < 10_000) return
         schedule(force = true)
     }
 
@@ -429,6 +431,10 @@ class History(private val cfg: Config, private val account: LibraryAccount, priv
     }
 
     companion object {
+        /** The account has a newer resume point than this device (same one-minute margin as [Resume]). */
+        fun watchedLaterElsewhere(st: JSONObject?, accountAt: Long, localAt: Long): Boolean =
+            st != null && st.optLong("duration") > 0 && st.optLong("timeOffset") > 0 && accountAt > localAt + 60_000
+
         /** Anything played for less than three minutes is treated as a test, not as something watched. */
         const val SHORT_PLAY_MS = 180_000L
         const val SHORT_PLAY_SECONDS = 180.0

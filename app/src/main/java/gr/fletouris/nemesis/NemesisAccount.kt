@@ -414,10 +414,17 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
      */
     fun startLive(onChange: () -> Unit) {
         changeListener = onChange
-        if (signedIn) Thread { runCatching { connect() }; if (signedIn) feed.start() }.apply { name = "nemesis-live" }.start()
+        liveWanted = true
+        if (signedIn) Thread {
+            runCatching { connect() }
+            synchronized(liveLock) { if (signedIn && liveWanted) feed.restart() }
+        }.apply { name = "nemesis-live" }.start()
     }
 
-    fun stopLive() = feed.stop()
+    private val liveLock = Any()
+    @Volatile private var liveWanted = false
+
+    fun stopLive() { liveWanted = false; synchronized(liveLock) { if (!liveWanted) feed.stop() } }
 
     private fun onRemoteChange() {
         changeSeq++

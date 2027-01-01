@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.24.1
+
+- **What you watched on another device shows up sooner.** After standby the player could keep showing an older episode or position. It now reconnects to AtlasMedia Server when you return to the app and when the network comes back, and checks for changes every minute while it is on screen.
+- **An unreachable server no longer counts as a successful sync.** The player used to wait up to five minutes before trying again.
+- **Movies show the newest position.** A newer position from another device replaces the one saved on this device.
+
 ## 6.24.0
 
 - **Let the AI choose, in Search 2.0.** A new panel at the top of the page picks titles you have not watched, based on what you watch and like, and says why. Choose "Choose for me" or a mood such as something light, something tense or a movie for tonight. It needs AtlasMedia Server 1.26.0 with an AI provider.

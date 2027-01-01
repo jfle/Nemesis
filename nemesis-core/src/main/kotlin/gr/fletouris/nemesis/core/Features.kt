@@ -111,7 +111,8 @@ interface StreamTransport {
  * after every (re)connect, so views refetch what changed while offline. Reconnects with back-off until [stop].
  */
 class ChangeFeed(private val client: NemesisClient, private val stream: StreamTransport, private val onChange: () -> Unit,
-                 private val log: (String) -> Unit = {}, private val debounceMs: Long = 2_000) {
+                 private val log: (String) -> Unit = {}, private val debounceMs: Long = 2_000,
+                 private val maxBackoffMs: Long = 10_000) {
     @Volatile private var running = false
     @Volatile private var generation = 0
     @Volatile private var thread: Thread? = null
@@ -129,6 +130,9 @@ class ChangeFeed(private val client: NemesisClient, private val stream: StreamTr
         thread?.interrupt(); thread = null
         runCatching { stream.cancel() }
     }
+
+    /** Opens a new connection: after standby the old one can look alive for a minute while it delivers nothing. */
+    @Synchronized fun restart() { stop(); start() }
 
     val isRunning: Boolean get() = running
 
@@ -155,11 +159,12 @@ class ChangeFeed(private val client: NemesisClient, private val stream: StreamTr
             catch (e: Exception) { if (live(gen)) log("change feed reconnecting (${e.javaClass.simpleName})") }
             if (!live(gen)) return
             try { Thread.sleep(backoff) } catch (_: InterruptedException) { return }
-            backoff = (backoff * 2).coerceAtMost(60_000)
+            backoff = (backoff * 2).coerceAtMost(maxBackoffMs)
         }
     }
 
     private fun schedule(gen: Int) {
+        if (!live(gen)) return // a closing connection must not cancel the new one's refetch
         val at = System.nanoTime()
         pendingAt = at
         Thread {

@@ -52,6 +52,14 @@ class HistoryTest {
         assertEquals(false, History.isShortPlayState(state("timeOffset" to 2_280_000L, "duration" to 2_400_000L)))
     }
 
+    @Test fun newerPositionFromAnotherDeviceWins() {
+        val st = state("timeOffset" to 2_400_000L, "duration" to 5_400_000L)
+        assertEquals(true, History.watchedLaterElsewhere(st, 10_000_000L, 5_000_000L))
+        assertEquals(false, History.watchedLaterElsewhere(st, 5_030_000L, 5_000_000L)) // this device's own report
+        assertEquals(false, History.watchedLaterElsewhere(st, 1_000_000L, 5_000_000L))
+        assertEquals(false, History.watchedLaterElsewhere(state("timeOffset" to 0L), 10_000_000L, 5_000_000L))
+    }
+
     @Test fun neverPlayedIsNotATestStream() {
         assertEquals(false, History.isShortPlayState(null))
         assertEquals(false, History.isShortPlayState(state()))
