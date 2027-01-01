@@ -5,6 +5,7 @@ Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/release
 ## 6.24.0
 
 - **Let the AI choose, in Search 2.0.** A new panel at the top of the page picks titles you have not watched, based on what you watch and like, and says why. Choose "Choose for me" or a mood such as something light, something tense or a movie for tonight. It needs AtlasMedia Server 1.26.0 with an AI provider.
+- **Your taste, in Search 2.0.** The page shows the styles you watch most and your favourite actors in each. Choose an actor to see titles you have not watched, rated 7 or higher. When there are few, it also shows titles rated 6 or higher, then other styles. It needs AtlasMedia Server 1.26.0.
 
 ## 6.23.0
 

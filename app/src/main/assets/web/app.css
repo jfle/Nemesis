@@ -2048,6 +2048,13 @@ html[data-theme="light"] .mleft .pill { color: #f7f8ff; border-color: rgba(255, 
 .x-ai h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; font-size: 20px; }
 .x-ai h2 svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
 .x-ai p { margin: 0 0 10px; }
+.x-taste h3 { margin: 12px 0 8px; font-size: 16px; }
+.x-actors { display: flex; gap: 12px; padding: 4px 4px 10px; overflow-x: auto; }
+.x-actor { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 112px; padding: 8px 4px; border-radius: 14px; color: var(--text); text-align: center; }
+.x-actor img, .x-actor i { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; background: color-mix(in srgb, var(--accent) 30%, transparent); font: 700 28px/76px inherit; }
+.x-actor span { font-size: 13px; font-weight: 650; line-height: 1.2; }
+.x-actor small { color: var(--muted); font-size: 11px; }
+.x-actor:focus-visible { outline: 3px solid var(--focus, var(--accent)); }
 .x-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .x-hero .x-reason { font-weight: 650; }
 #sheet .opt.x-sub { padding-left: 44px; }

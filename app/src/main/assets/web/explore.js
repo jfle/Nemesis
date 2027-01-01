@@ -11,6 +11,7 @@ Object.assign(I18N.en, {
   X_SEEN: 'Already watched', X_SEEN_DESC: 'Leaves your watch history as it is', X_UNDO: 'Clear my answer', X_NOTED: 'Suggestions updated.', X_OPEN: 'Open', X_RATE: 'Rate suggestion: {{x}}', X_RESULTS: 'Results',
   X_NEW: 'No history in this profile yet, so these are popular titles.', X_FROM: 'From {{x}}', X_BEFORE: 'Before {{x}}', X_WITHOUT_X: 'Without {{x}}', X_MIC: 'Voice search',
   X_AI: 'Let the AI choose', X_AI_TEXT: 'It picks from titles you have not watched, based on what you watch and like.', X_AI_FOR: 'AI picks: {{x}}', X_AI_WAIT: 'The AI is choosing for you…', X_AI_OFF: 'The AI did not answer. These come from your history.',
+  X_TASTE: '{{x}}, this is what you like', X_TASTE_ME: 'This is what you like', X_TASTE_TEXT: 'From what you have watched. Choose a style, then an actor, to see well-rated titles you have not watched.', X_TASTE_ACTORS: 'Your favourite actors: {{x}}', X_TASTE_NONE: 'No actor appears in two or more of your titles here yet.', X_TASTE_COUNT: 'In {{n}} you watched', X_TASTE_ANY: 'Any of these actors', X_TASTE_STYLE: 'All titles: {{x}}', X_ANY_OF: 'any of them',
   X_AI_ME: 'Choose for me', X_AI_LIGHT: 'Something light and funny', X_AI_TENSE: 'Something tense with twists', X_AI_TONIGHT: 'A movie for tonight', X_AI_BINGE: 'A series to get hooked on', X_AI_NEW: 'Surprise me with something different',
 });
 Object.assign(I18N.el, {
@@ -23,7 +24,8 @@ Object.assign(I18N.el, {
   X_UP: 'Μετακίνηση πάνω', X_HIDE: 'Απόκρυψη', X_SHOW: 'Εμφάνιση', X_DELETE: 'Διαγραφή', X_OPINION: 'Τι γνώμη έχετε για: {{x}};', X_LIKE: 'Μου αρέσει', X_LIKE_DESC: 'Περισσότερα παρόμοια', X_DISLIKE: 'Δεν με ενδιαφέρει', X_DISLIKE_DESC: 'Δεν θα προταθεί ξανά',
   X_SEEN: 'Το έχω δει', X_SEEN_DESC: 'Δεν αλλάζει το ιστορικό προβολών', X_UNDO: 'Αναίρεση απάντησης', X_NOTED: 'Οι προτάσεις ενημερώθηκαν.', X_OPEN: 'Άνοιγμα', X_RATE: 'Γνώμη για την πρόταση: {{x}}', X_RESULTS: 'Αποτελέσματα',
   X_NEW: 'Το προφίλ δεν έχει ακόμη ιστορικό, γι’ αυτό βλέπετε δημοφιλείς τίτλους.', X_FROM: 'Από {{x}}', X_BEFORE: 'Πριν το {{x}}', X_WITHOUT_X: 'Χωρίς: {{x}}', X_MIC: 'Φωνητική αναζήτηση',
-  X_AI: 'Να διαλέξει το AI', X_AI_TEXT: 'Επιλέγει τίτλους που δεν έχετε δει, με βάση όσα βλέπετε και σας αρέσουν.', X_AI_FOR: 'Επιλογές του AI: {{x}}', X_AI_WAIT: 'Το AI διαλέγει για εσάς…', X_AI_OFF: 'Το AI δεν απάντησε. Οι προτάσεις βασίζονται στο ιστορικό σας.',
+  X_AI: 'Να διαλέξει το AI', X_AI_TEXT: 'Επιλέγει τίτλους που δεν έχεις δει, με βάση όσα βλέπεις και σου αρέσουν.', X_AI_FOR: 'Επιλογές του AI: {{x}}', X_AI_WAIT: 'Το AI διαλέγει για σένα…', X_AI_OFF: 'Το AI δεν απάντησε. Οι προτάσεις βασίζονται στο ιστορικό σου.',
+  X_TASTE: '{{x}}, αυτά σου αρέσουν', X_TASTE_ME: 'Αυτά σου αρέσουν', X_TASTE_TEXT: 'Με βάση όσα έχεις δει. Διάλεξε είδος και μετά ηθοποιό, για να βρεις τίτλους με υψηλή βαθμολογία που δεν έχεις δει.', X_TASTE_ACTORS: 'Οι αγαπημένοι σου ηθοποιοί: {{x}}', X_TASTE_NONE: 'Κανένας ηθοποιός δεν εμφανίζεται ακόμη σε δύο ή περισσότερους τίτλους σου εδώ.', X_TASTE_COUNT: 'Σε {{n}} που έχεις δει', X_TASTE_ANY: 'Οποιοσδήποτε από αυτούς', X_TASTE_STYLE: 'Όλοι οι τίτλοι: {{x}}', X_ANY_OF: 'οποιοσδήποτε',
   X_AI_ME: 'Διάλεξε για μένα', X_AI_LIGHT: 'Κάτι ελαφρύ και αστείο', X_AI_TENSE: 'Κάτι με ένταση και ανατροπές', X_AI_TONIGHT: 'Μια ταινία για απόψε', X_AI_BINGE: 'Μια σειρά για να κολλήσω', X_AI_NEW: 'Κάτι διαφορετικό από όσα βλέπω',
 });
 const X_GENRES = {
@@ -35,9 +37,9 @@ const xGenre = (id) => X_GENRES[id]?.[UI_LANG === 'el' ? 1 : 0] || id;
 
 /** Runs the Search 2.0 page. State lives here, so returning from a title shows the same results. */
 const explore = (() => {
-  const blank = () => ({ type: 'all', text: '', people: [], genres: [], without: [], providers: [], theme: '', words: [], include: [], exclude: [], from: null, to: null, minRating: 0, unseen: true, sort: 'match' });
+  const blank = () => ({ type: 'all', text: '', people: [], anyPerson: false, genres: [], without: [], providers: [], theme: '', words: [], include: [], exclude: [], from: null, to: null, minRating: 0, unseen: true, sort: 'match' });
   let f = blank(), options = null, custom = [], category = ''; // category: name shown for a category made on this player
-  let home = null, homeAt = 0, homeType = '', results = null, next = null, request = 0, typed = '', account = '', asked = ''; // asked: phrase the shown results answer
+  let home = null, homeAt = 0, homeType = '', results = null, next = null, request = 0, typed = '', account = '', asked = '', style = ''; // style: open entry of the taste panel. asked: phrase the shown results answer
   const SPARK = '<svg viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>';
 
   const box = () => $('#x-body');
@@ -79,9 +81,39 @@ const explore = (() => {
       <div class="chips">${chip('theme', t('X_CATEGORY'), categoryName())}${chip('genres', t('X_GENRE'), names(f.genres))}${chip('without', t('X_WITHOUT'), names(f.without))}${options.providers.length ? chip('providers', t('X_PROVIDER'), f.providers.map((p) => options.providers.find((x) => x.id === p)?.label || p).join(', ')) : ''}
       ${chip('years', t('X_YEAR'), yearValue() && yearName())}${chip('minRating', t('X_RATING'), f.minRating ? `${f.minRating}+` : '')}${chip('sort', t('X_SORT'), f.sort !== 'match' ? sorts().find(([v]) => v === f.sort)[1] : '')}
       <button class="chip${f.unseen ? ' on' : ''}" data-unseen aria-pressed="${f.unseen}">${t('X_UNSEEN')}</button></div></div>
-      ${filtered() || asked ? `<div class="chips x-active">${f.text ? `<button class="chip on" data-drop="text">${esc(f.text)} ${ICON.x}</button>` : ''}${f.people.map((p) => `<button class="chip on" data-drop="${p.id}">${esc(p.name)} ${ICON.x}</button>`).join('')}
+      ${filtered() || asked ? `<div class="chips x-active">${f.text ? `<button class="chip on" data-drop="text">${esc(f.text)} ${ICON.x}</button>` : ''}${f.people.map((p) => `<button class="chip on" data-drop="${p.id}">${esc(p.name)} ${ICON.x}</button>`).join('')}${f.anyPerson && f.people.length > 1 ? `<span class="muted">${t('X_ANY_OF')}</span>` : ''}
         ${filtered() ? `<button class="chip" data-save>${t('X_SAVE')}</button>` : ''}<button class="chip" data-clear>${t('X_CLEAR')}</button></div>` : ''}`;
     if (focus) navigation.focus($(focus, el) || $('button', el));
+  }
+
+  // ---------------------------------------------------------------- taste
+  const styleKey = (s) => `${s.kind}:${s.id}`;
+  const styleName = (s) => (s.kind === 'genre' ? xGenre(s.id) : themeName(options.themes.find((x) => x.id === s.id) || { el: s.id, label: s.id }));
+  const openStyle = () => home?.taste?.styles?.find((s) => styleKey(s) === style) || home?.taste?.styles?.[0];
+  function tasteHtml() {
+    const s = openStyle(), name = home.taste?.name;
+    if (!s) return '';
+    return `<h2>${ICON.ok}${esc(name ? t('X_TASTE', { x: name }) : t('X_TASTE_ME'))}</h2><p class="muted">${t('X_TASTE_TEXT')}</p>
+      <div class="chips">${home.taste.styles.map((x) => `<button class="chip${x === s ? ' on' : ''}" data-style="${esc(styleKey(x))}" aria-pressed="${x === s}">${esc(styleName(x))}<b>${x.titles}</b></button>`).join('')}</div>
+      <h3>${esc(t('X_TASTE_ACTORS', { x: styleName(s) }))}</h3>${s.people.length ? `<div class="scroller x-actors">${s.people.map((p) => `<button class="x-actor" data-actor="${p.id}" title="${esc(p.titles.join(', '))}">${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy" onerror="this.remove()">` : `<i>${esc(p.name.slice(0, 1))}</i>`}<span>${esc(p.name)}</span><small>${t('X_TASTE_COUNT', { n: p.titles.length })}</small></button>`).join('')}</div>` : `<p class="muted">${t('X_TASTE_NONE')}</p>`}
+      <div class="chips">${s.people.length > 1 ? `<button class="chip" data-actor="any">${t('X_TASTE_ANY')}</button>` : ''}<button class="chip" data-actor="style">${esc(t('X_TASTE_STYLE', { x: styleName(s) }))}</button></div>`;
+  }
+  /** Well-rated unwatched titles of the open style. An actor with few of them gets a lower rating, then any style. */
+  async function fromTaste(who) {
+    const s = openStyle(), people = who === 'style' ? [] : who === 'any' ? s.people.slice(0, 4) : s.people.filter((p) => p.id === +who);
+    const wanted = (minRating, styled) => {
+      f = { ...blank(), type: f.type, people: people.map(({ id, name }) => ({ id, name })), anyPerson: who === 'any', minRating }; category = '';
+      if (styled) { if (s.kind === 'theme') setTheme(s.id); else f.genres = [s.id]; }
+    };
+    for (const [rating, styled] of people.length ? [[7, true], [6, true], [6, false]] : [[7, true]]) {
+      wanted(rating, styled); drawFilters();
+      const mine = request + 1;
+      results = null;
+      await run();
+      if (mine !== request) return; // the viewer asked for something else meanwhile
+      if (!results || results.length >= 4) break;
+    }
+    navigation.focus($('.x-tile a', box()) || $('[data-clear]') || $('#x-q'));
   }
 
   function drawHome() {
@@ -91,7 +123,8 @@ const explore = (() => {
     setAmbient(h?.background || null);
     const moods = ['ME', 'LIGHT', 'TENSE', 'TONIGHT', 'BINGE', 'NEW'].filter((m) => !(m === 'TONIGHT' && f.type === 'series') && !(m === 'BINGE' && f.type === 'movie'));
     const panel = options.ai ? `<section class="x-ai"><h2>${SPARK}${t('X_AI')}</h2><p class="muted">${t('X_AI_TEXT')}</p><div class="chips">${moods.map((m) => `<button class="chip${m === 'ME' ? ' on' : ''}" data-mood="${m}">${t(`X_AI_${m}`)}</button>`).join('')}</div></section>` : '';
-    el.innerHTML = `${panel}${home.history === 'none' ? `<p class="muted">${t('X_NEW')}</p>` : ''}${h ? `<article class="home-feature x-hero" data-x="${h.mediaType}:${h.tmdbId}">${h.background ? `<img src="${esc(h.background)}" alt="" onerror="this.remove()">` : ''}
+    const liked = tasteHtml();
+    el.innerHTML = `${liked ? `<section class="x-ai x-taste">${liked}</section>` : ''}${panel}${home.history === 'none' ? `<p class="muted">${t('X_NEW')}</p>` : ''}${h ? `<article class="home-feature x-hero" data-x="${h.mediaType}:${h.tmdbId}">${h.background ? `<img src="${esc(h.background)}" alt="" onerror="this.remove()">` : ''}
       <div class="feature-copy"><span class="feature-meta">${esc([t('X_PICK'), h.year, h.providers?.join(', ')].filter(Boolean).join(' · '))}</span><h2>${esc(h.title)}</h2><p>${esc(h.overview || '')}</p><p class="x-reason">${esc(why(h))}</p>
       <div class="x-actions"><a class="btn white" href="#/title/${h.mediaType}/${esc(h.imdbId)}" data-card="${registerCard(`x-hero:${h.imdbId}`, model(h))}">${t('X_OPEN')}${ICON.chev}</a><button class="btn grey" data-rate="${h.mediaType}:${h.tmdbId}">${SPARK}${t('X_LIKE')} / ${t('X_DISLIKE')}</button></div></div></article>` : ''}
       <div id="x-shelves">${options.shelves.filter((s) => !s.hidden).map((s) => `<div data-shelf="${esc(s.id)}"></div>`).join('')}</div>${home.rows.map((r) => row(rowTitle(r), r.items)).join('')}`;
@@ -270,7 +303,7 @@ const explore = (() => {
       if (kind === 'theme') setTheme(id);
       else if (kind === 'genre') { f.genres = [...new Set([...f.genres, id])].slice(-4); f.without = f.without.filter((g) => g !== id); }
       else if (kind === 'provider') f.providers = [...new Set([...f.providers, id])];
-      else if (kind === 'person') f.people = [...f.people.filter((p) => p.id !== +id), { id: +id, name: value }].slice(-4);
+      else if (kind === 'person') f.anyPerson = false, f.people = [...f.people.filter((p) => p.id !== +id), { id: +id, name: value }].slice(-4);
       else f = { ...blank(), type: f.type, text: value || q }, category = '';
       if (kind !== 'title') f.text = '';
       typed = $('#x-q').value = '';
@@ -283,7 +316,9 @@ const explore = (() => {
     const b = event.target.closest('button');
     if (!b) return;
     const d = b.dataset;
-    if (d.mood) run(t(`X_AI_${d.mood}`), true);
+    if (d.style) { style = d.style; $('.x-taste', box()).innerHTML = tasteHtml(); navigation.focus(box().querySelector(`[data-style="${CSS.escape(d.style)}"]`)); }
+    else if (d.actor) fromTaste(d.actor);
+    else if (d.mood) run(t(`X_AI_${d.mood}`), true);
     else if (d.rate) rate(d.rate);
     else if (b.id === 'x-more') more(b);
     else if (d.type) { f.type = d.type; change(`[data-type="${d.type}"]`); }
