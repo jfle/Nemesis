@@ -753,6 +753,13 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         // by whether a subtitle in your language was made for that release.
         val catalog = arrayOfNulls<List<JSONObject>>(1)
         val catThread = Thread { catalog[0] = runCatching { Core.subs.catalog(type, sid) }.getOrNull() }.also { it.start() }
+        // What the title is (years, country, genres), to leave out streams of another title with the same name.
+        val known = arrayOfNulls<StreamIdentity>(1)
+        val identityThread = Thread {
+            if (sid.startsWith("tt")) known[0] = runCatching {
+                StreamIdentity.from(type, sid, client.metadata.cinemetaMeta(type, sid.substringBefore(':')))
+            }.getOrNull()
+        }.also { it.start() }
         val results = manifests.map { m ->
             val th = arrayOfNulls<Any>(1)
             val t = Thread {
@@ -780,6 +787,9 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             t.start(); t to th
         }.let { pairs -> awaitAddons(pairs, fast && online) }
         catThread.join(if (fast && online) 1_500L else 15_000L)
+        identityThread.join(if (fast && online) 1_500L else 8_000L)
+        val identity = known[0]
+        var otherTitles = 0
         val wanted = setOf(cfg.subtitleLanguage)
         fun subList(pred: (String) -> Boolean) = (catalog[0] ?: emptyList()).filter { pred(U.normLang(it.optString("lang"))) }.map {
             Triple(Release.parseSubtitle(it.optString("movieReleaseName"), it.optString("subtitleFileName"), it.optString("releaseGroup")),
@@ -799,7 +809,12 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
             val (m, name, list) = t3
             // Aggregator addons return their results best-first and can send over a thousand; ranking them all
             // took ~20 s on the TV boxes. Only the add-on's top results are ranked here, and the best 20 are kept.
-            for (s in list.take(STREAMS_RANKED_PER_SOURCE)) {
+            val sameTitle = list.asSequence().filter { s ->
+                val other = identity?.mismatch(s.optJSONObject("behaviorHints")?.str("filename"), U.labelOf(s))
+                if (other != null) otherTitles++
+                other == null
+            }
+            for (s in sameTitle.take(STREAMS_RANKED_PER_SOURCE)) {
                 val hints = s.optJSONObject("behaviorHints")
                 val headers = hints?.optJSONObject("proxyHeaders")?.optJSONObject("request")
                 val aio = AioStreamData.of(s)
@@ -822,7 +837,11 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                 // AIOStreams' own parse of the file wins where it has one: its display format may hide the release name.
                 val stremRel = if (aio == null) parsedRel else parsedRel.copy(source = aio.source ?: parsedRel.source,
                     group = aio.group ?: parsedRel.group, resolution = aio.resolution ?: parsedRel.resolution)
-                val ranked = StreamRank.score(StreamRank.Input(label, filename, tok, res, size, i,
+                val labelText = "$label ${filename.orEmpty()}"
+                val inflated = identity?.upscaled(res, labelText) == true
+                // An HD copy of a show recorded in SD has no more detail than the SD one: rank it as SD, after the originals.
+                val rankRes = if (inflated && identity?.recordedInSd == true) "480p" else res
+                val ranked = StreamRank.score(StreamRank.Input(label, filename, tok, rankRes, size, i,
                     wantedSubMatch = if (wantedSubs.isEmpty()) null else StreamRank.bestMatch(stremRel, wantedSubs),
                     englishSubMatch = if (englishSubs.isEmpty()) null else StreamRank.bestMatch(stremRel, englishSubs),
                     isMovie = type == "movie", budget = budget), caps,
@@ -847,10 +866,10 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
                     .put("audioConfirmed", reportedAudio.isNotEmpty())
                     .put("audioAllowed", reportedAudio.isEmpty() || audioRank > 0)
                     .put("sourceType", StreamRank.sourceScore(ranked.release).second ?: JSONObject.NULL)
-                    .put("why", JSONArray(ranked.why + extraWhy))
+                    .put("why", JSONArray(ranked.why + extraWhy + if (inflated) listOf("upscaled, not original quality") else emptyList()))
                     .put("ruleBlocked", blocked ?: JSONObject.NULL)
                     .put("subFit", ranked.why.firstOrNull { it.contains("subtitle") } ?: JSONObject.NULL)
-                    .put("score", ranked.score + extra + if (cached) 20 else 0).also { i++ }
+                    .put("score", ranked.score + extra + (if (cached) 20 else 0) - (if (inflated) StreamIdentity.UPSCALED_PENALTY else 0.0)).also { i++ }
             }
         }
         val preferred = if (online) OnlinePlayback.preferredSource(type, sid) else null
@@ -868,6 +887,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         val relaxed = passing.isEmpty() && options.isNotEmpty()
         val pool = if (!relaxed) passing else if (rules.whenNoneMatch == "relax") options else emptyList()
         if (relaxed && pool.isEmpty()) errors.put("No stream matches your stream rules (${options.size} found). Change them in Settings › Stream rules.")
+        if (options.isEmpty() && otherTitles > 0) errors.put("The $otherTitles streams found belong to another title with a similar name.")
         if (options.isEmpty() && excludedCount > 0) errors.put("All $excludedCount streams found were left out by your stream rules (" +
             excludedReasons.entries.take(3).joinToString(", ") { "${it.value} ${it.key}" } + "). Change them in Settings › Stream rules.")
         val ranked = pool.sortedWith(compareByDescending<JSONObject> { it.optBoolean("autoSafe") }
@@ -884,7 +904,7 @@ class Browse(private val cfg: Config, private val client: AddonClient, private v
         }
         val kept = limited.take(rules.maxResults).let { top -> if (top.none { it.optBoolean("recommended") }) top + limited.filter { it.optBoolean("recommended") } else top }
         return JSONObject().put("streams", JSONArray(kept)).put("errors", errors)
-            .put("rules", JSONObject().put("filtered", options.size - passing.size + excludedCount).put("excluded", excludedCount).put("relaxed", relaxed && pool.isNotEmpty()))
+            .put("rules", JSONObject().put("filtered", options.size - passing.size + excludedCount).put("excluded", excludedCount).put("otherTitles", otherTitles).put("relaxed", relaxed && pool.isNotEmpty()))
             .put("audioPolicy", allowed.joinToString(" or ") { AudioLanguages.display(it) })
     }
 

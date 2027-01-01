@@ -394,6 +394,7 @@ class PlayerActivity : AppCompatActivity() {
         this.local = local
         onlineSubtitles = online?.let { OnlineSubtitlePicker(this, it) } ?: local?.let { OnlineSubtitlePicker(this, id, it) }
         onlineSubtitles?.playbackPosition = { player?.currentPosition ?: 0L }
+        onlineSubtitles?.videoSize = { player?.videoSize?.let { it.width to it.height } ?: (0 to 0) }
         addonSubtitle = null
         addonSubtitleLabel = null
         addonSubtitleLanguage = null

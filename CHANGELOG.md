@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.25.0
+
+- **Streams of another title are left out.** The player compares the year, and for series also the country in the file name, with the title you chose. Top Gear no longer offers Top Gear US, and a new film no longer offers an older one with a similar name.
+- **HD labels are checked against the age of a show.** Sport, talk, reality and documentary series recorded before 2006 are ranked as SD whatever the label says, and streams marked as upscaled move down.
+- **Up to 1080p, the subtitles inside the video are translated first.** Ready subtitles in your language still come first. In 4K, subtitles found online are translated first, as before.
+
 ## 6.24.2
 
 - **The server now tells the player when to sync.** The check every minute is gone. AtlasMedia Server already reports each change over an open connection, and the player syncs when it does, when you return to the app and when it reconnects. If the server stays silent for 70 seconds, the player reconnects.

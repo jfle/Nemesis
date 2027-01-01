@@ -15,6 +15,17 @@ internal suspend fun playbackTranslationEnabled(check: () -> Boolean): Boolean =
 internal fun builtInTranslationDue(translate: Boolean, track: Subtitles.OnlineTrack, target: String) =
     translate && track.lang != target
 
+/**
+ * Up to 1080p the video is small enough to read its subtitles from the network a second time, so translating the
+ * built-in subtitles (always in time with the picture) comes before translating subtitles found online. Above that,
+ * or when the size is unknown, online subtitles are translated first. The real picture size wins over the label.
+ */
+internal fun builtInTranslationFirst(width: Int, height: Int, label: String): Boolean {
+    if (width > 0 && height > 0) return width <= 1920 && height <= 1088
+    val tokens = U.qualityTokens(label)
+    return "2160p" !in tokens && "1440p" !in tokens && listOf("1080p", "720p", "480p").any { it in tokens }
+}
+
 internal fun embeddedSources(languages: List<String>, target: String, preferred: List<String>): List<String> =
     languages.map(AudioLanguages::code).distinct().filter { it != target }
         .sortedBy { lang ->
@@ -56,6 +67,8 @@ internal class OnlineSubtitlePicker(
     private var lastTranslation: Subtitles.OnlineTrack? = null
     // Built-in players supply their live position. External players receive a complete file.
     var playbackPosition: (() -> Long)? = null
+    /** Width and height of the playing picture, zero while unknown. */
+    var videoSize: (() -> Pair<Int, Int>)? = null
 
     fun cancelAutomatic() { automatic?.cancel(); automatic = null }
 
@@ -84,8 +97,8 @@ internal class OnlineSubtitlePicker(
      * Find a playable match in the user's language order. Manual choices always take precedence.
      *
      * The player has already used a built-in track in the target language if there is one. Then: target-language
-     * subtitles found online, translations of online subtitles from any language, and only when none of those
-     * worked a translation of the video's own subtitles. Untranslated source languages are the last resort.
+     * subtitles found online, then translations: up to 1080p the video's own subtitles first and online ones after,
+     * above 1080p the other way round. Untranslated source languages are the last resort.
      */
     fun selectPreferred(duration: () -> Long, embeddedLanguage: String? = null, builtInLanguages: List<String> = emptyList(),
                         select: (File, Subtitles.OnlineTrack) -> Unit) {
@@ -118,8 +131,8 @@ internal class OnlineSubtitlePicker(
             var triedBuiltIn = false
             for ((track, verifiedOnly) in attempts) {
                 if (!isActive) return@launch
-                // Before settling for another language untranslated, try the video's own subtitles.
-                if (!triedBuiltIn && builtInTranslationDue(translate, track, target)) {
+                // Up to 1080p before translating online subtitles, and always before settling for another language untranslated.
+                if (!triedBuiltIn && (builtInTranslationDue(translate, track, target) || translate && track.ai && preferBuiltIn())) {
                     triedBuiltIn = true
                     if (tryBuiltInTranslation(builtInLanguages, target, select)) return@launch
                 }
@@ -170,6 +183,11 @@ internal class OnlineSubtitlePicker(
             }
             progress(Progress.NotFound)
         }
+    }
+
+    private fun preferBuiltIn(): Boolean {
+        val (width, height) = videoSize?.invoke() ?: (0 to 0)
+        return builtInTranslationFirst(width, height, "${stream.optString("label")} ${stream.optString("filename")}")
     }
 
     private fun sourceDescription(language: String, source: String): String =
