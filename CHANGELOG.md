@@ -2,6 +2,11 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.24.2
+
+- **The server now tells the player when to sync.** The check every minute is gone. AtlasMedia Server already reports each change over an open connection, and the player syncs when it does, when you return to the app and when it reconnects. If the server stays silent for 70 seconds, the player reconnects.
+- **A failed sync is repeated.** The player tries again after a few seconds until it has the newest state.
+
 ## 6.24.1
 
 - **What you watched on another device shows up sooner.** After standby the player could keep showing an older episode or position. It now reconnects to AtlasMedia Server when you return to the app and when the network comes back, and checks for changes every minute while it is on screen.

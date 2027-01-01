@@ -125,7 +125,7 @@ class FeaturesTest {
                 return 200
             }
         }
-        val feed = ChangeFeed(client, stream, { calls.countDown() }, debounceMs = 50)
+        val feed = ChangeFeed(client, stream, { calls.countDown(); true }, debounceMs = 50)
         feed.start()
         assertTrue(calls.await(3, TimeUnit.SECONDS))
         feed.stop()
@@ -148,7 +148,7 @@ class FeaturesTest {
                 return 200
             }
         }
-        val feed = ChangeFeed(client, stream, { refetches.release() }, debounceMs = 50)
+        val feed = ChangeFeed(client, stream, { refetches.release(); true }, debounceMs = 50)
         feed.start()
         assertTrue(refetches.tryAcquire(3, TimeUnit.SECONDS))
         feed.start() // what returning to the app did when the old connection was still registered
@@ -157,6 +157,25 @@ class FeaturesTest {
         assertTrue(refetches.tryAcquire(3, TimeUnit.SECONDS))
         assertEquals(2, opened.get())
         feed.stop()
+    }
+
+    @Test fun failedRefetchRepeatsUntilItWorksAndThenStaysQuiet() {
+        val clock = FakeClock()
+        val store = MemStore().apply { save(StoredSession(key, "A", "R", clock.now, 900_000, null)) }
+        val client = NemesisClient(FakeHttp { ok("{}") }, store, clock, "http://h:8787").also { it.key = key }
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val stream = object : StreamTransport {
+            override fun stream(request: HttpRequest, onLine: (String) -> Boolean): Int {
+                onLine("event: ready")
+                repeat(100) { Thread.sleep(50); onLine("event: heartbeat") }
+                return 200
+            }
+        }
+        val feed = ChangeFeed(client, stream, { calls.incrementAndGet() == 3 }, debounceMs = 20, retryMs = 50)
+        feed.start()
+        Thread.sleep(1_500)
+        feed.stop()
+        assertEquals(3, calls.get()) // two failures, one success, and heartbeats never trigger a refetch
     }
 }
 

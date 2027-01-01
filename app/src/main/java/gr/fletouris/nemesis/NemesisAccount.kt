@@ -137,7 +137,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
     private val features = NemesisFeatures(api, sync)
     private val feed = ChangeFeed(api, OkHttpStreamTransport(client.http, client.ua, ::pins), { onRemoteChange() },
         { android.util.Log.i("NemesisSync", it) })
-    @Volatile private var changeListener: (() -> Unit)? = null
+    @Volatile private var changeListener: (() -> Boolean)? = null
     /** Bumped on every change the server reports; the web UI compares it to refetch what it shows. */
     @Volatile var changeSeq = 0L; private set
 
@@ -412,7 +412,7 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
      * Follows the server's change feed while the player is on screen. [onChange] runs (debounced) after the server
      * reports a change and after every reconnect, on a background thread.
      */
-    fun startLive(onChange: () -> Unit) {
+    fun startLive(onChange: () -> Boolean) {
         changeListener = onChange
         liveWanted = true
         if (signedIn) Thread {
@@ -426,10 +426,11 @@ class NemesisAccount(private val context: Context, private val client: AddonClie
 
     fun stopLive() { liveWanted = false; synchronized(liveLock) { if (!liveWanted) feed.stop() } }
 
-    private fun onRemoteChange() {
+    /** False when the new state could not be fetched, so the feed asks again. */
+    private fun onRemoteChange(): Boolean {
         changeSeq++
         runCatching { sync.flush() }
-        changeListener?.invoke()
+        return changeListener?.invoke() ?: true
     }
 
     // ---------------------------------------------------------------- ratings, favorites, Watchlist, notifications

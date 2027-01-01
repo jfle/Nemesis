@@ -109,10 +109,12 @@ interface StreamTransport {
 /**
  * The server's change feed (`GET /api/events`). Calls [onChange] (debounced) after each `change` event and once
  * after every (re)connect, so views refetch what changed while offline. Reconnects with back-off until [stop].
+ * [onChange] returns false when the refetch failed; it is then repeated with back-off, as nothing else polls.
  */
-class ChangeFeed(private val client: NemesisClient, private val stream: StreamTransport, private val onChange: () -> Unit,
+class ChangeFeed(private val client: NemesisClient, private val stream: StreamTransport, private val onChange: () -> Boolean,
                  private val log: (String) -> Unit = {}, private val debounceMs: Long = 2_000,
-                 private val maxBackoffMs: Long = 10_000) {
+                 private val maxBackoffMs: Long = 10_000,
+                 private val retryMs: Long = 5_000) {
     @Volatile private var running = false
     @Volatile private var generation = 0
     @Volatile private var thread: Thread? = null
@@ -168,8 +170,16 @@ class ChangeFeed(private val client: NemesisClient, private val stream: StreamTr
         val at = System.nanoTime()
         pendingAt = at
         Thread {
-            try { Thread.sleep(debounceMs) } catch (_: InterruptedException) { return@Thread }
-            if (pendingAt == at && live(gen)) runCatching(onChange).onFailure { log("refetch failed: ${it.javaClass.simpleName}") }
+            var wait = debounceMs
+            var retry = retryMs
+            while (true) {
+                try { Thread.sleep(wait) } catch (_: InterruptedException) { return@Thread }
+                if (pendingAt != at || !live(gen)) return@Thread
+                val done = runCatching(onChange).onFailure { log("refetch failed: ${it.javaClass.simpleName}") }.getOrDefault(false)
+                if (done) return@Thread
+                wait = retry
+                retry = (retry * 2).coerceAtMost(60_000)
+            }
         }.apply { isDaemon = true }.start()
     }
 }
