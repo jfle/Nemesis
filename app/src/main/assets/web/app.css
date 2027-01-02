@@ -2049,20 +2049,11 @@ html[data-theme="light"] .mleft .pill { color: #f7f8ff; border-color: rgba(255, 
 #x-filters [hidden] { display: none; }
 .x-moods, .x-people, .x-styles { margin: 0 0 26px; }
 :is(.x-moods, .x-people, .x-styles) h2 { margin: 0 0 10px; font-size: 20px; }
-.x-moods .chip svg { width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; }
 .x-people { margin-top: 26px; }
 .x-people > p { margin: 0 0 8px; }
 .x-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-bottom: 8px; }
 .x-head h2 { margin: 0; }
-.x-hero { min-height: clamp(260px, 40vh, 460px); }
 .x-actors { display: flex; gap: 10px; padding: 6px 6px 12px; overflow-x: auto; }
-.x-actor { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 116px; padding: 10px 4px; border-radius: 14px; color: var(--text); text-align: center; }
-.x-actor .avatar { display: grid; place-items: center; background: var(--card); font-weight: 700; font-size: 20px; }
-.x-actor b { font-size: 13px; font-weight: 650; line-height: 1.2; }
-.x-actor small { color: var(--muted); font-size: 11px; }
-.x-actor.on .person-photo { border-radius: 50%; box-shadow: 0 0 0 3px var(--accent); }
-.x-actor.on small { color: var(--accent); font-weight: 650; }
-.x-actor:focus-visible { outline: 3px solid var(--focus, var(--accent)); }
 #person-keep:not(:empty) { margin-bottom: 14px; }
 #person-keep .btn { display: inline-flex; width: auto; }
 .x-actions { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -2070,3 +2061,57 @@ html[data-theme="light"] .mleft .pill { color: #f7f8ff; border-color: rgba(255, 
 #sheet .opt.x-sub { padding-left: 44px; }
 .x-manage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 20px; }
 .x-manage > span { flex: 1; min-width: 120px; }
+/* Spotlight: large artwork, with the strip that changes it */
+.x-hero { min-height: clamp(330px, 66vh, 640px); margin-bottom: 26px; }
+.x-hero.home-feature::before, html[data-theme="light"] .x-hero.home-feature::before { background: linear-gradient(90deg, rgba(6,6,16,.93), rgba(6,6,16,.74) 42%, rgba(6,6,16,.12) 78%, transparent), linear-gradient(0deg, rgba(6,6,16,.82), transparent 52%); }
+.x-stage { display: flex; flex-direction: column; justify-content: flex-end; width: 100%; min-width: 0; }
+.x-hero .feature-copy { padding-bottom: 14px; }
+.x-hero .feature-copy h2 { font-size: clamp(1.9rem, 4.4vw, 4rem); }
+.x-hero > img.x-in { animation: x-in .45s ease-out; transform: scale(1.02); }
+@keyframes x-in { from { opacity: 0; } }
+.x-hero .x-spots { margin: 0; padding: 8px clamp(24px, 4vw, 56px) 24px; gap: 12px; }
+.x-spot { position: relative; flex: none; width: clamp(118px, 13vw, 190px); aspect-ratio: 16/9; overflow: hidden; border-radius: 12px; background: #1b1830; color: #fff; opacity: .72; transition: opacity .2s, transform .2s; }
+.x-spot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.x-spot span { position: absolute; inset: auto 0 0; padding: 18px 8px 6px; overflow: hidden; background: linear-gradient(transparent, rgba(5,5,14,.92)); font-size: 11px; font-weight: 650; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.x-spot[aria-current="true"] { opacity: 1; box-shadow: 0 0 0 2px var(--accent); }
+.x-spot:focus-visible { opacity: 1; outline: 3px solid var(--focus); outline-offset: 3px; transform: scale(1.05); }
+/* Moods: colour always, artwork when a suggestion fits */
+.x-moodgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.x-mood { --m: #7b68ff; position: relative; isolation: isolate; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; min-height: clamp(112px, 15vw, 190px); padding: 14px; overflow: hidden; border-radius: 18px; background: linear-gradient(135deg, var(--m), color-mix(in srgb, var(--m) 30%, #080812)); color: #fff; text-align: left; transition: transform .2s; }
+.x-mood > img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; }
+.x-mood::after { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(20deg, color-mix(in srgb, var(--m) 62%, #05050c) 8%, color-mix(in srgb, var(--m) 45%, transparent) 55%, transparent); }
+.x-mood b { font-size: clamp(.95rem, 1.7vw, 1.35rem); font-weight: 750; line-height: 1.15; text-shadow: 0 1px 10px rgba(0,0,0,.65); }
+.x-mood-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: rgba(8,8,20,.5); }
+.x-mood-icon svg { width: 20px; height: 20px; fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.x-mood[data-mood="LIGHT"] { --m: #d97a12; }
+.x-mood[data-mood="TENSE"] { --m: #c42b45; }
+.x-mood[data-mood="TONIGHT"] { --m: #2f5fd0; }
+.x-mood[data-mood="BINGE"] { --m: #0f8a78; }
+.x-mood[data-mood="NEW"] { --m: #b13a9c; }
+.x-mood:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; transform: scale(1.03); box-shadow: 0 0 0 7px var(--accent-glow); }
+/* Portraits */
+.x-actors { display: flex; gap: 14px; overflow-x: auto; padding-left: 14px; }
+.x-actor { flex: none; display: flex; flex-direction: column; gap: 3px; width: clamp(118px, 14vw, 170px); color: var(--text); text-align: left; }
+.x-portrait { position: relative; display: block; width: 100%; aspect-ratio: 4/5; margin-bottom: 5px; overflow: hidden; border-radius: 16px; background: linear-gradient(145deg, color-mix(in srgb, var(--accent-strong) 45%, var(--bg2)), var(--bg2)); transition: transform .2s; }
+.x-portrait img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; }
+.x-portrait .avatar { position: absolute; inset: 0; display: grid; place-items: center; font-size: 34px; font-weight: 750; }
+.x-actor b { font-size: 14px; font-weight: 700; line-height: 1.2; }
+.x-actor small { color: var(--muted); font-size: 12px; }
+.x-actor.on .x-portrait { box-shadow: 0 0 0 3px var(--accent); }
+.x-actor.on small { color: var(--accent); font-weight: 650; }
+.x-actor:focus-visible { outline: none; }
+.x-actor:focus-visible .x-portrait { outline: 3px solid var(--focus); outline-offset: 3px; transform: scale(1.03); }
+@media (min-width: 700px) {
+  .x-hero .feature-copy { max-width: min(100%, 760px); }
+  .x-hero .feature-copy p { max-width: 520px; }
+  .x-hero .x-actions { flex-wrap: nowrap; }
+  .x-hero .x-actions .btn { white-space: nowrap; }
+}
+@media (max-width: 699px) {
+  .x-moodgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .x-hero { min-height: 480px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .x-hero > img, .x-hero > img.x-in { animation: none; }
+  .x-spot, .x-mood, .x-portrait { transition: none; transform: none !important; }
+}

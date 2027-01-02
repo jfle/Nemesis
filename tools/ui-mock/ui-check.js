@@ -641,6 +641,48 @@ async function testPeople(browser) {
   }
 }
 
+async function testSpotlight(browser) {
+  for (const screen of [TV, PHONE]) {
+    const p = await openPage(browser, screen);
+    const art = n => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="hsl(${n * 50} 60% 40%)"/></svg>`);
+    const card = (n, genres = ['drama'], mediaType = 'movie') => ({ title: `Film ${n}`, mediaType, tmdbId: String(n), imdbId: `tt100000${n}`, year: 2020, background: art(n), voteAverage: 7.5, overview: 'Story', genres, why: { note: `Reason ${n}` } });
+    let gone = 0, opened = '';
+    p.on('request', r => { if (r.url().includes('/api/title/')) opened = new URL(r.url()).pathname; });
+    await p.route('**/api/server/status', r => r.fulfill({ json: { signedIn: true, profileId: 'a', profile: 'x' } }));
+    await p.route('**/api/explore/**', r => {
+      const op = new URL(r.request().url()).pathname.split('/').pop();
+      if (op === 'options') return r.fulfill({ json: { enabled: true, genres: [], themes: [], shelves: [], providers: [], ai: true, people: [] } });
+      if (op === 'feedback') { gone = Number(r.request().postDataJSON().tmdbId); return r.fulfill({ json: {} }); }
+      const picks = [1, 2, 3].filter(n => n !== gone).map(n => card(n));
+      return r.fulfill({ json: { history: 'ok', picks, hero: picks[0], rows: [{ id: 'a', kind: 'movies', subject: '', items: [card(7, ['comedy']), card(8, ['thriller']), card(9, ['drama'], 'series')] }], taste: { styles: [] } } });
+    });
+    await goto(p, 'explore'); await p.waitForTimeout(400);
+    const hero = () => p.locator('.x-hero h2').textContent(), at = () => p.evaluate(() => document.activeElement.dataset.spot || '');
+    check(screen.name + ' spotlight: best suggestion first, no repeats', await hero() === 'Film 1' && (await p.locator('.x-spot span').allTextContents()).join() === 'Film 1,Film 2,Film 3,Film 7,Film 8,Film 9', p._errors.join());
+    check('moods use fitting artwork', await p.locator('[data-mood="LIGHT"] img').getAttribute('src') === art(7) && await p.locator('[data-mood="TENSE"] img').getAttribute('src') === art(8) && await p.locator('[data-mood="BINGE"] img').getAttribute('src') === art(9));
+    if (screen.tv) {
+      await p.locator('.x-hero .btn.white').focus();
+      await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(700);
+      check('remote: moving along the strip changes the title and keeps focus', await hero() === 'Film 2' && await at() === 'movie:2', `${await hero()} ${await at()}`);
+      check('one artwork remains after the change', await p.locator('.x-hero > img').count() === 1 && await p.locator('.x-hero > img').getAttribute('src') === art(2));
+      await p.evaluate(() => window.serverChanged()); await p.waitForTimeout(300);
+      check('a refresh keeps the chosen title', await hero() === 'Film 2' && await at() === 'movie:2');
+      await p.keyboard.press('ArrowDown');
+      check('remote: Down reaches the moods', await p.evaluate(() => Boolean(document.activeElement.dataset.mood)));
+      await p.locator('[data-spot="movie:2"]').focus(); await p.locator('.x-hero [data-rate]').click(); await p.locator('[data-v="dislike"]').click(); await p.waitForTimeout(400);
+      check('a rejected title leaves the strip', await hero() === 'Film 1' && await p.locator('[data-spot="movie:2"]').count() === 0);
+      await p.locator('[data-spot="movie:3"]').focus(); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+    } else {
+      await p.locator('[data-spot="movie:3"]').click(); await p.waitForTimeout(800);
+      check('first tap only shows the title', await hero() === 'Film 3' && await p.evaluate(() => location.hash) === '#/explore');
+      check('no horizontal overflow', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await p.locator('[data-spot="movie:3"]').click(); await p.waitForTimeout(300);
+    }
+    check('choosing it again opens its actions', await p.locator('#sheet .title-actions').isVisible() && opened === '/api/title/movie/tt1000003' && !p._errors.length, `${opened} ${p._errors.join()}`);
+    await closePage(p);
+  }
+}
+
 async function testPlaybackReturn(browser) {
   console.log('\n== Returning from playback: right page, no visible refresh ==');
   const json = (body) => ({ contentType: 'application/json', body: JSON.stringify(body) });
@@ -748,7 +790,7 @@ async function testPlaybackReturn(browser) {
     await waitServer();
     const browser = await chromium.launch({ headless: true, ...(CHROME ? { executablePath: CHROME } : {}) });
     try {
-      await testPicks(browser); await testPeople(browser);
+      await testPicks(browser); await testPeople(browser); await testSpotlight(browser);
       if (!process.env.UI_PICKS_ONLY) {
         await testGlass(browser);
         await testScreenSaver(browser);

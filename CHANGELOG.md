@@ -2,6 +2,12 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.28.0
+
+- **Search 2.0 has a new look.** The best suggestion fills the top of the page, with up to five more below it. Move along them and the picture, story and reason change straight away. Press OK to play or see more.
+- **Moods are picture cards.** Each one has its own colour and icon, and shows a title that fits the mood.
+- **Larger portraits** for your actors and directors.
+
 ## 6.27.0
 
 - **A simpler Search 2.0.** Moods come first, filters stay folded until you need them, and the page shows suggestions straight away.
