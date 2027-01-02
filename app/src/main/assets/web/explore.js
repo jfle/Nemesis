@@ -13,6 +13,9 @@ Object.assign(I18N.en, {
   X_AI: 'Let the AI choose', X_AI_TEXT: 'It picks from titles you have not watched, based on what you watch and like.', X_AI_FOR: 'AI picks: {{x}}', X_AI_WAIT: 'The AI is choosing for you…', X_AI_OFF: 'The AI did not answer. These come from your history.',
   X_TASTE: '{{x}}, this is what you like', X_TASTE_ME: 'This is what you like', X_TASTE_TEXT: 'From what you have watched. Choose a style, then an actor, to see well-rated titles you have not watched.', X_TASTE_ACTORS: 'Your favourite actors: {{x}}', X_TASTE_NONE: 'No actor appears in two or more of your titles here yet.', X_TASTE_COUNT: 'In {{n}} you watched', X_TASTE_ANY: 'Any of these actors', X_TASTE_STYLE: 'All titles: {{x}}', X_ANY_OF: 'any of them',
   X_AI_ME: 'Choose for me', X_AI_LIGHT: 'Something light and funny', X_AI_TENSE: 'Something tense with twists', X_AI_TONIGHT: 'A movie for tonight', X_AI_BINGE: 'A series to get hooked on', X_AI_NEW: 'Surprise me with something different',
+  X_MOOD: 'What are you in the mood for?', X_FILTERS: 'Filters', X_PEOPLE: 'Your people', X_ACTORS: 'Actors', X_DIRECTORS: 'Directors', X_ACTOR: 'Actor', X_DIRECTOR: 'Director', X_PEOPLE_TEXT: 'Choose someone to see what you have not watched, or to keep them as a favourite.',
+  X_PEOPLE_NONE: 'Nobody here yet. Search for a name and add it to your favourites.', X_KEPT: 'Favourite', X_KEEP: 'Add to favourites', X_UNKEEP: 'Remove from favourites', X_KEEP_DESC: 'Counts more in your suggestions', X_KEPT_NOTE: '{{x}} is now a favourite.', X_UNKEPT_NOTE: '{{x}} is no longer a favourite.',
+  X_UNSEEN_BY: 'Show what I have not watched', X_FILMOGRAPHY: 'Full filmography', X_GENRES_YOU: 'What you usually watch', X_ROW_DIRECTOR: 'From director {{x}}', X_WHY_DIRECTORS: 'Directed by {{x}}', X_DIRECTED_BY: 'Director: {{x}}',
 });
 Object.assign(I18N.el, {
   NAV_EXPLORE: 'Αναζήτηση 2.0', X_TITLE: 'Αναζήτηση 2.0', X_FIELD: 'Τίτλος, ηθοποιός, είδος ή τι έχετε όρεξη να δείτε', X_ASK: 'Εύρεση: «{{q}}»', X_ASK_AI: 'Καταλαβαίνει φράσεις όπως «κάτι σκοτεινό, αλλά όχι τρόμου»',
@@ -27,6 +30,9 @@ Object.assign(I18N.el, {
   X_AI: 'Να διαλέξει το AI', X_AI_TEXT: 'Επιλέγει τίτλους που δεν έχεις δει, με βάση όσα βλέπεις και σου αρέσουν.', X_AI_FOR: 'Επιλογές του AI: {{x}}', X_AI_WAIT: 'Το AI διαλέγει για σένα…', X_AI_OFF: 'Το AI δεν απάντησε. Οι προτάσεις βασίζονται στο ιστορικό σου.',
   X_TASTE: '{{x}}, αυτά σου αρέσουν', X_TASTE_ME: 'Αυτά σου αρέσουν', X_TASTE_TEXT: 'Με βάση όσα έχεις δει. Διάλεξε είδος και μετά ηθοποιό, για να βρεις τίτλους με υψηλή βαθμολογία που δεν έχεις δει.', X_TASTE_ACTORS: 'Οι αγαπημένοι σου ηθοποιοί: {{x}}', X_TASTE_NONE: 'Κανένας ηθοποιός δεν εμφανίζεται ακόμη σε δύο ή περισσότερους τίτλους σου εδώ.', X_TASTE_COUNT: 'Σε {{n}} που έχεις δει', X_TASTE_ANY: 'Οποιοσδήποτε από αυτούς', X_TASTE_STYLE: 'Όλοι οι τίτλοι: {{x}}', X_ANY_OF: 'οποιοσδήποτε',
   X_AI_ME: 'Διάλεξε για μένα', X_AI_LIGHT: 'Κάτι ελαφρύ και αστείο', X_AI_TENSE: 'Κάτι με ένταση και ανατροπές', X_AI_TONIGHT: 'Μια ταινία για απόψε', X_AI_BINGE: 'Μια σειρά για να κολλήσω', X_AI_NEW: 'Κάτι διαφορετικό από όσα βλέπω',
+  X_MOOD: 'Τι έχεις όρεξη να δεις;', X_FILTERS: 'Φίλτρα', X_PEOPLE: 'Τα πρόσωπά σου', X_ACTORS: 'Ηθοποιοί', X_DIRECTORS: 'Σκηνοθέτες', X_ACTOR: 'Ηθοποιός', X_DIRECTOR: 'Σκηνοθέτης', X_PEOPLE_TEXT: 'Διάλεξε κάποιον για να δεις τι δεν έχεις δει ή για να τον κρατήσεις στα αγαπημένα.',
+  X_PEOPLE_NONE: 'Δεν υπάρχει κανείς ακόμη. Αναζήτησε ένα όνομα και πρόσθεσέ το στα αγαπημένα.', X_KEPT: 'Αγαπημένο', X_KEEP: 'Προσθήκη στα αγαπημένα', X_UNKEEP: 'Αφαίρεση από τα αγαπημένα', X_KEEP_DESC: 'Μετράει περισσότερο στις προτάσεις σου', X_KEPT_NOTE: 'Στα αγαπημένα: {{x}}', X_UNKEPT_NOTE: 'Εκτός αγαπημένων: {{x}}',
+  X_UNSEEN_BY: 'Τι δεν έχω δει', X_FILMOGRAPHY: 'Όλη η φιλμογραφία', X_GENRES_YOU: 'Τι βλέπεις συνήθως', X_ROW_DIRECTOR: 'Σκηνοθεσία: {{x}}', X_WHY_DIRECTORS: 'Σκηνοθεσία: {{x}}', X_DIRECTED_BY: 'Σκηνοθεσία: {{x}}',
 });
 const X_GENRES = {
   action: ['Action', 'Δράση'], adventure: ['Adventure', 'Περιπέτεια'], animation: ['Animation', 'Κινούμενα σχέδια'], comedy: ['Comedy', 'Κωμωδία'], crime: ['Crime', 'Έγκλημα'], documentary: ['Documentary', 'Ντοκιμαντέρ'],
@@ -37,13 +43,13 @@ const xGenre = (id) => X_GENRES[id]?.[UI_LANG === 'el' ? 1 : 0] || id;
 
 /** Runs the Search 2.0 page. State lives here, so returning from a title shows the same results. */
 const explore = (() => {
-  const blank = () => ({ type: 'all', text: '', people: [], anyPerson: false, genres: [], without: [], providers: [], theme: '', words: [], include: [], exclude: [], from: null, to: null, minRating: 0, unseen: true, sort: 'match' });
+  const blank = () => ({ type: 'all', text: '', people: [], directors: [], anyPerson: false, genres: [], without: [], providers: [], theme: '', words: [], include: [], exclude: [], from: null, to: null, minRating: 0, unseen: true, sort: 'match' });
   let f = blank(), options = null, custom = [], category = ''; // category: name shown for a category made on this player
-  let home = null, homeAt = 0, homeType = '', results = null, next = null, request = 0, typed = '', account = '', asked = '', style = ''; // style: open entry of the taste panel. asked: phrase the shown results answer
+  let home = null, homeAt = 0, homeType = '', results = null, next = null, request = 0, typed = '', account = '', asked = '', role = 'actor', open = false; // role: shown tab of the people row. open: the filter chips are unfolded. asked: phrase the shown results answer
   const SPARK = '<svg viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>';
 
   const box = () => $('#x-body');
-  const filtered = () => Boolean(f.text || f.people.length || f.genres.length || f.without.length || f.providers.length || f.theme || f.words.length || f.include.length || f.from || f.to || f.minRating || f.sort !== 'match' || !f.unseen);
+  const filtered = () => Boolean(f.text || f.people.length || f.directors.length || f.genres.length || f.without.length || f.providers.length || f.theme || f.words.length || f.include.length || f.from || f.to || f.minRating || f.sort !== 'match' || !f.unseen);
   const themeName = (x) => (UI_LANG === 'el' ? x.el : x.label);
   const categoryName = () => category || (f.theme && themeName(options.themes.find((x) => x.id === f.theme) || { el: f.theme, label: f.theme })) || '';
   const years = () => { const now = new Date().getFullYear(), out = [['', t('X_ANY')], [`${now}-${now}`, String(now)], [`${now - 1}-${now - 1}`, String(now - 1)]];
@@ -57,6 +63,7 @@ const explore = (() => {
     const w = c.why || {};
     if (w.note) return w.note;
     if (w.because?.length) return t('X_WHY_BECAUSE', { x: w.because.join(', ') });
+    if (w.directors?.length) return t('X_WHY_DIRECTORS', { x: w.directors.join(', ') });
     if (w.people?.length) return t('X_WHY_PEOPLE', { x: w.people.join(', ') });
     return w.genres?.length ? t('X_WHY_GENRES', { x: w.genres.map(xGenre).join(', ') }) : '';
   }
@@ -77,43 +84,74 @@ const explore = (() => {
     if (!el || !options) return;
     const chip = (key, name, value) => `<button class="chip${value ? ' on' : ''}" data-filter="${key}" aria-haspopup="dialog">${esc(name)}${value ? `<b>${esc(value)}</b>` : ''}</button>`;
     const names = (list) => list.map(xGenre).join(', ');
+    const set = [categoryName(), f.genres.length, f.without.length, f.providers.length, yearValue(), f.minRating, f.sort !== 'match', !f.unseen].filter(Boolean).length;
+    const drop = (attrs, name) => `<button class="chip on" ${attrs}>${esc(name)} ${ICON.x}</button>`;
     el.innerHTML = `<div class="x-bar"><div class="catalog-media" role="group">${[['all', 'X_ALL'], ['movie', 'X_MOVIES'], ['series', 'X_SERIES']].map(([v, k]) => `<button data-type="${v}" aria-pressed="${f.type === v}">${t(k)}</button>`).join('')}</div>
-      <div class="chips">${chip('theme', t('X_CATEGORY'), categoryName())}${chip('genres', t('X_GENRE'), names(f.genres))}${chip('without', t('X_WITHOUT'), names(f.without))}${options.providers.length ? chip('providers', t('X_PROVIDER'), f.providers.map((p) => options.providers.find((x) => x.id === p)?.label || p).join(', ')) : ''}
+      <button class="chip${set ? ' on' : ''}" data-filters aria-expanded="${open}" aria-controls="x-chips">${t('X_FILTERS')}${set ? `<b>${set}</b>` : ''}</button>
+      ${f.text ? drop('data-drop="text"', f.text) : ''}${f.directors.map((p) => drop(`data-drop="d${p.id}"`, t('X_DIRECTED_BY', { x: p.name }))).join('')}${f.people.map((p) => drop(`data-drop="${p.id}"`, p.name)).join('')}${f.anyPerson && f.people.length > 1 ? `<span class="muted">${t('X_ANY_OF')}</span>` : ''}
+      ${filtered() ? `<button class="chip" data-save>${t('X_SAVE')}</button>` : ''}${filtered() || asked ? `<button class="chip" data-clear>${t('X_CLEAR')}</button>` : ''}</div>
+      <div class="chips" id="x-chips"${open ? '' : ' hidden'}>${chip('theme', t('X_CATEGORY'), categoryName())}${chip('genres', t('X_GENRE'), names(f.genres))}${chip('without', t('X_WITHOUT'), names(f.without))}${options.providers.length ? chip('providers', t('X_PROVIDER'), f.providers.map((p) => options.providers.find((x) => x.id === p)?.label || p).join(', ')) : ''}
       ${chip('years', t('X_YEAR'), yearValue() && yearName())}${chip('minRating', t('X_RATING'), f.minRating ? `${f.minRating}+` : '')}${chip('sort', t('X_SORT'), f.sort !== 'match' ? sorts().find(([v]) => v === f.sort)[1] : '')}
-      <button class="chip${f.unseen ? ' on' : ''}" data-unseen aria-pressed="${f.unseen}">${t('X_UNSEEN')}</button></div></div>
-      ${filtered() || asked ? `<div class="chips x-active">${f.text ? `<button class="chip on" data-drop="text">${esc(f.text)} ${ICON.x}</button>` : ''}${f.people.map((p) => `<button class="chip on" data-drop="${p.id}">${esc(p.name)} ${ICON.x}</button>`).join('')}${f.anyPerson && f.people.length > 1 ? `<span class="muted">${t('X_ANY_OF')}</span>` : ''}
-        ${filtered() ? `<button class="chip" data-save>${t('X_SAVE')}</button>` : ''}<button class="chip" data-clear>${t('X_CLEAR')}</button></div>` : ''}`;
+      <button class="chip${f.unseen ? ' on' : ''}" data-unseen aria-pressed="${f.unseen}">${t('X_UNSEEN')}</button></div>`;
     if (focus) navigation.focus($(focus, el) || $('button', el));
   }
 
-  // ---------------------------------------------------------------- taste
-  const styleKey = (s) => `${s.kind}:${s.id}`;
+  // ---------------------------------------------------------------- people and styles
   const styleName = (s) => (s.kind === 'genre' ? xGenre(s.id) : themeName(options.themes.find((x) => x.id === s.id) || { el: s.id, label: s.id }));
-  const openStyle = () => home?.taste?.styles?.find((s) => styleKey(s) === style) || home?.taste?.styles?.[0];
-  function tasteHtml() {
-    const s = openStyle(), name = home.taste?.name;
-    if (!s) return '';
-    return `<h2>${ICON.ok}${esc(name ? t('X_TASTE', { x: name }) : t('X_TASTE_ME'))}</h2><p class="muted">${t('X_TASTE_TEXT')}</p>
-      <div class="chips">${home.taste.styles.map((x) => `<button class="chip${x === s ? ' on' : ''}" data-style="${esc(styleKey(x))}" aria-pressed="${x === s}">${esc(styleName(x))}<b>${x.titles}</b></button>`).join('')}</div>
-      <h3>${esc(t('X_TASTE_ACTORS', { x: styleName(s) }))}</h3>${s.people.length ? `<div class="scroller x-actors">${s.people.map((p) => `<button class="x-actor" data-actor="${p.id}" title="${esc(p.titles.join(', '))}">${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy" onerror="this.remove()">` : `<i>${esc(p.name.slice(0, 1))}</i>`}<span>${esc(p.name)}</span><small>${t('X_TASTE_COUNT', { n: p.titles.length })}</small></button>`).join('')}</div>` : `<p class="muted">${t('X_TASTE_NONE')}</p>`}
-      <div class="chips">${s.people.length > 1 ? `<button class="chip" data-actor="any">${t('X_TASTE_ANY')}</button>` : ''}<button class="chip" data-actor="style">${esc(t('X_TASTE_STYLE', { x: styleName(s) }))}</button></div>`;
+  const faces = new Map();
+  const isKept = (id) => (options?.people || []).some((p) => p.id === id);
+  const face = (p, who) => { faces.set(`${who}:${p.id}`, { ...p, role: who }); return `<button class="x-actor${p.kept ? ' on' : ''}" data-person="${who}:${p.id}"${p.titles.length ? ` title="${esc(p.titles.join(', '))}"` : ''}><span class="person-photo"><span class="avatar">${initials(p.name)}</span>${p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span><b>${esc(p.name)}</b><small>${p.kept ? t('X_KEPT') : t('X_TASTE_COUNT', { n: p.titles.length })}</small></button>`; };
+  function peopleHtml() {
+    const lists = { actor: home.taste?.actors, director: home.taste?.directors };
+    if (!lists.actor || !lists.director) return ''; // a server before 1.28.0
+    const list = lists[role];
+    return `<div class="x-head"><h2>${t('X_PEOPLE')}</h2><div class="catalog-media" role="group">${[['actor', 'X_ACTORS'], ['director', 'X_DIRECTORS']].map(([v, k]) => `<button data-role="${v}" aria-pressed="${role === v}">${t(k)}</button>`).join('')}</div></div>
+      <p class="muted">${t(list.length ? 'X_PEOPLE_TEXT' : 'X_PEOPLE_NONE')}</p>${list.length ? `<div class="scroller x-actors">${list.map((p) => face(p, role)).join('')}</div>` : ''}`;
   }
-  /** Well-rated unwatched titles of the open style. An actor with few of them gets a lower rating, then any style. */
-  async function fromTaste(who) {
-    const s = openStyle(), people = who === 'style' ? [] : who === 'any' ? s.people.slice(0, 4) : s.people.filter((p) => p.id === +who);
-    const wanted = (minRating, styled) => {
-      f = { ...blank(), type: f.type, people: people.map(({ id, name }) => ({ id, name })), anyPerson: who === 'any', minRating }; category = '';
-      if (styled) { if (s.kind === 'theme') setTheme(s.id); else f.genres = [s.id]; }
-    };
-    for (const [rating, styled] of people.length ? [[7, true], [6, true], [6, false]] : [[7, true]]) {
-      wanted(rating, styled); drawFilters();
-      const mine = request + 1;
-      results = null;
-      await run();
-      if (mine !== request) return; // the viewer asked for something else meanwhile
-      if (!results || results.length >= 4) break;
-    }
-    navigation.focus($('.x-tile a', box()) || $('[data-clear]') || $('#x-q'));
+  const stylesHtml = () => { const list = home.taste?.styles || []; return list.length ? `<section class="x-styles"><h2>${t('X_GENRES_YOU')}</h2><div class="chips">${list.map((x) => `<button class="chip" data-style="${esc(`${x.kind}:${x.id}`)}">${esc(styleName(x))}</button>`).join('')}</div></section>` : ''; };
+  const firstResult = () => navigation.focus($('.x-tile a', box()) || $('[data-clear]') || $('#x-q'));
+  /** Runs filters chosen from the page itself and lands on the first title, unless the viewer moved on meanwhile. */
+  async function show(filters) {
+    f = { ...blank(), type: f.type, ...filters }; category = ''; results = null; drawFilters();
+    const mine = request + 1;
+    await run();
+    if (mine === request && box()) firstResult();
+  }
+  const showPerson = (p) => show({ [p.role === 'director' ? 'directors' : 'people']: [{ id: p.id, name: p.name }] });
+  async function keep(p, on) {
+    const owner = account;
+    await api('/api/explore/people', { id: p.id, name: p.name, photo: p.photo || null, role: p.role, on });
+    if (owner !== account) return;
+    if (options) options.people = [...(on ? [{ id: p.id, name: p.name, role: p.role, photo: p.photo }] : []), ...(options.people || []).filter((x) => x.id !== p.id)];
+    toast(t(on ? 'X_KEPT_NOTE' : 'X_UNKEPT_NOTE', { x: p.name }));
+    void refresh();
+  }
+  function person(key) {
+    const p = faces.get(key);
+    if (!p) return;
+    const on = isKept(p.id);
+    sheet(`<h3>${esc(p.name)}</h3><p class="sheet-copy">${esc([t(p.role === 'director' ? 'X_DIRECTOR' : 'X_ACTOR'), ...(p.titles || []).slice(0, 3)].join(' · '))}</p>
+      <button class="opt" data-do="show">${ICON.search}<span>${t('X_UNSEEN_BY')}</span></button><button class="opt" data-do="films">${ICON.ok}<span>${t('X_FILMOGRAPHY')}</span></button>
+      <button class="opt" data-do="keep" aria-pressed="${on}">${on ? ICON.x : ICON.plus}<span>${t(on ? 'X_UNKEEP' : 'X_KEEP')}<span class="sub">${t('X_KEEP_DESC')}</span></span></button>`);
+    actionSheet.querySelectorAll('[data-do]').forEach((b) => { b.onclick = async () => {
+      closeSheet();
+      if (b.dataset.do === 'films') location.hash = `#/person/${p.id}`;
+      else if (b.dataset.do === 'show') await showPerson(p);
+      else try { await keep(p, !on); } catch (e) { toast(e.message); }
+    }; });
+    navigation.focus(actionSheet.querySelector('.opt'));
+  }
+  /** The favourite button on a person's own page. It stays out of the way without a paired, recent server. */
+  async function personButton(slot, p) {
+    let on;
+    try { const fresh = await api('/api/explore/options'); if (!Array.isArray(fresh.people)) return; on = fresh.people.some((x) => x.id === p.id); if (options) options.people = fresh.people; } catch { return; }
+    if (!slot?.isConnected) return;
+    const draw = () => { slot.innerHTML = `<button class="btn ${on ? 'grey' : 'blue'}" aria-pressed="${on}">${on ? ICON.ok : ICON.plus}${t(on ? 'X_UNKEEP' : 'X_KEEP')}</button>`; slot.firstChild.onclick = async (e) => {
+      e.currentTarget.disabled = true;
+      try { await keep(p, !on); on = !on; } catch (x) { toast(x.message); }
+      if (slot.isConnected) { const had = slot.contains(document.activeElement) || document.activeElement === document.body; draw(); if (had) navigation.focus(slot.firstChild); }
+    }; };
+    draw();
   }
 
   function drawHome() {
@@ -122,12 +160,12 @@ const explore = (() => {
     const restore = navigation.remember(el), h = home.hero;
     setAmbient(h?.background || null);
     const moods = ['ME', 'LIGHT', 'TENSE', 'TONIGHT', 'BINGE', 'NEW'].filter((m) => !(m === 'TONIGHT' && f.type === 'series') && !(m === 'BINGE' && f.type === 'movie'));
-    const panel = options.ai ? `<section class="x-ai"><h2>${SPARK}${t('X_AI')}</h2><p class="muted">${t('X_AI_TEXT')}</p><div class="chips">${moods.map((m) => `<button class="chip${m === 'ME' ? ' on' : ''}" data-mood="${m}">${t(`X_AI_${m}`)}</button>`).join('')}</div></section>` : '';
-    const liked = tasteHtml();
-    el.innerHTML = `${liked ? `<section class="x-ai x-taste">${liked}</section>` : ''}${panel}${home.history === 'none' ? `<p class="muted">${t('X_NEW')}</p>` : ''}${h ? `<article class="home-feature x-hero" data-x="${h.mediaType}:${h.tmdbId}">${h.background ? `<img src="${esc(h.background)}" alt="" onerror="this.remove()">` : ''}
+    const panel = options.ai ? `<section class="x-moods"><h2>${t('X_MOOD')}</h2><div class="chips">${moods.map((m) => `<button class="chip${m === 'ME' ? ' on' : ''}" data-mood="${m}">${m === 'ME' ? SPARK : ''}${t(`X_AI_${m}`)}</button>`).join('')}</div></section>` : '';
+    const rows = home.rows.map((r) => row(rowTitle(r), r.items)), people = peopleHtml();
+    el.innerHTML = `${panel}${home.history === 'none' ? `<p class="muted">${t('X_NEW')}</p>` : ''}${h ? `<article class="home-feature x-hero" data-x="${h.mediaType}:${h.tmdbId}">${h.background ? `<img src="${esc(h.background)}" alt="" onerror="this.remove()">` : ''}
       <div class="feature-copy"><span class="feature-meta">${esc([t(home.history === 'none' ? 'X_ROW_POPULAR' : 'X_PICK'), h.year, h.providers?.join(', ')].filter(Boolean).join(' · '))}</span><h2>${esc(h.title)}</h2><p>${esc(h.overview || '')}</p><p class="x-reason">${esc(why(h))}</p>
       <div class="x-actions"><a class="btn white" href="#/title/${h.mediaType}/${esc(h.imdbId)}" data-card="${registerCard(`x-hero:${h.imdbId}`, model(h))}">${t('X_OPEN')}${ICON.chev}</a><button class="btn grey" data-rate="${h.mediaType}:${h.tmdbId}">${SPARK}${t('X_LIKE')} / ${t('X_DISLIKE')}</button></div></div></article>` : ''}
-      <div id="x-shelves">${options.shelves.filter((s) => !s.hidden).map((s) => `<div data-shelf="${esc(s.id)}"></div>`).join('')}</div>${home.rows.map((r) => row(rowTitle(r), r.items)).join('')}`;
+      ${rows.slice(0, 1).join('')}${people ? `<section class="x-people">${people}</section>` : ''}<div id="x-shelves">${options.shelves.filter((s) => !s.hidden).map((s) => `<div data-shelf="${esc(s.id)}"></div>`).join('')}</div>${rows.slice(1).join('')}${stylesHtml()}`;
     if (h) cards.set(`${h.mediaType}:${h.tmdbId}`, h);
     restore();
     fillShelves();
@@ -280,7 +318,7 @@ const explore = (() => {
 
   const saveShelves = async (list) => { options.shelves = (await api('/api/explore/shelves', { shelves: list })).shelves; };
   function saveRow() {
-    const name = [f.people.map((p) => p.name).join(', '), categoryName(), f.genres.map(xGenre).join(', '), f.without.length ? t('X_WITHOUT_X', { x: f.without.map(xGenre).join(', ') }) : '', f.providers.map((p) => options.providers.find((x) => x.id === p)?.label).join(', '), yearValue() && yearName(), f.text].filter(Boolean).join(' · ') || t('X_TITLE');
+    const name = [[...f.directors, ...f.people].map((p) => p.name).join(', '), categoryName(), f.genres.map(xGenre).join(', '), f.without.length ? t('X_WITHOUT_X', { x: f.without.map(xGenre).join(', ') }) : '', f.providers.map((p) => options.providers.find((x) => x.id === p)?.label).join(', '), yearValue() && yearName(), f.text].filter(Boolean).join(' · ') || t('X_TITLE');
     sheet(`<h3>${t('X_SAVE')}</h3><div class="sheet-copy"><label class="searchbox"><input id="x-name" maxlength="60" aria-label="${t('X_SAVE_NAME')}" value="${esc(name.slice(0, 60))}"></label><button class="btn blue" id="x-save">${t('X_SAVE')}</button></div>`);
     $('#x-save').onclick = async () => {
       const value = $('#x-name').value.trim();
@@ -315,17 +353,21 @@ const explore = (() => {
     const name = (c) => (c.kind === 'genre' ? xGenre(c.id) : c.kind === 'theme' ? themeName(options.themes.find((x) => x.id === c.id)) : options.providers.find((x) => x.id === c.id)?.label);
     const item = (attrs, icon, text, sub) => `<button class="opt" ${attrs}>${icon}<span>${esc(text)}<span class="sub">${esc(sub)}</span></span></button>`;
     el.innerHTML = out.chips.filter(name).map((c) => item(`data-kind="${c.kind}" data-id="${c.id}"`, ICON.ok, name(c), t(kinds[c.kind]))).join('')
-      + out.people.slice(0, 3).map((p) => item(`data-kind="person" data-id="${p.id}" data-name="${esc(p.name)}"`, p.photo ? `<img src="${esc(p.photo)}" alt="">` : ICON.ok, p.name, [t('X_PERSON'), ...p.known].join(' · '))).join('')
+      + out.people.slice(0, 3).map((p) => item(`data-kind="person" data-id="${p.id}"`, p.photo ? `<img src="${esc(p.photo)}" alt="">` : ICON.ok, p.name, [t(p.role === 'Directing' ? 'X_DIRECTOR' : p.role === 'Acting' ? 'X_ACTOR' : 'X_PERSON'), ...p.known].join(' · '))).join('')
       + out.titles.slice(0, 4).map((m) => item(`data-kind="title" data-name="${esc(m.title)}"`, m.poster ? `<img src="${esc(m.poster)}" alt="">` : ICON.search, m.title, [typeName(m.mediaType), m.year].filter(Boolean).join(' · '))).join('')
       + item('data-kind="title"', ICON.search, t('X_BY_TITLE', { q }), '') + item('data-kind="ask"', SPARK, t('X_ASK', { q }), t(options.ai ? 'X_ASK_AI' : 'X_ASK_PLAIN'));
     el.hidden = false;
     el.querySelectorAll('.opt').forEach((b) => { b.onclick = () => {
       const { kind, id, name: value } = b.dataset;
       if (kind === 'ask') { ask(q); return; }
+      if (kind === 'person') {
+        const p = out.people.find((x) => x.id === +id), who = p.role === 'Directing' ? 'director' : 'actor';
+        faces.set(`${who}:${p.id}`, { id: p.id, name: p.name, photo: p.photo, titles: p.known, role: who });
+        typed = $('#x-q').value = ''; closeSuggest(); person(`${who}:${p.id}`); return;
+      }
       if (kind === 'theme') setTheme(id);
       else if (kind === 'genre') { f.genres = [...new Set([...f.genres, id])].slice(-4); f.without = f.without.filter((g) => g !== id); }
       else if (kind === 'provider') f.providers = [...new Set([...f.providers, id])];
-      else if (kind === 'person') f.anyPerson = false, f.people = [...f.people.filter((p) => p.id !== +id), { id: +id, name: value }].slice(-4);
       else f = { ...blank(), type: f.type, text: value || q }, category = '';
       if (kind !== 'title') f.text = '';
       typed = $('#x-q').value = '';
@@ -338,15 +380,17 @@ const explore = (() => {
     const b = event.target.closest('button');
     if (!b) return;
     const d = b.dataset;
-    if (d.style) { style = d.style; $('.x-taste', box()).innerHTML = tasteHtml(); navigation.focus(box().querySelector(`[data-style="${CSS.escape(d.style)}"]`)); }
-    else if (d.actor) fromTaste(d.actor);
+    if (d.style) { const [kind, id] = d.style.split(':'); show(kind === 'theme' ? { theme: id, minRating: 6 } : { genres: [id], minRating: 6 }); }
+    else if (d.role) { role = d.role; $('.x-people', box()).innerHTML = peopleHtml(); navigation.focus(box().querySelector(`[data-role="${role}"]`)); }
+    else if (d.person) person(d.person);
+    else if ('filters' in d) { open = !open; drawFilters(open ? '#x-chips button' : '[data-filters]'); }
     else if (d.mood) run(t(`X_AI_${d.mood}`), true);
     else if (d.rate) rate(d.rate);
     else if (b.id === 'x-more') more(b);
     else if (d.type) { f.type = d.type; change(`[data-type="${d.type}"]`); }
     else if (d.filter) openFilter(d.filter);
     else if ('unseen' in d) { f.unseen = !f.unseen; change('[data-unseen]'); }
-    else if (d.drop) { if (d.drop === 'text') f.text = ''; else f.people = f.people.filter((p) => p.id !== +d.drop); change('[data-drop],[data-type]'); }
+    else if (d.drop) { if (d.drop === 'text') f.text = ''; else if (d.drop[0] === 'd') f.directors = f.directors.filter((p) => `d${p.id}` !== d.drop); else f.people = f.people.filter((p) => p.id !== +d.drop); change('[data-drop],[data-type]'); }
     else if ('save' in d) saveRow();
     else if ('clear' in d) { f = { ...blank(), type: f.type }; category = ''; change('[data-type]'); }
   }
@@ -358,7 +402,7 @@ const explore = (() => {
     account = who; ++request; closeSuggest();
     home = results = next = personalQuery = options = null;
     homeAt = 0; cards.clear(); shelfCache.clear(); f = blank();
-    category = style = asked = typed = '';
+    category = asked = typed = ''; faces.clear();
     if ($('#x-q')) $('#x-q').value = '';
     return true;
   }
@@ -428,5 +472,5 @@ const explore = (() => {
       if (personalQuery) void refresh();
     } else await run();
   }
-  return { page, refresh, voice: (q) => ask(String(q).slice(0, 300)) };
+  return { page, refresh, personButton, voice: (q) => ask(String(q).slice(0, 300)) };
 })();

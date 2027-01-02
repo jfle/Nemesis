@@ -1786,10 +1786,11 @@ route(/^\/person\/(\d+)$/, async (id) => {
   $('#app').innerHTML = `<header class="top">${back}<div class="page-identity"><div class="page-heading"><h1>${esc(p.name)}</h1>${facts.length ? `<p class="page-detail">${esc(facts.join(' · '))}</p>` : ''}</div></div></header>
     <div class="page person-page">
       <section class="person-intro">${p.photo ? `<img class="person-portrait" src="${esc(p.photo)}" alt="" onerror="this.remove()">` : `<span class="person-portrait avatar">${initials(p.name)}</span>`}
-        ${p.bio ? `<div class="person-bio"><p id="person-bio-text">${esc(p.bio)}</p><button class="inline-action" id="person-bio-more" hidden>${t('READ_MORE')}</button></div>` : ''}</section>
+        <div class="person-bio"><div id="person-keep"></div>${p.bio ? `<p id="person-bio-text">${esc(p.bio)}</p><button class="inline-action" id="person-bio-more" hidden>${t('READ_MORE')}</button>` : ''}</div></section>
       ${grid(t('MOVIES'), p.movies)}${grid(t('SERIES'), p.series)}
       ${!(p.movies || []).length && !(p.series || []).length ? `<p class="muted">${t('NO_TITLES')}</p>` : ''}
     </div>`;
+  void explore.personButton($('#person-keep'), { id: Number(id), name: p.name, photo: p.photo, role: /direct/i.test(p.knownFor || '') ? 'director' : 'actor' });
   const text = $('#person-bio-text'); const more = $('#person-bio-more');
   if (text && more && text.scrollHeight > text.clientHeight + 4) {
     more.hidden = false;
@@ -2825,8 +2826,8 @@ function drawSettings() {
       ...(s.screenSaver ? [
         sel('saverDelay', t('SAVER_DELAY'), t('SAVER_DELAY_DESC'), [2, 5, 10, 15].map((n) => [n, t('SAVER_MINUTES', { n })]), s.saverDelay || 5, true),
         sel('saverContent', t('SAVER_CONTENT'), t('SAVER_CONTENT_DESC'), [['smart', t('SAVER_SMART')], ['library', t('SAVER_LIBRARY')], ['clock', t('SAVER_CLOCK')]], s.saverContent || 'smart'),
-        sel('saverDim', t('SAVER_DIM'), t('SAVER_DIM_DESC'), [[15, t('SAVER_MINUTES', { n: 15 })], [30, t('SAVER_MINUTES', { n: 30 })], [60, t('SAVER_HOUR')], [0, t('SAVER_NEVER')]], s.saverDim ?? 30, true),
-        sel('saverSleep', t('SAVER_SLEEP'), t('SAVER_SLEEP_DESC'), [[60, t('SAVER_HOUR')], [120, t('SAVER_HOURS', { n: 2 })], [0, t('SAVER_NEVER')]], s.saverSleep ?? 60, true),
+        sel('saverDim', t('SAVER_DIM'), t('SAVER_DIM_DESC'), [...[5, 15, 30].map((n) => [n, t('SAVER_MINUTES', { n })]), [60, t('SAVER_HOUR')], [0, t('SAVER_NEVER')]], s.saverDim ?? 15, true),
+        sel('saverSleep', t('SAVER_SLEEP'), t('SAVER_SLEEP_DESC'), [...[5, 15, 30].map((n) => [n, t('SAVER_MINUTES', { n })]), [60, t('SAVER_HOUR')], [120, t('SAVER_HOURS', { n: 2 })], [0, t('SAVER_NEVER')]], s.saverSleep ?? 15, true),
       ] : []),
       APP ? `<button class="r setting-action" id="saver-preview"><span class="grow"><b>${t('SAVER_PREVIEW')}</b></span>${ICON.chev}</button>` : '',
     ]),
@@ -3039,6 +3040,8 @@ function drawSettings() {
         toast(error.message);
       } finally {
         select.disabled = false;
+        // A disabled field loses focus; without this the remote would start again from the top of the page.
+        if (select.isConnected && document.activeElement === document.body) select.focus({ preventScroll: true });
       }
     };
   });

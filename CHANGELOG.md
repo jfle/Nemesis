@@ -2,6 +2,13 @@
 
 Download releases from [GitHub Releases](https://github.com/jfle/Nemesis/releases).
 
+## 6.27.0
+
+- **A simpler Search 2.0.** Moods come first, filters stay folded until you need them, and the page shows suggestions straight away.
+- **Your people: actors and directors.** See the ones you watch most, keep favourites, and open their unwatched titles or full filmography. You can also filter by director. Requires AtlasMedia Server 1.28.0.
+- **The clock can be set with the remote.** Up and Down now reach every clock setting, and the selection stays in place after a change. New installations dim the clock after 15 minutes and let the TV sleep 15 minutes later. You can choose 5 minutes to 2 hours, or Never.
+- **The on-screen keyboard opens in both searches.** The app no longer closes it by taking the focus back.
+
 ## 6.26.0
 
 - Home and Search 2.0 now share personalized recommendations with reasons in Greek. Viewing and feedback refresh the picks without moving your selection. Requires AtlasMedia Server 1.27.0 for the full experience.

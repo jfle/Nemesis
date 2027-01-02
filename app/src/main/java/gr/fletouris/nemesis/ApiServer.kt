@@ -417,7 +417,7 @@ class ApiServer(private val ctx: Context, port: Int) : NanoHTTPD("127.0.0.1", po
                 return json(Core.nemesis.titleState(type, id))
             }
             "/api/explore/search", "/api/explore/ask" -> return json(Core.nemesis.explore("POST", p, body = b))
-            "/api/explore/feedback", "/api/explore/shelves" -> return json(Core.nemesis.explore("PUT", p, body = b))
+            "/api/explore/feedback", "/api/explore/shelves", "/api/explore/people" -> return json(Core.nemesis.explore("PUT", p, body = b))
             "/api/server/notifications/read" -> { Core.nemesis.markRead(b.str("id")); return json(Core.nemesis.notifications(false)) }
             "/api/server/pair/cancel" -> { Core.nemesis.cancelPairing(); return json(Core.nemesis.status()) }
             "/api/server/signout" -> { Core.nemesis.signOut(); Core.history.clear(); return json(Core.nemesis.status()) }

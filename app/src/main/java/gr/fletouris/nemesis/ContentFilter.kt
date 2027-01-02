@@ -54,6 +54,7 @@ internal object ContentFilter {
         }
         clean(answer, "results")
         clean(answer, "titles")
+        clean(answer, "picks")
         values(answer.optJSONArray("rows")).filterIsInstance<JSONObject>().forEach { clean(it, "items") }
         answer.optJSONObject("hero")?.let { if (hidden(it)) answer.put("hero", JSONObject.NULL) }
         return answer

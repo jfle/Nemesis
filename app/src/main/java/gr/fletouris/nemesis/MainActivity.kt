@@ -112,7 +112,8 @@ class MainActivity : AppCompatActivity() {
         NavSounds.play("enter")
         keyboardRequested = true
         val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-        web.requestFocus()
+        // Asking a WebView that already has focus sends the page's focus to its first link, which closed the keyboard.
+        if (!web.hasFocus()) web.requestFocus()
         web.post {
             if (!(tvKeyboard && editableFocused && keyboardRequested)) return@post
             val asked = runCatching { imm.showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }.getOrDefault(false)

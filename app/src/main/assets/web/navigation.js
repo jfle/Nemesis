@@ -203,7 +203,29 @@ const navigation = (() => {
     }
     return col;
   }
+  // Settings cards sit in two columns but read as one list: Up and Down go through every row of a card, then on to the
+  // next or previous card, so no option is skipped. Left and Right still cross between the columns.
+  function moveInSections(current, list, key) {
+    const section = current.closest('.settings-grid > *');
+    if (!section) return null;
+    const inside = moveToAdjacentRow(current, list.filter(el => section.contains(el)), key);
+    if (inside) return inside;
+    const down = key === 'ArrowDown';
+    for (let next = section; (next = down ? next.nextElementSibling : next.previousElementSibling);) {
+      const items = list.filter(el => next.contains(el) && navBox(el));
+      if (!items.length) continue;
+      const edge = el => { const r = el.getBoundingClientRect(); return down ? r.top : -r.bottom; };
+      const first = items.reduce((a, b) => edge(b) < edge(a) - 4 ? b : a);
+      const box = first.getBoundingClientRect();
+      // Several controls can share that first row: start at its left end, as everywhere else.
+      return items.filter(el => { const r = el.getBoundingClientRect(); return Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top) > Math.min(r.height, box.height) / 2; })
+        .reduce((a, b) => b.getBoundingClientRect().left < a.getBoundingClientRect().left ? b : a);
+    }
+    return moveToAdjacentRow(current, list.filter(el => !el.closest('.settings-grid')), key);
+  }
+
   function moveInColumn(current, list, key) {
+    if (sheet.hidden && current.closest('.settings-grid')) return moveInSections(current, list, key);
     const col = columnOf(current);
     if (!col) return moveVertically(current, list, key);
     const inside = moveVertically(current, list.filter(el => col.contains(el)), key, true);

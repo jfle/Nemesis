@@ -237,6 +237,44 @@ async function testGlass(browser) {
   await postConfig({ glassTransparency: 38, glassColor: '#232646' });
 }
 
+async function testScreenSaver(browser) {
+  console.log('\n== Screen saver: settings reachable with the remote, and the screen may sleep ==');
+  await postConfig({ glassTransparency: 38, uiLanguage: 'en', uiZoom: 100, screenSaver: true, saverDelay: 5, saverContent: 'clock', saverDim: 5, saverSleep: 5 });
+  const p = await openPage(browser, TV);
+  await goto(p, 'settings', 750);
+  const at = () => p.evaluate(() => { const a = document.activeElement; return a.dataset.cfg || a.dataset.t || a.id || a.innerText || ''; });
+  const walk = async (key) => { const seen = []; for (let i = 0; i < 70; i++) { await p.keyboard.press(key); await p.waitForTimeout(40); seen.push(await at()); } return seen; };
+  const rows = ['screenSaver', 'saverDelay', 'saverContent', 'saverDim', 'saverSleep', 'saver-preview'];
+  const inOrder = (seen, want) => { const idx = want.map((k) => seen.indexOf(k)); return idx.every((n, i) => n >= 0 && (!i || n > idx[i - 1])); };
+  const down = await walk('ArrowDown');
+  check('tv: Down alone reaches every screen saver setting in order', inOrder(down, rows), down.join(' > '));
+  const up = await walk('ArrowUp');
+  check('tv: Up alone goes back through every screen saver setting', inOrder(up, [...rows].reverse()), up.join(' > '));
+  await p.focus('[data-cfg="saverSleep"]');
+  await p.selectOption('[data-cfg="saverSleep"]', '30'); await p.waitForTimeout(400);
+  check('tv: a changed setting is saved and keeps the focus', (await getConfig()).saverSleep === 30 && await at() === 'saverSleep', `${(await getConfig()).saverSleep} ${(await at()).slice(0, 40)}`);
+  await closePage(p);
+
+  // [dim, sleep, minutes after the saver starts when the screen must be allowed to sleep; 0 = never]
+  for (const [dim, sleep, want] of [[5, 5, 10], [0, 5, 5], [15, 15, 30], [5, 0, 0]]) {
+    await postConfig({ saverDim: dim, saverSleep: sleep });
+    const q = await openPage(browser, TV);
+    await q.clock.install();
+    await q.addInitScript(() => { window.__sleep = []; window.Android.screenSleep = (v) => window.__sleep.push(v); });
+    await goto(q, 'home', 300);
+    await q.clock.runFor(2000);
+    await q.evaluate(() => { window.screenSaverPreview(); window.__sleep.length = 0; });
+    const asked = () => q.evaluate(() => window.__sleep.includes(true));
+    await q.clock.runFor(Math.max(1, (want || 60) - 1) * 60_000);
+    const early = await asked();
+    await q.clock.runFor(70_000);
+    const late = await asked();
+    check(`tv: dim ${dim || 'never'}, sleep ${sleep || 'never'}: screen ${want ? `may sleep after ${want} min` : 'stays on'}`, !early && late === !!want, `early ${early} late ${late}`);
+    await closePage(q);
+  }
+  await postConfig({ screenSaver: false, saverContent: 'smart', saverDim: 15, saverSleep: 15 });
+}
+
 async function testSettingsControls(browser) {
   console.log('\n== Real Settings controls: slider + colour swatches persist and apply ==');
   await postConfig({ glassTransparency: 38, glassColor: '#232646', uiLanguage: 'en', uiZoom: 100 });
@@ -559,6 +597,50 @@ async function testPicks(browser) {
   }
 }
 
+async function testPeople(browser) {
+  for (const screen of [TV, PHONE]) {
+    const p = await openPage(browser, screen);
+    const card = n => ({ title: `Film ${n}`, mediaType: 'movie', tmdbId: String(n), imdbId: `tt100000${n}`, year: 2020, overview: 'Story', why: { because: [], people: [], directors: ['Director Two'], genres: [] } });
+    const actor = { id: 11, name: 'Actor One', photo: null, titles: ['Film 8', 'Film 9'], kept: false }, director = { id: 22, name: 'Director Two', photo: null, titles: ['Film 7', 'Film 6'], kept: false };
+    let people = [], sent = null, saved = null;
+    await p.route('**/api/server/status', r => r.fulfill({ json: { signedIn: true, profileId: 'a', profile: 'x' } }));
+    await p.route('**/api/explore/**', r => {
+      const op = new URL(r.request().url()).pathname.split('/').pop();
+      if (op === 'options') return r.fulfill({ json: { enabled: true, genres: [{ id: 'crime' }], themes: [], shelves: [], providers: [], ai: true, people } });
+      if (op === 'people') { saved = r.request().postDataJSON(); people = saved.on ? [saved] : []; return r.fulfill({ json: { on: saved.on } }); }
+      if (op === 'search') { sent = r.request().postDataJSON().filters; return r.fulfill({ json: { results: [card(3)], nextPage: null } }); }
+      if (op === 'suggest') return r.fulfill({ json: { chips: [], titles: [], people: [{ ...director, role: 'Directing', known: ['Film 7'] }] } });
+      const mark = x => ({ ...x, kept: people.some(k => k.id === x.id) });
+      return r.fulfill({ json: { history: 'ok', picks: [card(1)], hero: card(1), rows: [{ id: 'a', kind: 'movies', subject: '', items: [card(2)] }, { id: 'b', kind: 'director', subject: 'Director Two', items: [card(4)] }], taste: { styles: [{ kind: 'genre', id: 'crime', titles: 3, people: [] }], actors: [mark(actor)], directors: [mark(director)] } } });
+    });
+    await goto(p, 'explore'); await p.waitForTimeout(400);
+    const has = sel => p.locator(sel).count();
+    check(screen.name + ' Search 2.0: filters start folded', await p.locator('#x-chips').isHidden() && await p.locator('.x-hero h2').textContent() === 'Film 1', p._errors.join());
+    check('director reason is shown', (await p.locator('.x-reason').textContent()).includes('Director Two'));
+    await p.locator('[data-filters]').click();
+    check('filters unfold and take focus', await p.locator('#x-chips').isVisible() && await p.evaluate(() => Boolean(document.activeElement.closest('#x-chips'))));
+    await p.locator('[data-filters]').click();
+    await p.locator('[data-role="director"]').click();
+    check('directors tab', await has('[data-person="director:22"]') === 1 && await has('[data-person="actor:11"]') === 0 && await p.evaluate(() => document.activeElement.dataset.role === 'director'));
+    await p.locator('[data-person="director:22"]').click(); await p.locator('#sheet [data-do="keep"]').click(); await p.waitForTimeout(400);
+    check('favourite is saved and marked', saved?.id === 22 && saved.role === 'director' && saved.on === true && await has('.x-actor.on[data-person="director:22"]') === 1, JSON.stringify(saved));
+    await p.locator('[data-person="director:22"]').click(); await p.locator('#sheet [data-do="show"]').click(); await p.waitForTimeout(400);
+    check('unwatched titles by director', sent?.directors?.[0]?.id === 22 && !sent.people.length && sent.unseen === true && await has('[data-drop="d22"]') === 1, JSON.stringify(sent));
+    check('first result has focus', await p.evaluate(() => Boolean(document.activeElement.closest('.x-tile'))));
+    await p.locator('[data-drop="d22"]').click(); await p.waitForTimeout(300);
+    check('removing the director returns home', await has('.x-hero') === 1);
+    await p.locator('#x-q').fill('Direc'); await p.waitForTimeout(600);
+    await p.locator('#x-suggest [data-kind="person"]').click();
+    check('a suggested person opens the same choices', await has('#sheet [data-do]') === 3);
+    await p.locator('#sheet [data-do="films"]').click(); await p.waitForTimeout(500);
+    check('filmography opens', (await p.evaluate(() => location.hash)) === '#/person/22');
+    await goto(p, 'explore'); await p.waitForTimeout(400);
+    check('people page: clean layout and console', !p._errors.length && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), p._errors.join());
+    if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/people-${screen.name.replace(/\W/g, '')}.png`, fullPage: true });
+    await closePage(p);
+  }
+}
+
 async function testPlaybackReturn(browser) {
   console.log('\n== Returning from playback: right page, no visible refresh ==');
   const json = (body) => ({ contentType: 'application/json', body: JSON.stringify(body) });
@@ -666,9 +748,10 @@ async function testPlaybackReturn(browser) {
     await waitServer();
     const browser = await chromium.launch({ headless: true, ...(CHROME ? { executablePath: CHROME } : {}) });
     try {
-      await testPicks(browser);
+      await testPicks(browser); await testPeople(browser);
       if (!process.env.UI_PICKS_ONLY) {
         await testGlass(browser);
+        await testScreenSaver(browser);
         await testSettingsControls(browser);
         await testRail(browser);
         await testDrawer(browser);

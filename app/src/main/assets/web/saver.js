@@ -148,10 +148,12 @@
       if (Date.now() - S.lastInput >= (cfg().saverDelay || 5) * MIN) start();
       return;
     }
-    const now = Date.now(), dim = cfg().saverDim ?? 30, sleep = cfg().saverSleep ?? 60;
+    const now = Date.now(), dim = cfg().saverDim ?? 15, sleep = cfg().saverSleep ?? 15;
     clock.textContent = clockText();
     if (S.phase !== 'dim' && S.phase !== 'sleep' && dim > 0 && now - S.startedAt >= dim * MIN) setPhase('dim');
-    if (S.phase === 'dim' && sleep > 0 && now - S.dimAt >= sleep * MIN) { setPhase('sleep'); window.Android.screenSleep?.(true); }
+    // Without dimming, the wait for sleep counts from the start; otherwise "never dim" would also mean "never sleep".
+    const from = S.phase === 'dim' ? S.dimAt : dim > 0 ? 0 : S.startedAt;
+    if (from && S.phase !== 'sleep' && sleep > 0 && now - from >= sleep * MIN) { setPhase('sleep'); window.Android.screenSleep?.(true); }
     if (S.phase === 'slides' && now - S.slideAt >= SLIDE_MS) showSlide();
     if (S.phase === 'slides' || S.phase === 'clock') updateStatus();
     shift();

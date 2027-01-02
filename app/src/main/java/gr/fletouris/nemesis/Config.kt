@@ -77,8 +77,8 @@ class Config(private val ctx: Context) {
     @Volatile var screenSaver: Boolean? = null
     @Volatile var saverDelay = 5               // minutes without input before it starts while browsing
     @Volatile var saverContent = "smart"       // smart | library | clock
-    @Volatile var saverDim = 30                // minutes before it fades to a near-black clock (0 = never)
-    @Volatile var saverSleep = 60              // minutes after dimming before the TV may sleep (0 = never)
+    @Volatile var saverDim = 15                // minutes before it fades to a near-black clock (0 = never)
+    @Volatile var saverSleep = 15              // minutes after dimming before the TV may sleep (0 = never)
     val isTelevision: Boolean get() = ctx.packageManager.hasSystemFeature("android.software.leanback")
     val screenSaverOn: Boolean get() = screenSaver ?: isTelevision
     /** The screen stays on while the app is open on a TV, or wherever the screen saver protects it. */
@@ -186,8 +186,8 @@ class Config(private val ctx: Context) {
         screenSaver = if (j.has("screenSaver") && !j.isNull("screenSaver")) j.optBoolean("screenSaver") else null
         saverDelay = j.optInt("saverDelay", 5).takeIf { it in SAVER_DELAYS } ?: 5
         saverContent = j.optString("saverContent", "smart").takeIf { it in SAVER_CONTENT } ?: "smart"
-        saverDim = j.optInt("saverDim", 30).takeIf { it in SAVER_DIMS } ?: 30
-        saverSleep = j.optInt("saverSleep", 60).takeIf { it in SAVER_SLEEPS } ?: 60
+        saverDim = j.optInt("saverDim", 15).takeIf { it in SAVER_DIMS } ?: 15
+        saverSleep = j.optInt("saverSleep", 15).takeIf { it in SAVER_SLEEPS } ?: 15
         maxSubsPerLang = j.optInt("maxSubsPerLang", maxSubsPerLang)
         maxConcurrent = j.optInt("maxConcurrent", maxConcurrent)
         wifiOnly = j.optBoolean("wifiOnly", false); nightOnly = j.optBoolean("nightOnly", false)
@@ -493,8 +493,8 @@ class Config(private val ctx: Context) {
         val NEXT_POPUPS = setOf(0, 10, 15, 20, 30)
         val SAVER_DELAYS = setOf(2, 5, 10, 15)
         val SAVER_CONTENT = setOf("smart", "library", "clock")
-        val SAVER_DIMS = setOf(0, 15, 30, 60)
-        val SAVER_SLEEPS = setOf(0, 60, 120)
+        val SAVER_DIMS = setOf(0, 5, 15, 30, 60)
+        val SAVER_SLEEPS = setOf(0, 5, 15, 30, 60, 120)
         val SUB_COLORS = setOf("#FFFFFF", "#FFFF00", "#00FFFF", "#00FF00", "#FF00FF", "#FF0000", "#0000FF", "#000000")
         val SUB_BACKGROUNDS = setOf("none", "semi", "solid")
         val SUB_OUTLINES = setOf("none", "shadow", "outline")

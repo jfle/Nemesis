@@ -29,7 +29,7 @@ const cfg = {
   smartDownloads: true, deleteWatched: false, preferCompatible: false, safeAutoStreams: true, passthrough: false,
   progressiveSeek: true, autoplayNext: true, prepareBeforePlay: true, nextPopup: 15, playerFallback: true,
   matchFrameRate: true, tunneling: true, progressSync: true, episodeAlerts: false, autoUpdate: true,
-  screenSaver: false, saverDelay: 5, saverContent: 'smart', saverDim: 30, saverSleep: 60, wifiOnly: false,
+  screenSaver: false, saverDelay: 5, saverContent: 'smart', saverDim: 15, saverSleep: 15, wifiOnly: false,
   nightOnly: false, nightStart: 1, nightEnd: 7, storageLimitGb: 0, maxConcurrent: 1, allFiles: false,
   launchOnBoot: false, homeAssistantUrl: 'http://192.168.1.128:8123', hasHomeAssistantToken: false, homeAssistantDevice: 'Living Room TV',
 };

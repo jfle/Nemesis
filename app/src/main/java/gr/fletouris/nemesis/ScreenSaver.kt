@@ -145,7 +145,9 @@ internal class PlayerScreenSaver(
         clock.text = clockText()
         val elapsed = now - shownAt
         if (!dimmed && cfg.saverDim > 0 && elapsed >= cfg.saverDim * 60_000L) dim()
-        if (dimmed && !sleeping && cfg.saverSleep > 0 && elapsed >= (cfg.saverDim + cfg.saverSleep) * 60_000L) {
+        // Never dimming must not mean never sleeping: the wait then counts from the start.
+        if ((dimmed || cfg.saverDim == 0) && !sleeping && cfg.saverSleep > 0 && elapsed >= (cfg.saverDim + cfg.saverSleep) * 60_000L) {
+            if (!dimmed) dim()
             sleeping = true
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
